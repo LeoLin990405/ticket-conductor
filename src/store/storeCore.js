@@ -574,21 +574,38 @@ export function createStoreFromBackend(backend, options = {}) {
    */
   async function updateStep(stepId, patch) {
     assertString(stepId, 'stepId');
-    const existing = await getStep(stepId);
-    if (!existing) {
-      throw new NotFoundError(STEP_ENTITY, stepId);
-    }
+    // Compare-and-swap on `status`. Two writers patch steps concurrently: the
+    // worker (running -> done, with output) and the effect applier (records
+    // childIssueKey). A blind read-modify-write let the applier's stale
+    // `running` snapshot overwrite the worker's `done`, leaving the step stuck
+    // in `running` with no output (run 712a7626). On a lost race, re-read and
+    // re-apply the patch on top of the newer record.
+    for (let tries = 0; tries < 6; tries += 1) {
+      const existing = await getStep(stepId);
+      if (!existing) {
+        throw new NotFoundError(STEP_ENTITY, stepId);
+      }
 
-    const merged = applyPatch(
-      /** @type {Record<string, unknown>} */ (existing),
-      patch,
-      ['stepId', 'runId', 'idx', 'createdAt'],
-      STEP_ENTITY,
-    );
-    validateStepRecord(merged);
-    validateValueSizes(STEP_ENTITY, merged);
-    await backend.set(STEP_ENTITY, stepId, merged);
-    return /** @type {import('./types.js').Step} */ (merged);
+      const merged = applyPatch(
+        /** @type {Record<string, unknown>} */ (existing),
+        patch,
+        ['stepId', 'runId', 'idx', 'createdAt'],
+        STEP_ENTITY,
+      );
+      validateStepRecord(merged);
+      validateValueSizes(STEP_ENTITY, merged);
+      const ok = await backend.updateIfMatch(
+        STEP_ENTITY,
+        stepId,
+        merged,
+        'status',
+        existing.status,
+      );
+      if (ok) {
+        return /** @type {import('./types.js').Step} */ (merged);
+      }
+    }
+    throw new Error(`updateStep ${stepId}: too many concurrent writes`);
   }
 
   /**

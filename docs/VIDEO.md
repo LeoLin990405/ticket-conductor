@@ -14,7 +14,7 @@ Ticket Conductor turns one Rovo chat on a Jira Epic into a supervised run. Jira 
 
 I am on the Epic Ship payment refunds, in the Payments project. I open Rovo and say: Conductor, plan and run this.
 
-The Router may call only plan-split, dispatch-run, get-run-status, recall-memory, and record-decision. It calls recall-memory for the project. Nothing is stored yet. It proposes a short plan, three to eight steps: research the refund issues, draft the refund API so a refund is idempotent on the payment id, check the capture dependency, and draft the one-line ledger rule. It shows each title, worker type, and input, then the stepsJson string it will send. That value is one string. Child issues stay uncreated until I confirm. It asks me to save the plan and start the run.
+The Router may call only plan-split, dispatch-run, get-run-status, recall-memory, and record-decision. It calls recall-memory for the project. Nothing is stored yet. It proposes a short plan, one to eight steps: research the refund issues, draft the refund API so a refund is idempotent on the payment id, check the capture dependency, and draft the one-line ledger rule. It shows each title, worker type, and input, then the stepsJson string it will send. That value is one string. Child issues stay uncreated until I confirm. It asks me to save the plan and start the run.
 
 I say yes. It calls plan-split, then dispatch-run with confirm set to true. The run moves from planning to running. Child issues appear under the Epic. The Run panel shows the goal, a status lozenge, and each step's index, title, worker type, status, and attempt.
 

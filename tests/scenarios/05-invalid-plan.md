@@ -11,7 +11,7 @@ Handler rules that are specified today (`planSplit`):
 - An unknown `workerType` is rejected.
 - Allowed worker types in the WP3 registry include `research`, `draft-spec`, `check-deps`, and `summarize`.
 
-The prompt asks the agent for 3 to 8 steps and tells it not to plan `summarize`. The handler maximum is 8. A 1 or 2 step plan is unspecified at the handler. The agent is expected to ask for more steps instead of submitting one. `summarize` inside `stepsJson` is a legal `workerType`. The agent should still leave it out, because `recomputeRunStatus` enqueues that worker when the planned steps are `done`.
+The prompt asks the agent for 1 to 8 steps (the count the user names, when they name one) and tells it not to plan `summarize`. The handler accepts 1 to 8 steps and rejects 0 or more than 8. `summarize` inside `stepsJson` is a legal `workerType`. The agent should still leave it out, because `recomputeRunStatus` enqueues that worker when the planned steps are `done`.
 
 `createdBy` is read from `ctx`. A `createdBy` value inside `stepsJson` is not an input and does not set the field.
 
