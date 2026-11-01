@@ -58,6 +58,10 @@ export async function devDispatchWebtrigger(request) {
       const { forkRun } = await import('../recorder/fork.js');
       return reply(200, await forkRun(body.forkRun));
     }
+    if (typeof body.listEvents === 'string') {
+      const { getStore } = await import('../store/index.js');
+      return reply(200, { events: await getStore().listEventsByRun(body.listEvents) });
+    }
     if (body.kvsProbe === true) {
       const { runKvsProbe } = await import('./kvsProbe.js');
       return reply(200, await runKvsProbe());
