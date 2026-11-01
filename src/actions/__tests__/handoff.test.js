@@ -104,5 +104,9 @@ test('the local MCP client script hands off a goal and prints status', () => {
   assert.equal(result.status, 'running');
   assert.equal(result.run.epicKey, 'PAY-12');
   assert.equal(result.steps.length, 3);
+  assert.deepEqual(result.steps.map((step) => step.dependsOn), [[], [0], [1]]);
+  assert.equal(result.steps[0].status, 'queued');
+  assert.equal(result.steps[1].status, 'waiting');
+  assert.equal(result.steps[2].status, 'waiting');
   assert.equal(result.steps[0].childIssueKey, null);
 });

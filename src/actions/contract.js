@@ -34,11 +34,11 @@ export const ACTION_DESCRIPTION_MAX = 255;
  */
 export const TOOL_DESCRIPTIONS = Object.freeze({
   'plan-split':
-    'Other agents call this to save a Conductor plan. Returns {ok,runId,status,steps,recalledMemories}. stepsJson is JSON text of 1-8 objects {title,workerType,input}. workerType is research, draft-spec, or check-deps. No Jira writes.',
+    'Other agents call this to save a Conductor plan. Returns {ok,runId,status,steps,recalledMemories}. stepsJson is JSON text of 1-8 objects {title,workerType,input,dependsOn}. dependsOn is step indexes; a cycle is rejected. No Jira writes.',
   'dispatch-run':
-    'Other agents call this to start a saved plan. Input runId from plan-split. Returns {ok,runId,status}. A repeat call stays running and does not enqueue the steps again. Does not write to Jira itself.',
+    'Other agents call this to start a saved plan. Input runId from plan-split. Returns {ok,runId,status}. A step starts when every dependsOn index is done; others wait. A repeat call does not enqueue again. No Jira writes.',
   'get-run-status':
-    'Other agents call this to read a Conductor run. Pass runId, or epicKey for the latest run. Returns {ok,run,steps}. run has runId, epicKey, projectKey, goal, status. Each step has idx, title, workerType, status, childIssueKey, attempt. Read-only.',
+    'Other agents call this to read a Conductor run. Pass runId, or epicKey for the latest run. Returns {ok,run,steps}. Each step has idx, title, workerType, status, dependsOn, childIssueKey, attempt. waiting means a dependency is not done. Read-only.',
   'recall-memory':
     'Other agents call this before planning. Returns {ok,memories}. Each memory has memId, memType, text, sourceIssue. memType is decision, lesson, or fact. Superseded and expired rows are omitted. Read-only.',
 });
@@ -87,6 +87,7 @@ export function publicPlanStep(step) {
     title: step.title,
     workerType: step.workerType,
     input: step.input === undefined ? '' : step.input,
+    dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn : [],
     status: step.status,
   };
 }
@@ -105,6 +106,7 @@ export function publicStatusStep(step) {
     title: step.title,
     workerType: step.workerType,
     status: step.status,
+    dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn : [],
     childIssueKey: step.childIssueKey ? String(step.childIssueKey) : null,
     attempt: step.attempt,
   };

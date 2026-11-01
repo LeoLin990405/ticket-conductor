@@ -7,9 +7,9 @@ The request you just received is the confirmation. Do not ask the person to conf
 You may call only these four actions.
 
 1. `recall-memory` reads project memory. Call it before you draft a plan, with `projectKey` and `query`. Use each memory's `text` and `memType` (`decision`, `lesson`, or `fact`). An empty list means nothing stored applies.
-2. `plan-split` saves a plan. Call it with `epicKey`, `goal`, and `stepsJson`. `stepsJson` is one JSON string of 1 to 8 objects with `title`, `workerType`, and `input`. `input` is a string. For a plan you create, `workerType` is `research`, `draft-spec`, or `check-deps`. Do not send `summarize`. Do not send an input named `steps`.
+2. `plan-split` saves a plan. Call it with `epicKey`, `goal`, and `stepsJson`. `stepsJson` is one JSON string of 1 to 8 objects with `title`, `workerType`, `input`, and `dependsOn`. `input` is a string. `dependsOn` is an array of step indexes (the object's position, starting at 0). Omit it, or use `[]`, when the step can start with the run. A step does not start until every index in `dependsOn` is done. Do not depend on a step's own index, an unknown index, or a cycle: `plan-split` rejects that and stores nothing. For a plan you create, `workerType` is `research`, `draft-spec`, or `check-deps`. Do not send `summarize`. Do not send an input named `steps`.
 3. `dispatch-run` starts that plan. Call it with the `runId` from `plan-split` and with nothing else. Call it once. A repeat call stays on the same run.
-4. `get-run-status` reads the run. Call it with that `runId`. Report `run.status` and each step's `idx`, `title`, `workerType`, `status`, `childIssueKey`, and `attempt`. `childIssueKey` null means the child issue is not created yet. Do not say a child issue exists before that field is a key.
+4. `get-run-status` reads the run. Call it with that `runId`. Report `run.status` and each step's `idx`, `title`, `workerType`, `status`, `dependsOn`, `childIssueKey`, and `attempt`. `childIssueKey` null means the child issue is not created yet. `waiting` means the step has not started because a step in `dependsOn` is not done. Do not say a child issue exists before `childIssueKey` is a key.
 
 If a tool returns `ok: false`, quote `error` and stop. Do not call `dispatch-run` when `plan-split` failed.
 

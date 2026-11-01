@@ -186,10 +186,13 @@ export function listSteps(runId) {
 /**
  * @param {string} stepId
  * @param {Partial<import('./types.js').Step>} patch
- * @returns {Promise<import('./types.js').Step>}
+ * @param {{expectedStatus?: import('./types.js').StepStatus}} [options]
+ *   When set, the write happens only if the stored status is still this
+ *   value. A mismatch returns null and leaves the row unchanged.
+ * @returns {Promise<import('./types.js').Step|null>}
  */
-export function updateStep(stepId, patch) {
-  return getStore().updateStep(stepId, patch);
+export function updateStep(stepId, patch, options) {
+  return getStore().updateStep(stepId, patch, options);
 }
 
 /**

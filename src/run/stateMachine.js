@@ -34,6 +34,11 @@ import {
 } from '../store/index.js';
 
 import { resolveDependencies, STEP_DEADLINE_MS } from './dependencies.js';
+import {
+  dependenciesSatisfied,
+  dependencyContextFor,
+  normalizePlanGraph,
+} from './graph.js';
 import { withLock } from './locks.js';
 
 /**
@@ -252,8 +257,11 @@ async function recomputeRunStatusUnlocked(dependencies, runId) {
  * 1. `planning -> running` with an optimistic run update.
  * 2. For each step, enqueue one `createIssue` effect. The discriminator is
  *    fixed (`child-issue`), so a retried `startRun` cannot create a second Jira
- *    issue for the same step.
- * 3. Push `{runId, stepId, attempt}` to `step-queue` for each step.
+ *    issue for the same step. Child issues are created for the whole plan,
+ *    including steps that are still waiting on another step.
+ * 3. Push `{runId, stepId, attempt}` to `step-queue` only for steps whose
+ *    `dependsOn` list is already satisfied. The others move to `waiting`
+ *    and start later, from `reportStep`, once those dependencies are `done`.
  *
  * Calling `startRun` on a run that is already running or terminal is a no-op:
  * dispatch is idempotent and returns the current record. This also protects
@@ -276,13 +284,17 @@ export async function startRun(runId, overrides) {
     }
 
     const steps = await dependencies.store.listSteps(runId);
+    // Reject a cycle or a dangling index before the run leaves `planning`.
+    // `plan-split` already checks this; the second check covers a plan that
+    // was written through the store directly.
+    normalizePlanGraph(steps);
     const runningRun = await patchRun(dependencies.store, runId, {
       status: 'running',
     });
 
     // Effects first, then step events. WP2's applier can create the child
-    // issues while the step workers start. Both queues are at-least-once, and
-    // every key is deterministic, so order only affects latency, not
+    // issues while the ready step workers start. Both queues are at-least-once,
+    // and every key is deterministic, so order only affects latency, not
     // correctness.
     for (const step of steps) {
       await dependencies.enqueueEffect({
@@ -294,16 +306,89 @@ export async function startRun(runId, overrides) {
       });
     }
 
+    // Ready steps are still `queued` from createSteps and have not been
+    // pushed yet. Push those. Steps with unmet dependsOn become `waiting`
+    // so a later report cannot confuse them with work that is already queued.
     for (const step of steps) {
-      await dependencies.enqueueStep({
-        runId,
-        stepId: step.stepId,
-        attempt: step.attempt,
-      });
+      if (dependenciesSatisfied(step, steps)) {
+        await pushStep(dependencies, runId, step);
+      } else {
+        await dependencies.store.updateStep(
+          step.stepId,
+          { status: 'waiting' },
+          { expectedStatus: 'queued' },
+        );
+      }
     }
 
     return runningRun;
   });
+}
+
+/**
+ * Start waiting steps whose dependencies are now all `done`.
+ *
+ * Only `waiting` rows are considered. A step that is already `queued` was
+ * pushed at dispatch (or by an earlier release) and must not be pushed again:
+ * the worker treats a second event for the same attempt as a duplicate.
+ *
+ * The status write uses the string compare-and-swap on `updateStep`. It does
+ * not add a condition on a float field. `waiting` is not `queued`, so the
+ * watchdog's "queued for 10 minutes" scan does not start a held step early.
+ *
+ * @param {object} dependencies Resolved WP3 dependencies.
+ * @param {string} runId
+ * @param {import('../store/types.js').Step[]} steps
+ * @returns {Promise<void>}
+ */
+async function releaseWaitingSteps(dependencies, runId, steps) {
+  for (const step of steps) {
+    if (step.status !== 'waiting' || !dependenciesSatisfied(step, steps)) {
+      continue;
+    }
+    const dependencyContext = dependencyContextFor(step, steps);
+    const released = await dependencies.store.updateStep(
+      step.stepId,
+      {
+        status: 'queued',
+        dependencyContext,
+        // A step can sit in `waiting` longer than the watchdog's 10 minute
+        // queued threshold. A future deadline tells the watchdog this row was
+        // just released. The worker replaces the deadline when it claims it.
+        deadlineAt: dependencies.now() + STEP_DEADLINE_MS,
+      },
+      { expectedStatus: 'waiting' },
+    );
+    // Another invocation already released this step.
+    if (!released) {
+      continue;
+    }
+    await pushStep(dependencies, runId, released);
+  }
+}
+
+/**
+ * Push one step event. A failed push leaves the row `queued`; the watchdog
+ * retries a queued step whose deadline has passed.
+ *
+ * @param {object} dependencies Resolved WP3 dependencies.
+ * @param {string} runId
+ * @param {import('../store/types.js').Step} step
+ * @returns {Promise<void>}
+ */
+async function pushStep(dependencies, runId, step) {
+  try {
+    await dependencies.enqueueStep({
+      runId,
+      stepId: step.stepId,
+      attempt: step.attempt,
+    });
+  } catch (error) {
+    dependencies.logger.error(
+      `WP10 could not enqueue step ${step.stepId}`,
+      error,
+    );
+  }
 }
 
 /**
@@ -370,6 +455,15 @@ export async function reportStep(stepId, report, overrides) {
     }
 
     const updatedStep = await dependencies.store.updateStep(stepId, patch);
+    // A finished step may be the last dependency of one or more waiting
+    // steps. Release those before recomputing the run, so the run is not
+    // marked done while work is still held. A failed or blocked step does
+    // not release anything; the run becomes blocked and the dependents stay
+    // `waiting`.
+    if (updatedStep.status === 'done') {
+      const steps = await dependencies.store.listSteps(updatedStep.runId);
+      await releaseWaitingSteps(dependencies, updatedStep.runId, steps);
+    }
     const run = await recomputeRunStatusUnlocked(
       dependencies,
       updatedStep.runId,

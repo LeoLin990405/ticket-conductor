@@ -528,6 +528,10 @@ export function createStoreFromBackend(backend, options = {}) {
           `steps[${offset}].workerType`,
         ),
         input: source.input,
+        // Always store the list, including `[]`, so a later read can tell
+        // "no dependencies" from a row written before this field existed.
+        // Old rows simply omit it; readers treat that as `[]`.
+        dependsOn: readDependsOn(source.dependsOn, `steps[${offset}]`),
         status: 'queued',
         attempt: 0,
         createdAt: timestamp,
@@ -581,28 +585,84 @@ export function createStoreFromBackend(backend, options = {}) {
   }
 
   /**
+   * Persist `dependsOn` as a list of step indexes.
+   *
+   * The plan-level checks (range, self-reference, cycles) live in
+   * `src/run/graph.js` and run before dispatch. Here we only refuse a value
+   * that is not a list of integers, so a bad shape never reaches the entity.
+   * Indexes may point at a step created in an earlier `createSteps` call
+   * (the summarize step is appended that way), so this function does not
+   * check that the target exists.
+   *
+   * @param {unknown} value
+   * @param {string} field
+   * @returns {number[]}
+   */
+  function readDependsOn(value, field) {
+    if (value === undefined || value === null) {
+      return [];
+    }
+    if (!Array.isArray(value)) {
+      throw new StoreValidationError(
+        `${field}.dependsOn must be an array of step indexes`,
+      );
+    }
+    return value.map((entry, position) => {
+      if (!Number.isInteger(entry) || entry < 0) {
+        throw new StoreValidationError(
+          `${field}.dependsOn[${position}] must be a non-negative integer step index`,
+        );
+      }
+      return entry;
+    });
+  }
+
+  /**
    * @param {string} stepId
    * @param {Partial<import('./types.js').Step>} patch
-   * @returns {Promise<import('./types.js').Step>}
+   * @param {{expectedStatus?: import('./types.js').StepStatus}} [updateOptions]
+   * @returns {Promise<import('./types.js').Step|null>}
    */
-  async function updateStep(stepId, patch) {
+  async function updateStep(stepId, patch, updateOptions) {
     assertString(stepId, 'stepId');
-    // Compare-and-swap on `status`. Two writers patch steps concurrently: the
-    // worker (running -> done, with output) and the effect applier (records
-    // childIssueKey). A blind read-modify-write let the applier's stale
-    // `running` snapshot overwrite the worker's `done`, leaving the step stuck
-    // in `running` with no output (run 712a7626). On a lost race, re-read and
-    // re-apply the patch on top of the newer record.
+    const expectedStatus =
+      updateOptions === undefined || updateOptions === null
+        ? undefined
+        : updateOptions.expectedStatus;
+    if (
+      expectedStatus !== undefined &&
+      !STEP_STATUSES.includes(expectedStatus)
+    ) {
+      throw new StoreValidationError(
+        `updateStep expectedStatus must be one of ${STEP_STATUSES.join(', ')}`,
+      );
+    }
+    // Compare-and-swap on `status` (a string). Two writers patch steps
+    // concurrently: the worker (running -> done, with output) and the effect
+    // applier (records childIssueKey). A blind read-modify-write let the
+    // applier's stale `running` snapshot overwrite the worker's `done`,
+    // leaving the step stuck in `running` with no output (run 712a7626).
+    // On a lost race, re-read and re-apply the patch on top of the newer
+    // record. The condition is the string `status`, not a float timestamp:
+    // Forge has rejected equality conditions on float attributes with a 422.
+    //
+    // `expectedStatus` is optional. When it is set and the row is no longer
+    // in that status, return null and do not write. Callers that release a
+    // `waiting` step use this so a second invocation cannot put a finished
+    // step back to `queued`.
     for (let tries = 0; tries < 6; tries += 1) {
       const existing = await getStep(stepId);
       if (!existing) {
         throw new NotFoundError(STEP_ENTITY, stepId);
       }
+      if (expectedStatus !== undefined && existing.status !== expectedStatus) {
+        return null;
+      }
 
       const merged = applyPatch(
         /** @type {Record<string, unknown>} */ (existing),
         patch,
-        ['stepId', 'runId', 'idx', 'createdAt'],
+        ['stepId', 'runId', 'idx', 'createdAt', 'dependsOn'],
         STEP_ENTITY,
       );
       validateStepRecord(merged);

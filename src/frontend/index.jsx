@@ -12,6 +12,7 @@ import ForgeReconciler, {
   DynamicTable,
   EmptyState,
   Heading,
+  Inline,
   Lozenge,
   SectionMessage,
   Spinner,
@@ -20,6 +21,7 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke, router, view } from '@forge/bridge';
 
+import { dependencyIndent, layoutDependencyGraph } from './graph.js';
 import { canRetry, isRunning, lozengeAppearance } from './status.js';
 
 /**
@@ -90,6 +92,37 @@ function StepTable({ run, onRetry, retrying }) {
       }}
       rows={rows}
     />
+  );
+}
+
+/**
+ * Indented plan. Each row is one step. The lozenge is that step's status.
+ * "after 0, 1" means the step stays `waiting` until those indexes are done.
+ *
+ * @param {{steps?: Array<object>}} props
+ */
+function DependencyGraph({ steps }) {
+  const nodes = layoutDependencyGraph(steps);
+  const hasSummarize = (steps || []).some((step) => step.workerType === 'summarize');
+  if (nodes.length === 0) {
+    return null;
+  }
+  return (
+    <Stack space="space.100">
+      <Heading size="xsmall">Dependency graph</Heading>
+      {nodes.map((node) => (
+        <Inline key={node.stepId || String(node.idx)} space="space.100" alignBlock="center">
+          <Text>{`${dependencyIndent(node.depth)}${node.idx}. ${node.title}`}</Text>
+          <StatusLozenge status={node.status} />
+          <Text>
+            {node.dependsOn.length > 0
+              ? `after ${node.dependsOn.join(', ')}`
+              : 'starts with the run'}
+          </Text>
+        </Inline>
+      ))}
+      {hasSummarize ? <Text>Summarize runs after every planned step.</Text> : null}
+    </Stack>
   );
 }
 
@@ -219,6 +252,7 @@ function App() {
         </SectionMessage>
       ) : null}
       <Button onClick={refresh}>Refresh</Button>
+      {detail ? <DependencyGraph steps={detail.steps} /> : null}
       {detail ? <StepTable run={detail} onRetry={retry} retrying={retrying} /> : <Spinner />}
       <Heading size="xsmall">Effects</Heading>
       {(detail?.effects || []).length === 0 ? <Text>No effects yet.</Text> : (

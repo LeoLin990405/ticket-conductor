@@ -17,6 +17,7 @@
  */
 
 import { listWorkerTypes } from '../worker/index.js';
+import { normalizePlanGraph } from '../run/graph.js';
 import { startRun } from '../run/stateMachine.js';
 import {
   StoreValidationError,
@@ -129,7 +130,7 @@ function projectKeyFrom(payload) {
 
 /**
  * @param {unknown} raw
- * @returns {Array<{title: string, workerType: string, input: any}>}
+ * @returns {Array<{title: string, workerType: string, input: any, dependsOn: number[]}>}
  */
 export function parsePlanSteps(raw) {
   let steps = raw;
@@ -151,7 +152,7 @@ export function parsePlanSteps(raw) {
     );
   }
   const allowed = new Set(listWorkerTypes());
-  return steps.map((step, index) => {
+  const parsed = steps.map((step, index) => {
     if (!step || typeof step !== 'object' || Array.isArray(step)) {
       throw new StoreValidationError(`steps[${index}] must be an object`);
     }
@@ -169,8 +170,19 @@ export function parsePlanSteps(raw) {
       title,
       workerType,
       input: step.input === undefined ? '' : step.input,
+      dependsOn: step.dependsOn,
+      idx: index,
     };
   });
+  // Cycles, self-indexes, and indexes past the end of this plan are rejected
+  // here, before `planSplit` creates a run. `idx` is the array position,
+  // which is also the idx `createSteps` assigns on a new run.
+  return normalizePlanGraph(parsed).map((step) => ({
+    title: step.title,
+    workerType: step.workerType,
+    input: step.input,
+    dependsOn: step.dependsOn,
+  }));
 }
 
 /**

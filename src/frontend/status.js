@@ -9,6 +9,7 @@
 const APPEARANCE = {
   planning: 'default',
   queued: 'default',
+  waiting: 'new',
   running: 'inprogress',
   done: 'success',
   blocked: 'removed',

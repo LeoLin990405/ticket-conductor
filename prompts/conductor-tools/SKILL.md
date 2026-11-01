@@ -36,7 +36,7 @@ Inputs:
 
 - `epicKey` (string, required). The Epic to plan. Do not invent one.
 - `goal` (string, required). What the run should accomplish.
-- `stepsJson` (string, required). One JSON array, not a markdown fence, and not an input named `steps`. Each object has `title`, `workerType`, and `input`. `input` is a string. Send 1 to 8 objects.
+- `stepsJson` (string, required). One JSON array, not a markdown fence, and not an input named `steps`. Each object has `title`, `workerType`, `input`, and `dependsOn`. `input` is a string. `dependsOn` is an array of step indexes, starting at 0. Use `[]` when the step can start with the run. A later step lists the indexes it must wait for. A cycle, a self-index, or an unknown index is rejected and nothing is stored. Send 1 to 8 objects.
 - `projectKey` (string, optional). Defaults to the Epic prefix.
 
 `workerType` for a plan you create is `research`, `draft-spec`, or `check-deps`. Do not send `summarize`. The run enqueues that worker itself when the planned steps are done.
@@ -44,22 +44,22 @@ Inputs:
 Example `stepsJson` (a shape, not a plan to copy onto every Epic):
 
 ```json
-[{"title":"Find related issues","workerType":"research","input":"issues in this project that share the Epic label"},{"title":"Draft the spec","workerType":"draft-spec","input":"one-page spec from the Epic description"},{"title":"Check dependencies","workerType":"check-deps","input":"name the issue this work depends on"}]
+[{"title":"Find related issues","workerType":"research","input":"issues in this project that share the Epic label","dependsOn":[]},{"title":"Draft the spec","workerType":"draft-spec","input":"one-page spec from the Epic description","dependsOn":[0]},{"title":"Check dependencies","workerType":"check-deps","input":"name the issue this work depends on","dependsOn":[1]}]
 ```
 
-Result: `{ ok, runId, status, epicKey, projectKey, steps, recalledMemories }`. `status` is `planning`. Steps are `queued`. `childIssueKey` is not set yet.
+Result: `{ ok, runId, status, epicKey, projectKey, steps, recalledMemories }`. `status` is `planning`. Each step includes `dependsOn`. Steps are `queued`. `childIssueKey` is not set yet.
 
 ## dispatch-run
 
 Input: `runId` (string, required) from `plan-split`.
 
-Result: `{ ok, runId, status }`. `status` `running` means the run was accepted. Calling `dispatch-run` again with the same `runId` stays `running` and does not enqueue the steps a second time. This action does not write to Jira itself. Child issues appear later.
+Result: `{ ok, runId, status }`. `status` `running` means the run was accepted. Steps with an empty `dependsOn` are enqueued. A step that names other indexes stays `waiting` until those steps are `done`, then it is enqueued with their outputs. Calling `dispatch-run` again with the same `runId` stays `running` and does not enqueue the steps a second time. This action does not write to Jira itself. Child issues appear later.
 
 ## get-run-status
 
 Input: `runId` (string) or, when you have no runId, `epicKey` for the latest run on that Epic.
 
-Result: `{ ok, run, steps }`. `run` has `runId`, `epicKey`, `projectKey`, `goal`, `status`, `summary`, `createdAt`, `updatedAt`. `run` is null when nothing is stored. Each step has `idx`, `title`, `workerType`, `status`, `childIssueKey`, `attempt`. `childIssueKey` null means the child issue does not exist yet. `attempt` greater than 0 means the step was retried.
+Result: `{ ok, run, steps }`. `run` has `runId`, `epicKey`, `projectKey`, `goal`, `status`, `summary`, `createdAt`, `updatedAt`. `run` is null when nothing is stored. Each step has `idx`, `title`, `workerType`, `status`, `dependsOn`, `childIssueKey`, `attempt`. `childIssueKey` null means the child issue does not exist yet. `waiting` means a dependency is not done. `attempt` greater than 0 means the step was retried.
 
 `createdAt` and `updatedAt` are epoch milliseconds. Do not send them back. You have no tool that updates a run in place.
 
