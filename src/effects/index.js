@@ -1,0 +1,331 @@
+/**
+ * Public WP2 interface: idempotent Jira effects and their queue consumer.
+ *
+ * ```js
+ * import { enqueueEffect, effectApplierHandler } from '../effects/index.js';
+ *
+ * const { requestKey, created } = await enqueueEffect({
+ *   runId,
+ *   stepId,
+ *   kind: 'createIssue',
+ *   payload: { projectKey, parentKey, summary, description, issueType },
+ *   discriminator: 'child-issue',
+ * });
+ * ```
+ *
+ * Production uses lazy Forge modules:
+ * - `enqueueEffect` loads `@forge/events` and pushes `{body:{requestKey}}` to
+ *   the `effect-queue`.
+ * - `effectApplierHandler` loads `@forge/api` and calls Jira as the app.
+ *
+ * Tests install WP1's memory store with `setStore(createMemoryStore())`, then
+ * either `configureEffects({queue, requestJira})` or pass those dependencies
+ * directly to the handler. Importing this module has no Forge side effects.
+ *
+ * @module effects
+ */
+
+import { getStore as getDefaultStore } from '../store/index.js';
+import { EFFECT_KINDS } from '../store/types.js';
+import { createEffectApplier } from './applier.js';
+import { EffectValidationError } from './errors.js';
+import { validateEffectPayload } from './jira.js';
+import {
+  buildEffectEvent,
+  createForgeQueue,
+  pushEffectEvent,
+} from './queue.js';
+import { requestKeyFor } from './requestKey.js';
+
+export {
+  applyEffect,
+  createEffectApplier,
+  extractRequestKey,
+  MAX_EFFECT_TRIES,
+  retryDelaySeconds,
+  serializeError,
+} from './applier.js';
+export {
+  EffectApplyError,
+  EffectError,
+  EffectValidationError,
+} from './errors.js';
+export {
+  applyJiraEffect,
+  normalizeAdf,
+  textToAdf,
+  validateEffectPayload,
+} from './jira.js';
+export {
+  buildEffectEvent,
+  createForgeQueue,
+  EFFECT_QUEUE_NAME,
+  pushEffectEvent,
+} from './queue.js';
+export { normalizeDiscriminator, requestKeyFor } from './requestKey.js';
+
+/**
+ * Dependency overrides installed by tests or by an embedding application.
+ *
+ * @type {{store: any, queue: any, requestJira: Function|null, logger: object|null}}
+ */
+let overrides = {
+  store: null,
+  queue: null,
+  requestJira: null,
+  logger: console,
+};
+
+/** Lazily-created `effect-queue` adapter. @type {{push: Function}|null} */
+let forgeQueue = null;
+
+/** Cached lazy `asApp().requestJira` wrapper. @type {Promise<Function>|null} */
+let forgeRequestJiraPromise = null;
+
+/** The default applier holds the in-process per-requestKey lock map. */
+let defaultApplier = null;
+
+/**
+ * @returns {any}
+ */
+function configuredStore() {
+  return overrides.store ?? getDefaultStore();
+}
+
+/**
+ * @returns {object|Function}
+ */
+function configuredQueue() {
+  if (overrides.queue) {
+    return overrides.queue;
+  }
+  forgeQueue ??= createForgeQueue();
+  return forgeQueue;
+}
+
+/**
+ * Create the production Jira request function lazily.
+ *
+ * `@forge/api` is not imported at module load time, so this package can be
+ * unit-tested without Forge runtime modules being installed. The app system
+ * user performs effect mutations; actions/workers never call Jira directly.
+ *
+ * @returns {Promise<(path: string, init?: object) => Promise<any>>}
+ */
+function configuredRequestJira() {
+  if (overrides.requestJira) {
+    return overrides.requestJira;
+  }
+  forgeRequestJiraPromise ??= (async () => {
+    const forgeApi = await import('@forge/api');
+    const api = forgeApi.default;
+    const route = forgeApi.route;
+    return (path, init) =>
+      api.asApp().requestJira(route`${path}`, init);
+  })();
+  return forgeRequestJiraPromise;
+}
+
+/**
+ * @returns {object|null}
+ */
+function configuredLogger() {
+  return overrides.logger;
+}
+
+/**
+ * The default consumer instance. Reused so duplicate deliveries for one warm
+ * function instance share the same per-key lock.
+ *
+ * @returns {Function}
+ */
+function getDefaultApplier() {
+  defaultApplier ??= createEffectApplier({
+    getStore: configuredStore,
+    getQueue: configuredQueue,
+    getRequestJira: configuredRequestJira,
+    logger: configuredLogger(),
+  });
+  return defaultApplier;
+}
+
+/**
+ * Install test/application dependency overrides.
+ *
+ * Any omitted key is left unchanged. Setting an explicit `null` clears a
+ * previous override for `store`, `queue`, or `requestJira`; `logger: null`
+ * disables logging.
+ *
+ * @param {{
+ *   store?: any,
+ *   queue?: object|Function,
+ *   requestJira?: Function,
+ *   logger?: object|null,
+ * }} [config]
+ * @returns {void}
+ */
+export function configureEffects(config = {}) {
+  if (!config || typeof config !== 'object') {
+    throw new EffectValidationError('configureEffects expects an object');
+  }
+  if (Object.hasOwn(config, 'store')) {
+    overrides.store = config.store ?? null;
+  }
+  if (Object.hasOwn(config, 'queue')) {
+    overrides.queue = config.queue ?? null;
+  }
+  if (Object.hasOwn(config, 'requestJira')) {
+    overrides.requestJira = config.requestJira ?? null;
+  }
+  if (Object.hasOwn(config, 'logger')) {
+    overrides.logger = config.logger ?? null;
+  }
+  // Rebuild so a changed logger (or a future cached dependency) takes effect.
+  defaultApplier = null;
+}
+
+/**
+ * Clear every injected dependency and go back to Forge adapters.
+ *
+ * @returns {void}
+ */
+export function resetEffectDependencies() {
+  overrides = {
+    store: null,
+    queue: null,
+    requestJira: null,
+    logger: console,
+  };
+  forgeQueue = null;
+  forgeRequestJiraPromise = null;
+  defaultApplier = null;
+}
+
+/**
+ * Convenience setter used by tests that only replace the store.
+ *
+ * @param {any} store
+ * @returns {void}
+ */
+export function setEffectStore(store) {
+  configureEffects({ store });
+}
+
+/**
+ * Convenience setter used by tests that only replace the queue.
+ *
+ * @param {object|Function} queue
+ * @returns {void}
+ */
+export function setEffectQueue(queue) {
+  configureEffects({ queue });
+}
+
+/**
+ * Convenience setter used by tests that only replace the Jira request function.
+ *
+ * @param {Function} requestJira
+ * @returns {void}
+ */
+export function setRequestJira(requestJira) {
+  configureEffects({ requestJira });
+}
+
+/**
+ * Persist an effect if its request key is new, and push it to `effect-queue`
+ * on the first insert only.
+ *
+ * Duplicate enqueueing is intentionally cheap and silent: the store returns
+ * `created:false`, no second queue message is emitted, and the original
+ * payload wins. That is what guarantees one Jira mutation for one key.
+ *
+ * @param {{
+ *   runId: string,
+ *   stepId?: string,
+ *   kind: 'createIssue'|'comment'|'transition',
+ *   payload: any,
+ *   discriminator?: unknown,
+ * }} input
+ * @param {{store?: any, queue?: object|Function}} [options] Test/DI overrides.
+ * @returns {Promise<{requestKey: string, created: boolean}>}
+ */
+export async function enqueueEffect(input, options = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new EffectValidationError('enqueueEffect expects an object');
+  }
+  const kind = input.kind;
+  if (typeof kind !== 'string' || !EFFECT_KINDS.includes(kind)) {
+    throw new EffectValidationError(
+      `kind must be one of ${EFFECT_KINDS.join(', ')}`,
+    );
+  }
+  validateEffectPayload(kind, input.payload);
+
+  const requestKey = requestKeyFor(input);
+  const store = options.store ?? configuredStore();
+  const queue = options.queue ?? configuredQueue();
+
+  const { created } = await store.putEffectIfAbsent({
+    requestKey,
+    runId: input.runId,
+    stepId: input.stepId,
+    kind,
+    payload: input.payload,
+  });
+
+  if (created) {
+    // Only the insert pushes. A duplicate enqueue therefore cannot create a
+    // second delivery, and an applied effect is already terminal.
+    await pushEffectEvent(queue, buildEffectEvent(requestKey));
+  }
+
+  return { requestKey, created };
+}
+
+/**
+ * Consumer for `effect-queue`.
+ *
+ * Forge invokes this with `event.body.requestKey`. The handler re-reads the
+ * effect, skips terminal records, applies the mutation, persists the result,
+ * and schedules bounded retries. It resolves after the effect reaches a
+ * terminal state or is scheduled for another attempt.
+ *
+ * Optional `options` inject dependencies for tests. When omitted, the shared
+ * default applier (and its in-process locks) is used.
+ *
+ * @param {{body?: {requestKey?: string}, requestKey?: string}} event
+ * @param {{
+ *   store?: any,
+ *   getStore?: () => any,
+ *   requestJira?: Function,
+ *   getRequestJira?: () => Function|Promise<Function>,
+ *   queue?: object|Function,
+ *   getQueue?: () => object|Function|Promise<object|Function>,
+ *   logger?: object|null,
+ * }} [options]
+ * @returns {Promise<import('../store/types.js').Effect|null>}
+ */
+export function effectApplierHandler(event, options) {
+  if (!options) {
+    return getDefaultApplier()(event);
+  }
+
+  /** @type {Record<string, any>} */
+  const deps = { ...options };
+  if (!Object.hasOwn(deps, 'store') && !Object.hasOwn(deps, 'getStore')) {
+    deps.getStore = configuredStore;
+  }
+  if (
+    !Object.hasOwn(deps, 'requestJira') &&
+    !Object.hasOwn(deps, 'getRequestJira')
+  ) {
+    deps.getRequestJira = configuredRequestJira;
+  }
+  if (!Object.hasOwn(deps, 'queue') && !Object.hasOwn(deps, 'getQueue')) {
+    deps.getQueue = configuredQueue;
+  }
+  if (!Object.hasOwn(deps, 'logger')) {
+    deps.logger = configuredLogger();
+  }
+  return createEffectApplier(deps)(event);
+}
