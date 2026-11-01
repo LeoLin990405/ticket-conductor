@@ -895,6 +895,34 @@ export function commandFromEvent(event) {
 }
 
 /**
+ * Journal the human reply that unpaused a run, so the flight recorder shows
+ * who moved it and how (comment or transition), not only the lead's `ask`.
+ *
+ * @param {object} dependencies
+ * @param {string} runId
+ * @param {number} wave
+ * @param {string} action
+ * @param {string} via
+ * @param {number} spawned
+ */
+async function recordHumanResume(dependencies, runId, wave, action, via, spawned) {
+  await recordEvent(dependencies.store, {
+    runId,
+    kind: 'lead_decision',
+    detail: {
+      wave,
+      action,
+      title: `Human ${action}`,
+      why: `A person replied by ${via}.`,
+      generator: 'human',
+      model: null,
+      via,
+      spawned,
+    },
+  });
+}
+
+/**
  * Unpause one `awaiting-review` run on this issue.
  *
  * `conductor stop`, or a transition to Done, stops the run.
@@ -919,6 +947,7 @@ export async function resumeAwaitingRun(input) {
     return null;
   }
   const dependencies = input.dependencies;
+  const via = parseHumanCommand(commentPlainText(input.event)) ? 'comment' : 'transition';
   const steps = await dependencies.store.listSteps(run.runId);
   const work = workSteps(steps);
   const wave = Number.isInteger(run.reviewedThroughWave) ? run.reviewedThroughWave : currentWave(work);
@@ -947,6 +976,7 @@ export async function resumeAwaitingRun(input) {
     if (!claimed) {
       return { status: 'ignored', reason: 'already-resumed', runId: run.runId };
     }
+    await recordHumanResume(dependencies, run.runId, wave, 'stop', via, 0);
     await finishRun(dependencies, claimed, steps);
     return { status: 'resumed', action: 'stop', runId: run.runId };
   }
@@ -977,5 +1007,6 @@ export async function resumeAwaitingRun(input) {
     );
     return { status: 'error', reason: 'spawn-failed', runId: run.runId };
   }
+  await recordHumanResume(dependencies, run.runId, wave, command.action, via, suggestions.length);
   return { status: 'resumed', action: command.action, runId: run.runId };
 }

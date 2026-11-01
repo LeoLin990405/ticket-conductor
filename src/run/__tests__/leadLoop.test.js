@@ -386,6 +386,11 @@ test('ask a human pauses until a reply or a transition, and the report cannot un
   const spawned = (await harness.store.listSteps(run.runId)).find((item) => item.wave === 2);
   assert.equal(spawned.workerType, 'draft-spec');
   assert.equal((await harness.store.getRun(run.runId)).status, 'running');
+  const humanEvents = (await harness.store.listEventsByRun(run.runId))
+    .filter((event) => event.kind === 'lead_decision' && event.detail?.generator === 'human');
+  assert.equal(humanEvents.length, 1);
+  assert.equal(humanEvents[0].detail.action, 'continue');
+  assert.equal(humanEvents[0].detail.via, 'comment');
 
   const again = await resumeAwaitingRun({
     issueKey: 'TC-1',
@@ -415,6 +420,9 @@ test('ask a human pauses until a reply or a transition, and the report cannot un
     leadDependencies: paused.dependencies,
   });
   assert.equal(transitioned.action, 'stop');
+  const stopEvent = (await paused.store.listEventsByRun(second.runId))
+    .find((event) => event.kind === 'lead_decision' && event.detail?.generator === 'human');
+  assert.equal(stopEvent?.detail.via, 'transition');
   assert.equal((await paused.store.getRun(second.runId)).status, 'done');
   assert.ok(
     (await paused.store.listSteps(second.runId)).some((item) => item.workerType === 'summarize'),
