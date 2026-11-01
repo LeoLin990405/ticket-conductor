@@ -57,6 +57,20 @@ export const REUSABLE_TOOL_KEYS = Object.freeze([
 ]);
 
 /**
+ * Supervisor-only flight-recorder actions. Same description rules as
+ * {@link TOOL_DESCRIPTIONS} (255 characters, copied into manifest.yml).
+ * They are not on `rovo:mcp` or `conductor-tools`.
+ *
+ * @constant {Readonly<Record<string, string>>}
+ */
+export const RECORDER_DESCRIPTIONS = Object.freeze({
+  'replay-run':
+    'Dry-run a saved run against today\'s Jira. Returns {ok,dryRun,duplicateWrites,steps,effects,lessons}. Uses lessons valid at the run createdAt. Names newer lessons in the diff. Writes nothing.',
+  'fork-run':
+    'Fork a run from one step. Returns {ok,runId,status,forkedFromRunId,copy,rerun}. Re-runs only steps that depend on stepIdx. Optional input edits that step too. Prefix effects are not written again.',
+});
+
+/**
  * Copy one stored memory into the fields the tool contract promises.
  * Extra store fields (score inputs, `supersededBy`, `validUntil`) stay
  * inside the store. A caller cannot turn a tool response into a write.

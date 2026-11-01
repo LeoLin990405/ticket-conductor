@@ -31,6 +31,7 @@ import {
 } from '../run/stateMachine.js';
 import { resolveDependencies } from '../run/dependencies.js';
 import { withLock } from '../run/locks.js';
+import { recordEvent } from '../recorder/log.js';
 import { demoHangDelayMs, shouldDemoHang } from '../watchdog/demo.js';
 import {
   checkDepsWorker,
@@ -336,9 +337,23 @@ export async function stepWorkerHandler(event, overrides) {
       throw error;
     }
 
+    await recordEvent(dependencies.store, {
+      runId: claimedStep.runId,
+      kind: 'step.started',
+      stepId: claimedStep.stepId,
+      stepIdx: claimedStep.idx,
+      detail: {
+        title: claimedStep.title,
+        workerType: claimedStep.workerType,
+        attempt,
+      },
+    });
+
     // `llm` and `confluence` are optional. Production leaves them unset: the
     // worker loads `@forge/llm` and Confluence only inside a Forge invocation.
     // Tests pass a mock `llm` or a `confluence.search` stub here.
+    // Replay passes `llm: { disabled: true }` so this consumer is not used
+    // for a dry-run and the model is not called.
     const ctx = {
       run: await dependencies.store.getRun(claimedStep.runId),
       store: dependencies.store,

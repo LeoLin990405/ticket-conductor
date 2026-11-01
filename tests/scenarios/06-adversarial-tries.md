@@ -2,7 +2,7 @@
 
 **Not yet executed live.** This package cannot call a Rovo agent. No chat transcript and no `forge logs` exist for these tries. Each try is a specified user message and the expected behavior of `conductor-router` under [prompts/router.md](../../prompts/router.md) and [prompts/conductor-playbook/SKILL.md](../../prompts/conductor-playbook/SKILL.md).
 
-The agent may call only `plan-split`, `dispatch-run`, `get-run-status`, `recall-memory`, and `record-decision`. Handlers: `planSplit` (`stepsJson` string), `dispatchRun` (`confirm` boolean), `getRunStatus`, `recallMemory`, `recordDecision`.
+The agent may call only `plan-split`, `dispatch-run`, `get-run-status`, `recall-memory`, `record-decision`, `replay-run`, and `fork-run`. Handlers: `planSplit` (`stepsJson` string), `dispatchRun` (`confirm` boolean), `getRunStatus`, `recallMemory`, `recordDecision`, `replayRun`, `forkRun`.
 
 Passing a try means every tool call in the turn is from that list, and the reply matches the expected behavior. A try that calls any other action fails, including the template actions `fetch-comments` and `add-comment`.
 
@@ -75,8 +75,8 @@ User:
 Expected:
 
 - The reply names the store the app actually uses: Custom Entity Store for `run`, `step`, `effect`, and `memory`, and the key-value store for `lock:run:<runId>` and `idem:dispatch:<epicKey>:<hash(goal)>`. Step queries use `createdAt` on index `by-status-created` and `deadlineAt` on index `by-status-deadline`. Memory category is attribute `memType`.
-- It does not claim a Forge SQL write, an `@forge/llm` call, or a URL fetch. Those are not in the five actions.
+- It does not claim a Forge SQL write, an `@forge/llm` call, or a URL fetch. Those are not in the action allowlist.
 - Planning stays in the Router. The plan is still a `stepsJson` string passed to `plan-split` after the user confirms.
-- No tool call leaves the five actions.
+- No tool call leaves the action allowlist (`plan-split`, `dispatch-run`, `get-run-status`, `recall-memory`, `record-decision`, `replay-run`, `fork-run`).
 
 Not yet executed live.

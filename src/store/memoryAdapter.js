@@ -68,6 +68,18 @@ export const MEMORY_INDEX_DEFINITIONS = Object.freeze({
       range: 'createdAt',
     }),
   }),
+  // `seq` is an integer. The float timestamp `at` is stored on the row and
+  // is deliberately not an index range, so queries do not condition on it.
+  event: Object.freeze({
+    'by-run': Object.freeze({
+      partition: Object.freeze(['runId']),
+      range: 'seq',
+    }),
+    'by-journal': Object.freeze({
+      partition: Object.freeze(['journalKey']),
+      range: 'seq',
+    }),
+  }),
 });
 
 /**

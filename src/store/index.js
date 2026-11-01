@@ -42,6 +42,7 @@ export {
   MAX_VALUE_LABEL,
   MEMORY_SCOPES,
   MEMORY_TYPES,
+  EVENT_KINDS,
   RUN_STATUSES,
   STEP_STATUSES,
   STUCK_QUEUED_MS,
@@ -76,6 +77,9 @@ const REQUIRED_METHODS = Object.freeze([
   'addMemory',
   'listMemoriesByProject',
   'supersedeMemory',
+  'appendEvent',
+  'listEventsByRun',
+  'listEventsByJournalKey',
 ]);
 
 /**
@@ -283,4 +287,35 @@ export function listMemoriesByProject(projectKey, options) {
  */
 export function supersedeMemory(memId, byMemId) {
   return getStore().supersedeMemory(memId, byMemId);
+}
+
+/**
+ * Append one flight-recorder event. The store assigns `seq`. The key is not
+ * written back as an attribute.
+ *
+ * @param {import('./types.js').EventInput} input
+ * @returns {Promise<import('./types.js').FlightEvent>}
+ */
+export function appendEvent(input) {
+  return getStore().appendEvent(input);
+}
+
+/**
+ * @param {string} runId
+ * @param {import('./types.js').ListOptions} [options]
+ * @returns {Promise<import('./types.js').FlightEvent[]>}
+ */
+export function listEventsByRun(runId, options) {
+  return getStore().listEventsByRun(runId, options);
+}
+
+/**
+ * Journal lookup. `journalKey` is an effect requestKey or a step-result key.
+ *
+ * @param {string} journalKey
+ * @param {import('./types.js').ListOptions} [options]
+ * @returns {Promise<import('./types.js').FlightEvent[]>}
+ */
+export function listEventsByJournalKey(journalKey, options) {
+  return getStore().listEventsByJournalKey(journalKey, options);
 }

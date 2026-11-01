@@ -116,5 +116,9 @@ The existing app id `ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48da
 | Q3 | `rovo:skill` manifest syntax and whether other agents can invoke it | Confirmed in [docs/spike-rovo-skill-mcp.md](spike-rovo-skill-mcp.md). Other agents invoke `action` keys (same app, or `rovo:mcp`). A skill is the procedure, not a cross-app call. Fallback if `rovo:mcp` is rejected at deploy: keep the actions and the handoff agent. |
 | Q4 | Forge SQL quotas / availability on dev site | Use Custom Entity Store (default above); SQL only if indexes prove insufficient. |
 
-## 7. Milestones
+## 7. Flight recorder
+
+See [docs/flight-recorder.md](flight-recorder.md). Every run has an append-only `event` log and a step journal keyed by `requestKey` (DBOS / Temporal style). **Replay against today's Jira, with a diff of what would change and zero duplicate writes.** Fork copies the log up to step N and re-runs only the downstream steps. The shape is borrowed from LangGraph, Temporal, and DBOS; the runtimes are not. A Magentic-One stall counter logs `replan` after two stalls. Event `span` fields use the OpenTelemetry GenAI names (`gen_ai.operation.name`, `gen_ai.request.model`, and the rest) inside an `any` attribute, because Forge attribute names cannot contain dots. When a step ran on the Forge LLM, `gen_ai.request.model` is that model id. Replay forces the deterministic fallback so it does not call the model, and it diffs lessons using `validFrom`/`validTo` at the run's `createdAt`.
+
+## 8. Milestones
 W1 11/2–11/8 WP0 spikes + scaffolding · W2 store + actions + worker · W3 effects + state machine + trigger · W4 UI panel + watchdog · W5 memory · W6 polish + demo data + (optional MCP) · W7 video + Devpost copy · buffer 12/21–12/22.

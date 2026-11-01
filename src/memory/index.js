@@ -32,6 +32,7 @@
  * @module memory
  */
 
+import { recordEvent } from '../recorder/log.js';
 import {
   getStore,
   NotFoundError,
@@ -712,6 +713,16 @@ export function createMemoryService(options = {}) {
       });
       existingByKey.set(key, memory);
       memIds.push(memory.memId);
+      await recordEvent(store, {
+        runId: runKey,
+        kind: 'memory.written',
+        journalKey: memory.memId,
+        detail: {
+          memId: memory.memId,
+          memType: memory.memType,
+          text: String(memory.text ?? '').slice(0, 180),
+        },
+      });
     }
 
     const comment = buildMemoryComment({ summary, decisions });
@@ -914,6 +925,18 @@ export function createMemoryService(options = {}) {
       runId,
       validUntil,
     });
+    if (typeof runId === 'string' && runId.length > 0) {
+      await recordEvent(store, {
+        runId,
+        kind: 'memory.written',
+        journalKey: memory.memId,
+        detail: {
+          memId: memory.memId,
+          memType: memory.memType,
+          text: String(memory.text ?? '').slice(0, 180),
+        },
+      });
+    }
     return { memId: memory.memId };
   }
 

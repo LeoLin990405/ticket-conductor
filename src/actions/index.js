@@ -16,6 +16,9 @@
  * @module actions
  */
 
+import { recordEvent } from '../recorder/log.js';
+import { forkRun as forkRunImpl } from '../recorder/fork.js';
+import { replayRun as replayRunImpl } from '../recorder/replay.js';
 import { listWorkerTypes } from '../worker/index.js';
 import { normalizePlanGraph } from '../run/graph.js';
 import { startRun } from '../run/stateMachine.js';
@@ -249,8 +252,30 @@ export async function planSplit(payload, context) {
       // discard the plan.
     }
   }
-  // `ok` is part of the tool contract other agents branch on. Steps keep
-  // `dependsOn` so a caller can see that the inserted check runs first.
+  await recordEvent(store, {
+    runId: run.runId,
+    kind: 'plan.created',
+    detail: {
+      goal,
+      epicKey,
+      stepCount: stored.length,
+      toolName: 'plan-split',
+      usedLessons: plan.usedLessons,
+    },
+  });
+  for (const step of stored) {
+    await recordEvent(store, {
+      runId: run.runId,
+      kind: 'step.queued',
+      stepId: step.stepId,
+      stepIdx: step.idx,
+      detail: {
+        title: step.title,
+        workerType: step.workerType,
+        dependsOn: step.dependsOn,
+      },
+    });
+  }
   return {
     ok: true,
     runId: run.runId,
@@ -358,6 +383,40 @@ export async function recordDecision(payload) {
     type,
   });
   return { ok: true, memId };
+}
+
+/**
+ * Dry-run a past run against today's Jira. Writes nothing.
+ *
+ * @param {Record<string, unknown>} payload
+ * @param {Record<string, unknown>} [_context]
+ * @param {object} [overrides]
+ */
+export async function replayRun(payload, _context, overrides) {
+  const source = payload && typeof payload === 'object' ? payload : {};
+  const runId = readString(source, 'runId');
+  return replayRunImpl(runId, overrides);
+}
+
+/**
+ * Copy the flight recorder up to a step and re-run only the downstream steps.
+ * Pass `input` to edit step N and re-run N as well.
+ *
+ * @param {Record<string, unknown>} payload
+ * @param {Record<string, unknown>} [context]
+ * @param {object} [overrides]
+ */
+export async function forkRun(payload, context, overrides) {
+  const source = payload && typeof payload === 'object' ? payload : {};
+  const runId = readString(source, 'runId');
+  const stepIdx = source.stepIdx;
+  const createdBy = accountId(source, context);
+  /** @type {Record<string, unknown>} */
+  const request = { runId, stepIdx, createdBy };
+  if (Object.prototype.hasOwnProperty.call(source, 'input') && source.input !== undefined) {
+    request.input = source.input;
+  }
+  return forkRunImpl(request, overrides);
 }
 
 /**

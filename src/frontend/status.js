@@ -43,3 +43,28 @@ export function isRunning(status) {
 export function canRetry(status) {
   return status === 'failed' || status === 'blocked';
 }
+
+/**
+ * Lozenge colour for a flight-recorder marker or event kind.
+ *
+ * @param {string|undefined} kind
+ * @returns {'default'|'inprogress'|'moved'|'new'|'removed'|'success'}
+ */
+export function eventAppearance(kind) {
+  if (kind === 'self-heal' || kind === 'watchdog.self-heal') {
+    return 'moved';
+  }
+  if (kind === 'retry' || kind === 'step.retried' || kind === 'replan') {
+    return 'new';
+  }
+  if (kind === 'step.failed') {
+    return 'removed';
+  }
+  if (kind === 'step.succeeded' || kind === 'effect.written' || kind === 'memory.written') {
+    return 'success';
+  }
+  if (kind === 'step.started') {
+    return 'inprogress';
+  }
+  return 'default';
+}

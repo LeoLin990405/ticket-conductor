@@ -5,6 +5,8 @@
  * @module resolvers/panelData
  */
 
+import { buildTimeline } from '../recorder/timeline.js';
+import { toOtlpJson } from '../recorder/otel.js';
 import * as store from '../store/index.js';
 import { describeRunMemory } from '../memory/lessons.js';
 
@@ -82,17 +84,38 @@ export async function loadRun(runId) {
       usedMemory: [],
       usedLessons: [],
       planCard: '',
+      events: [],
+      timeline: [],
     };
   }
-  const [steps, effects, memoryView] = await Promise.all([
+  const eventsPromise = typeof store.listEventsByRun === 'function'
+    ? store.listEventsByRun(runId)
+    : Promise.resolve([]);
+  const [steps, effects, memoryView, events] = await Promise.all([
     listSteps(runId),
     effectsForRun(runId),
     describeRunMemory(store, run),
+    eventsPromise,
   ]);
   return {
     run,
     steps,
     effects,
     ...memoryView,
+    events,
+    timeline: buildTimeline(events),
   };
+}
+
+/**
+ * OTLP/JSON for one run. Read-only. The panel shows it in a code block.
+ *
+ * @param {string} runId
+ */
+export async function exportRunTrace(runId) {
+  const detail = await loadRun(runId);
+  if (!detail.run) {
+    return { ok: false, error: 'run not found' };
+  }
+  return { ok: true, otlp: toOtlpJson(detail.run, detail.events || []) };
 }

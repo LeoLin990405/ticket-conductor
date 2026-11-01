@@ -3,19 +3,22 @@
  *
  * UI Kit only: every visual element comes from `@forge/react`. The panel reads
  * the store through the resolver. Writes are Retry on a failed or blocked
- * step, and the lesson operations on the Lessons tab (accept, reject,
- * upvote, downvote, edit, add).
+ * step, the lesson operations on the Lessons tab, and Replay / Fork on the
+ * Run tab. Replay is read-only. Fork creates a new run and does not rewrite
+ * the copied prefix.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
 import ForgeReconciler, {
   Button,
   ButtonGroup,
+  CodeBlock,
   DynamicTable,
   EmptyState,
   Heading,
   Inline,
   Lozenge,
+  Range,
   SectionMessage,
   Spinner,
   Stack,
@@ -28,8 +31,9 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke, router, view } from '@forge/bridge';
 
+import { scrubTo } from '../recorder/timeline.js';
 import { dependencyIndent, layoutDependencyGraph } from './graph.js';
-import { canRetry, isRunning, lozengeAppearance } from './status.js';
+import { canRetry, eventAppearance, isRunning, lozengeAppearance } from './status.js';
 
 /**
  * @param {string} issueKey
@@ -55,8 +59,23 @@ function readControlValue(event) {
   if (typeof event === 'string') {
     return event;
   }
+  if (typeof event === 'number') {
+    return String(event);
+  }
   const value = event?.target?.value;
-  return typeof value === 'string' ? value : '';
+  return value === undefined || value === null ? '' : String(value);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
+function readRange(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  const parsed = Number(readControlValue(value));
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 /**
@@ -341,6 +360,77 @@ function DependencyGraph({ steps }) {
   );
 }
 
+/**
+ * Scrubbable flight recorder. Sits beside the dependency graph on the Run tab.
+ *
+ * @param {{timeline: object[], cursor: number, onScrub: (value: number) => void}} props
+ */
+function FlightRecorder({ timeline, cursor, onScrub }) {
+  if (!timeline.length) {
+    return (
+      <Stack space="space.100">
+        <Heading size="xsmall">Flight recorder</Heading>
+        <Text>No events yet. They appear after plan-split.</Text>
+      </Stack>
+    );
+  }
+  const max = timeline.length - 1;
+  const safeCursor = Math.max(0, Math.min(max, cursor));
+  const visible = scrubTo(timeline, safeCursor);
+  const frame = timeline[safeCursor];
+  const rows = visible.map((event) => ({
+    key: event.eventId,
+    cells: [
+      { key: 'seq', content: <Text>{event.seq}</Text> },
+      {
+        key: 'kind',
+        content: <Lozenge appearance={eventAppearance(event.kind)}>{event.label}</Lozenge>,
+      },
+      { key: 'step', content: <Text>{event.stepIdx === undefined ? '' : event.stepIdx}</Text> },
+      { key: 'duration', content: <Text>{event.durationLabel}</Text> },
+      {
+        key: 'markers',
+        content: (event.markers || []).length === 0
+          ? <Text></Text>
+          : (
+            <Inline space="space.050">
+              {event.markers.map((marker) => (
+                <Lozenge key={marker} appearance={eventAppearance(marker)}>{marker}</Lozenge>
+              ))}
+            </Inline>
+          ),
+      },
+    ],
+  }));
+  return (
+    <Stack space="space.100">
+      <Heading size="xsmall">Flight recorder</Heading>
+      <Text>
+        {`${frame.label}${frame.title ? ` · ${frame.title}` : ''} · ${frame.durationLabel}`}
+      </Text>
+      <Range
+        value={safeCursor}
+        min={0}
+        max={max}
+        step={1}
+        onChange={(value) => onScrub(readRange(value))}
+      />
+      <DynamicTable
+        head={{
+          cells: [
+            { key: 'seq', content: 'Seq' },
+            { key: 'kind', content: 'Event' },
+            { key: 'step', content: 'Step' },
+            { key: 'duration', content: 'Duration' },
+            { key: 'markers', content: 'Markers' },
+          ],
+        }}
+        rows={rows}
+      />
+    </Stack>
+  );
+}
+
 function App() {
   const [issueKey, setIssueKey] = useState('');
   const [runs, setRuns] = useState([]);
@@ -349,17 +439,30 @@ function App() {
   const [error, setError] = useState('');
   const [retrying, setRetrying] = useState('');
   const [lessonBusy, setLessonBusy] = useState('');
+  const [cursor, setCursor] = useState(0);
+  const [replay, setReplay] = useState(null);
+  const [replaying, setReplaying] = useState(false);
+  const [forkIdx, setForkIdx] = useState('0');
+  const [forkInput, setForkInput] = useState('');
+  const [forking, setForking] = useState(false);
+  const [trace, setTrace] = useState('');
 
-  const load = useCallback(async (key) => {
+  const load = useCallback(async (key, preferRunId) => {
     const listed = await invoke('getRunsForIssue', { issueKey: key });
     const nextRuns = listed?.runs || [];
     setRuns(nextRuns);
     if (nextRuns.length === 0) {
       setDetail(null);
+      setCursor(0);
       return null;
     }
-    const full = await invoke('getRun', { runId: nextRuns[0].runId });
+    const wanted = preferRunId
+      ? nextRuns.find((item) => item.runId === preferRunId) || nextRuns[0]
+      : nextRuns[0];
+    const full = await invoke('getRun', { runId: wanted.runId });
     setDetail(full);
+    const length = full?.timeline?.length || 0;
+    setCursor(length > 0 ? length - 1 : 0);
     return full?.run?.status;
   }, []);
 
@@ -410,7 +513,7 @@ function App() {
     setError('');
     setLoading(true);
     try {
-      await load(issueKey);
+      await load(issueKey, detail?.run?.runId);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : String(loadError));
     } finally {
@@ -444,11 +547,76 @@ function App() {
       if (result && result.ok === false) {
         setError(result.error || 'Retry failed');
       }
-      await load(issueKey);
+      await load(issueKey, detail?.run?.runId);
     } catch (retryError) {
       setError(retryError instanceof Error ? retryError.message : String(retryError));
     } finally {
       setRetrying('');
+    }
+  }
+
+  async function onReplay() {
+    const runId = detail?.run?.runId;
+    if (!runId) {
+      return;
+    }
+    setReplaying(true);
+    setError('');
+    setReplay(null);
+    try {
+      const result = await invoke('replayRun', { runId });
+      if (result && result.ok === false) {
+        setError(result.error || 'Replay failed');
+      } else {
+        setReplay(result);
+      }
+    } catch (replayError) {
+      setError(replayError instanceof Error ? replayError.message : String(replayError));
+    } finally {
+      setReplaying(false);
+    }
+  }
+
+  async function onFork() {
+    const runId = detail?.run?.runId;
+    if (!runId) {
+      return;
+    }
+    setForking(true);
+    setError('');
+    try {
+      /** @type {Record<string, unknown>} */
+      const payload = { runId, stepIdx: Number(forkIdx) };
+      if (forkInput.trim().length > 0) {
+        payload.input = forkInput;
+      }
+      const result = await invoke('forkRun', payload);
+      if (result && result.ok === false) {
+        setError(result.error || 'Fork failed');
+      } else if (result?.runId) {
+        await load(issueKey, result.runId);
+      }
+    } catch (forkError) {
+      setError(forkError instanceof Error ? forkError.message : String(forkError));
+    } finally {
+      setForking(false);
+    }
+  }
+
+  async function onExport() {
+    const runId = detail?.run?.runId;
+    if (!runId) {
+      return;
+    }
+    try {
+      const result = await invoke('exportRunTrace', { runId });
+      if (result && result.ok === false) {
+        setError(result.error || 'Export failed');
+      } else {
+        setTrace(JSON.stringify(result?.otlp ?? result, null, 2));
+      }
+    } catch (exportError) {
+      setError(exportError instanceof Error ? exportError.message : String(exportError));
     }
   }
 
@@ -501,8 +669,49 @@ function App() {
                 <Text>A step failed or exhausted its retries. Retry the blocked step, or ask Conductor for status.</Text>
               </SectionMessage>
             ) : null}
-            {detail ? <DependencyGraph steps={detail.steps} /> : null}
+            <Inline space="space.400" alignBlock="start">
+              {detail ? <DependencyGraph steps={detail.steps} /> : null}
+              <FlightRecorder
+                timeline={detail?.timeline || []}
+                cursor={cursor}
+                onScrub={setCursor}
+              />
+            </Inline>
             {detail ? <StepTable run={detail} onRetry={retry} retrying={retrying} /> : <Spinner />}
+            <Heading size="xsmall">Replay and fork</Heading>
+            <Text>
+              Replay diffs this run against today&apos;s Jira, using lessons that were valid when the run was created. Fork follows dependsOn and does not rewrite the prefix.
+            </Text>
+            <Button appearance="primary" isDisabled={replaying} onClick={onReplay}>
+              {replaying ? 'Replaying' : 'Replay dry-run'}
+            </Button>
+            {replay?.summary ? (
+              <SectionMessage appearance="information" title="Dry-run diff">
+                <Text>{replay.summary}</Text>
+              </SectionMessage>
+            ) : null}
+            {(replay?.lessons?.newer || []).length > 0 ? (
+              <Text>
+                {`Newer lessons that would change the plan: ${replay.lessons.newer.map((lesson) => lesson.lessonId).join(', ')}`}
+              </Text>
+            ) : null}
+            <Inline space="space.100" alignBlock="end">
+              <Textfield
+                placeholder="Step index"
+                value={forkIdx}
+                onChange={(value) => setForkIdx(readControlValue(value))}
+              />
+              <Textfield
+                placeholder="New input for step N (optional)"
+                value={forkInput}
+                onChange={(value) => setForkInput(readControlValue(value))}
+              />
+              <Button appearance="warning" isDisabled={forking} onClick={onFork}>
+                {forking ? 'Forking' : 'Fork'}
+              </Button>
+            </Inline>
+            <Button onClick={onExport}>Export OTLP JSON</Button>
+            {trace ? <CodeBlock language="json" text={trace} shouldWrapLongLines /> : null}
             <Heading size="xsmall">Effects</Heading>
             {(detail?.effects || []).length === 0 ? <Text>No effects yet.</Text> : (
               <Stack space="space.050">

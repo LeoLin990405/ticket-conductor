@@ -100,3 +100,35 @@ modules:
           type: string
           required: false
           description: Jira project key. Defaults to the issue context.
+    - key: replay-run
+      name: Replay run
+      function: replayRun
+      actionVerb: GET
+      description: "Dry-run a saved run against today's Jira. Returns {ok,dryRun,duplicateWrites,steps,effects,lessons}. Uses lessons valid at the run createdAt. Names newer lessons in the diff. Writes nothing."
+      inputs:
+        runId:
+          title: Run id
+          type: string
+          required: true
+          description: Run to replay. Effects already applied are skipped by requestKey.
+    - key: fork-run
+      name: Fork run
+      function: forkRun
+      actionVerb: CREATE
+      description: "Fork a run from one step. Returns {ok,runId,status,forkedFromRunId,copy,rerun}. Re-runs only steps that depend on stepIdx. Optional input edits that step too. Prefix effects are not written again."
+      inputs:
+        runId:
+          title: Run id
+          type: string
+          required: true
+          description: Original run to fork.
+        stepIdx:
+          title: Step index
+          type: integer
+          required: true
+          description: Step to fork from. Zero-based.
+        input:
+          title: New input
+          type: string
+          required: false
+          description: Replacement input for that step. Omit to keep it and re-run only later steps.
