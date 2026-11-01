@@ -579,3 +579,26 @@ The coordinator should apply these to `docs/DESIGN.md` §6 and `docs/TASKS.md`. 
 - A partial entity write that omits an optional string attribute.
 - Logged-in `forge lint` and a Rovo chat that exercises `plan-playbook`.
 - Forge SQL actually provisioning on this site. The recommendation does not depend on that.
+
+## Live verification results
+
+Run 2026-11-01 ~15:47–15:52 Beijing time (UTC+8) from the coordinator box, Forge CLI 14.2.0, logged in. App `ticket-conductor-spike` registered in Developer Space `codegeist-2026` (id `ari:cloud:ecosystem::app/f1c5dc8e-7161-4f4e-a3dd-de6228985bf3`, committed in the spike manifest only), deployed to **development** only, installed in Jira on `zhongyuelin990405.atlassian.net`. Production untouched; hello-codegeist untouched. `forge lint` (logged in): `No issues found.` `rovo:skill`, `llm`, `timeoutSeconds: 900`, entities and `rovo:mcp` all accepted by deploy. All storage indexes reported `ACTIVE`. `forge install --non-interactive --confirm-scopes` succeeded without a manual consent step (scopes: `storage:app`; egress `api.anthropic.com`).
+
+| Q | Result | Evidence |
+|---|---|---|
+| Q1 `@forge/llm` | **Verified** | `check=llm` HTTP 200 in 6.8 s: `forgeLlm.ok: true`, model `claude-haiku-4-5-20251001`, reply `pong`, usage `15/5/20` tokens. `list()` returned 8 models, all `active`: haiku-4-5-20251001, sonnet-4-5-20250929, sonnet-4-6, opus-4-6, opus-4-7, sonnet-5, opus-4-8, opus-5. Note: probe's `text` field is the raw content array stringified, not plain text (cosmetic). |
+| Q1 external egress | **Not tested** (by design) | `check=external`: `skipped: true`, `LLM_API_KEY is not set`. No key was set. |
+| Q2 queue workers | **Verified** (async consumer path) | `check=queue` 200 in 2.0 s, `jobId 25245da2…`; log `SPIKE_QUEUE_CONSUMER_OK … "holdSeconds":0,"elapsedMs":0`. `check=queue-long` 200 in 1.7 s, `jobId 5bdf4ab1…`; log `SPIKE_QUEUE_CONSUMER_OK … "holdSeconds":60,"elapsedMs":60000` — consumer outlived 55 s, so `timeoutSeconds: 900` took effect (900 s itself not proven). Agent-to-agent delegation: no command can show it (doc conclusion stands, not contradicted). |
+| Q3 `rovo:skill` | **Deploy/lint verified; needs UI test** | Manifest with `rovo:skill` + `rovo:mcp` deployed and installed. Skill execution needs Rovo chat (below). |
+| Q4 storage | **Verified** | `check=storage`: `ok: true`, `queriedKeyFound: true`, `integerOverflowRejected: true` (`ForgeKvsError: Data type for property "epochMsInt" is defined as "integer"`), `failIfExists.first: "created"`, `second: "ForgeKvsError: Provided key already exists and cannot be overwritten"`. Use `float` for epoch ms confirmed. |
+
+No PR #11 conclusion was contradicted.
+
+### Needs UI test (human)
+
+1. Open https://zhongyuelin990405.atlassian.net, open Rovo chat, pick agent **Conductor spike**.
+2. Click starter "Plan a one-step spike" (or type it). Expect the reply to include the `echo-plan` result — proves the `plan-playbook` skill's tool ran.
+3. Type "enqueue a probe with holdSeconds 0". Expect a jobId; then `forge logs -e development` in `spikes/capability-spike` should show `SPIKE_QUEUE_CONSUMER_OK` with `"source"` from the action.
+4. Optional: check whether the chat consumed Rovo credits (billing question still unverified).
+
+The spike install is left in place for this test. Remove afterwards with `forge uninstall -e development --site zhongyuelin990405.atlassian.net --product jira` from `spikes/capability-spike`.

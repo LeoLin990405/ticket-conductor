@@ -31,7 +31,8 @@ modules:
       name: Echo plan
       function: echoPlan
       actionVerb: GET
-      description: Echo a JSON plan string. Proves a rovo:skill tool ran. Does not write to Jira.
+      description: Echo a JSON plan string. Proves a rovo:skill tool ran. Does not
+        write to Jira.
       inputs:
         planJson:
           title: Plan JSON
@@ -42,13 +43,15 @@ modules:
       name: Enqueue probe
       function: enqueueProbe
       actionVerb: TRIGGER
-      description: Push one probe event onto spike-queue and return the job id. Does not write to Jira.
+      description: Push one probe event onto spike-queue and return the job id. Does
+        not write to Jira.
       inputs:
         holdSeconds:
           title: Hold seconds
           type: integer
           required: false
-          description: Optional consumer wait, capped at 70, to show the 55 second default was raised.
+          description: Optional consumer wait, capped at 70, to show the 55 second default
+            was raised.
   rovo:skill:
     - key: plan-playbook
       source:
@@ -83,7 +86,7 @@ app:
     name: nodejs24.x
     memoryMB: 256
     architecture: arm64
-  id: ari:cloud:ecosystem::app/00000000-0000-4000-8000-00000000c0de
+  id: ari:cloud:ecosystem::app/f1c5dc8e-7161-4f4e-a3dd-de6228985bf3
   storage:
     classifications:
       - ugc
