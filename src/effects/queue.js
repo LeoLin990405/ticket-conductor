@@ -13,6 +13,7 @@
  */
 
 import { EffectValidationError } from './errors.js';
+import { pushWithRetry } from '../platform/queuePushRetry.js';
 
 /** Queue declared in the WP9 manifest for Jira mutations. @constant */
 export const EFFECT_QUEUE_NAME = 'effect-queue';
@@ -98,9 +99,8 @@ export function createForgeQueue(options = {}) {
         const sdk = await getSdk();
         queue = new sdk.Queue({ key: EFFECT_QUEUE_NAME });
       }
-      return /** @type {{push: (event: object) => Promise<unknown>}} */ (queue).push(
-        event,
-      );
+      const q = /** @type {{push: (event: object) => Promise<unknown>}} */ (queue);
+      return pushWithRetry(() => q.push(event), { label: EFFECT_QUEUE_NAME });
     },
   };
 }

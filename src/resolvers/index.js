@@ -18,6 +18,7 @@ import { lessonOp } from '../memory/lessons.js';
 import { forkRun } from '../recorder/fork.js';
 import { replayRun } from '../recorder/replay.js';
 import { issueKeyFrom, exportRunTrace, loadRun, loadRunsForIssue } from './panelData.js';
+import { pushWithRetry } from '../platform/queuePushRetry.js';
 
 // Node's CJS interop exposes `{ default, makeResolver }` while the Forge
 // bundler exposes the class itself. Accept both so unit tests and deploy agree.
@@ -72,9 +73,9 @@ resolver.define('retryStep', async (request) => {
   });
   const { Queue } = await import('@forge/events');
   const queue = new Queue({ key: 'step-queue' });
-  await queue.push({
+  await pushWithRetry(() => queue.push({
     body: { runId: step.runId, stepId: step.stepId, attempt },
-  });
+  }), { label: 'step-queue' });
   return { ok: true, step: updated };
 });
 
