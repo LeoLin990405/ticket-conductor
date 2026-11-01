@@ -32,6 +32,9 @@ import { buildEffectEvent, pushEffectEvent } from './queue.js';
  */
 export const MAX_EFFECT_TRIES = 5;
 
+/** Wait before re-checking a deferred child issue key. @constant {number} */
+export const CHILD_KEY_WAIT_SECONDS = 5;
+
 /** First retry delay. Later retries double it. @constant {number} */
 export const RETRY_BASE_SECONDS = 5;
 
@@ -421,6 +424,48 @@ export function createEffectApplier(deps = {}) {
         return effect;
       }
 
+      // A step comment with a deferred child key: wait for the step's
+      // createIssue effect to record `childIssueKey`. Re-push without spending
+      // a try; the watchdog re-pushes a pending row if this push is lost.
+      let toApply = null;
+      if (
+        effect.kind === 'comment' &&
+        effect.payload &&
+        !effect.payload.issueKey &&
+        typeof effect.payload.childOfStepId === 'string'
+      ) {
+        const owner = await store.getStep(effect.payload.childOfStepId);
+        const childKey = owner?.childIssueKey;
+        if (!childKey) {
+          if (owner && (owner.status === 'blocked' || owner.status === 'failed')) {
+            // The child issue will never exist; stop polling.
+            return effect;
+          }
+          if (!owner) {
+            const queue = await resolveQueue(deps);
+            return handleFailure({
+              store, queue, logger, effect,
+              attempt: MAX_EFFECT_TRIES,
+              error: new Error(`step ${effect.payload.childOfStepId} not found for deferred comment`),
+            });
+          }
+          try {
+            const queue = await resolveQueue(deps);
+            await pushEffectEvent(
+              queue,
+              buildEffectEvent(requestKey, CHILD_KEY_WAIT_SECONDS),
+            );
+          } catch (queueError) {
+            log(logger, 'error', 'Failed to re-push deferred comment', {
+              requestKey,
+              error: serializeError(queueError),
+            });
+          }
+          return effect;
+        }
+        toApply = { ...effect.payload, issueKey: childKey };
+      }
+
       const requestJira = await resolveRequestJira(deps);
       const attempt = (effect.tries ?? 0) + 1;
       let claimed;
@@ -438,7 +483,10 @@ export function createEffectApplier(deps = {}) {
       }
 
       try {
-        const result = await applyJiraEffect(claimed, { requestJira });
+        const result = await applyJiraEffect(
+          toApply ? { ...claimed, payload: toApply } : claimed,
+          { requestJira },
+        );
         let applied;
         try {
           applied = await store.updateEffect(

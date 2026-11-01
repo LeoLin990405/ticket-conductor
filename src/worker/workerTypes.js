@@ -169,13 +169,16 @@ function summarizeStepOutput(step) {
  * @returns {Array<Record<string, any>>}
  */
 function childCommentEffect(step, bodyText, discriminator) {
-  if (!step.childIssueKey) {
-    return [];
-  }
+  // The worker can run before the step's createIssue effect has applied. In
+  // that case defer the key: the applier resolves it from the step later. The
+  // request key does not depend on the payload, so a retry cannot double-post.
+  const payload = step.childIssueKey
+    ? { issueKey: step.childIssueKey, bodyText }
+    : { childOfStepId: step.stepId, bodyText };
   return [
     {
       kind: 'comment',
-      payload: { issueKey: step.childIssueKey, bodyText },
+      payload,
       discriminator,
     },
   ];
