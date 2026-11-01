@@ -1,0 +1,313 @@
+/**
+ * Rovo action handlers for Ticket Conductor (WP5).
+ *
+ * Each handler validates input, writes storage or enqueues work, and returns.
+ * None of them call the Jira mutation APIs. Child issues, comments, and
+ * transitions are effects created later by `startRun` and the workers.
+ *
+ * Action inputs cannot be arrays, so the plan arrives as `stepsJson`. Unit
+ * tests may also pass a `steps` array, which is the same structure after
+ * parsing. `record-decision` receives `type` and WP6 stores `memType`.
+ *
+ * @module actions
+ */
+
+import { listWorkerTypes } from '../worker/index.js';
+import { startRun } from '../run/stateMachine.js';
+import {
+  StoreValidationError,
+  createRun,
+  createSteps,
+  getRun,
+  listRunsByEpic,
+  listSteps,
+} from '../store/index.js';
+import { recall, record } from '../memory/index.js';
+
+/** Plans stay small enough for one chat confirmation. @constant {number} */
+export const MAX_PLAN_STEPS = 8;
+
+/**
+ * @param {unknown} error
+ * @returns {Error}
+ */
+function asError(error) {
+  if (error instanceof Error) {
+    return error;
+  }
+  return new StoreValidationError(String(error));
+}
+
+/**
+ * @param {Record<string, unknown>} payload
+ * @param {Record<string, unknown>} [context]
+ * @returns {string}
+ */
+function accountId(payload, context) {
+  const fromContext = context?.principal?.accountId
+    ?? context?.accountId;
+  if (typeof fromContext === 'string' && fromContext.length > 0) {
+    return fromContext;
+  }
+  const nested = payload?.context?.accountId;
+  if (typeof nested === 'string' && nested.length > 0) {
+    return nested;
+  }
+  return 'unknown';
+}
+
+/**
+ * Jira context is attached by Rovo when the chat is opened on an issue.
+ *
+ * @param {Record<string, unknown>} payload
+ * @returns {Record<string, unknown>}
+ */
+function jiraContext(payload) {
+  const context = payload?.context;
+  if (!context || typeof context !== 'object') {
+    return {};
+  }
+  const jira = /** @type {Record<string, unknown>} */ (context).jira;
+  return jira && typeof jira === 'object'
+    ? /** @type {Record<string, unknown>} */ (jira)
+    : {};
+}
+
+/**
+ * @param {Record<string, unknown>} payload
+ * @param {string} name
+ * @param {{required?: boolean, fallback?: unknown}} [options]
+ * @returns {string}
+ */
+function readString(payload, name, options = {}) {
+  const value = payload?.[name];
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value.trim();
+  }
+  if (options.fallback !== undefined && options.fallback !== null) {
+    const fallback = String(options.fallback).trim();
+    if (fallback.length > 0) {
+      return fallback;
+    }
+  }
+  if (options.required === false) {
+    return '';
+  }
+  throw new StoreValidationError(`${name} is required`);
+}
+
+/**
+ * @param {Record<string, unknown>} payload
+ * @returns {string}
+ */
+function projectKeyFrom(payload) {
+  const explicit = payload.projectKey;
+  if (typeof explicit === 'string' && explicit.trim().length > 0) {
+    return explicit.trim();
+  }
+  const fromJira = jiraContext(payload).projectKey;
+  if (typeof fromJira === 'string' && fromJira.length > 0) {
+    return fromJira;
+  }
+  const epicKey = typeof payload.epicKey === 'string' ? payload.epicKey : '';
+  const prefix = epicKey.split('-')[0];
+  if (prefix && prefix !== epicKey) {
+    return prefix;
+  }
+  throw new StoreValidationError('projectKey is required');
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {Array<{title: string, workerType: string, input: any}>}
+ */
+export function parsePlanSteps(raw) {
+  let steps = raw;
+  if (typeof raw === 'string') {
+    try {
+      steps = JSON.parse(raw);
+    } catch (error) {
+      throw new StoreValidationError(
+        `stepsJson is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  if (!Array.isArray(steps)) {
+    throw new StoreValidationError('stepsJson must be a JSON array');
+  }
+  if (steps.length < 1 || steps.length > MAX_PLAN_STEPS) {
+    throw new StoreValidationError(
+      `a plan must contain 1 to ${MAX_PLAN_STEPS} steps`,
+    );
+  }
+  const allowed = new Set(listWorkerTypes());
+  return steps.map((step, index) => {
+    if (!step || typeof step !== 'object' || Array.isArray(step)) {
+      throw new StoreValidationError(`steps[${index}] must be an object`);
+    }
+    const title = typeof step.title === 'string' ? step.title.trim() : '';
+    const workerType = typeof step.workerType === 'string' ? step.workerType.trim() : '';
+    if (!title) {
+      throw new StoreValidationError(`steps[${index}].title is required`);
+    }
+    if (!allowed.has(workerType)) {
+      throw new StoreValidationError(
+        `steps[${index}].workerType must be one of ${[...allowed].sort().join(', ')}`,
+      );
+    }
+    return {
+      title,
+      workerType,
+      input: step.input === undefined ? '' : step.input,
+    };
+  });
+}
+
+/**
+ * Save a plan. Returns in well under the 55 second action limit.
+ *
+ * @param {Record<string, unknown>} payload
+ * @param {Record<string, unknown>} [context]
+ */
+export async function planSplit(payload, context) {
+  const source = payload && typeof payload === 'object' ? payload : {};
+  const epicKey = readString(source, 'epicKey', {
+    fallback: jiraContext(source).issueKey,
+  });
+  const goal = readString(source, 'goal');
+  const projectKey = projectKeyFrom({ ...source, epicKey });
+  const steps = parsePlanSteps(
+    source.steps !== undefined ? source.steps : source.stepsJson,
+  );
+  const run = await createRun({
+    epicKey,
+    projectKey,
+    goal,
+    createdBy: accountId(source, context),
+  });
+  const stored = await createSteps(run.runId, steps);
+  const recalledMemories = await recall({ projectKey, query: goal, k: 5 });
+  return {
+    runId: run.runId,
+    steps: stored.map((step) => ({
+      stepId: step.stepId,
+      idx: step.idx,
+      title: step.title,
+      workerType: step.workerType,
+      input: step.input,
+      status: step.status,
+    })),
+    recalledMemories,
+  };
+}
+
+/**
+ * Start a run after the user confirms. `startRun` is a no-op once the run
+ * has left `planning`, which is the dispatch dedupe across retries.
+ *
+ * @param {Record<string, unknown>} payload
+ * @param {Record<string, unknown>} [_context]
+ * @param {object} [overrides] Test injection for the state machine.
+ */
+export async function dispatchRun(payload, _context, overrides) {
+  const source = payload && typeof payload === 'object' ? payload : {};
+  const runId = readString(source, 'runId');
+  if (source.confirm !== true) {
+    throw new StoreValidationError('dispatchRun requires confirm: true');
+  }
+  const run = await startRun(runId, overrides);
+  return { runId: run.runId, status: run.status };
+}
+
+/**
+ * @param {Record<string, unknown>} payload
+ */
+export async function getRunStatus(payload) {
+  const source = payload && typeof payload === 'object' ? payload : {};
+  let run = null;
+  if (typeof source.runId === 'string' && source.runId.trim()) {
+    run = await getRun(source.runId.trim());
+  } else {
+    const epicKey = readString(source, 'epicKey', {
+      fallback: jiraContext(source).issueKey,
+    });
+    const runs = await listRunsByEpic(epicKey, { limit: 1 });
+    run = runs[0] ?? null;
+  }
+  if (!run) {
+    return { run: null, steps: [] };
+  }
+  const steps = await listSteps(run.runId);
+  return {
+    run,
+    steps: steps.map((step) => ({
+      idx: step.idx,
+      title: step.title,
+      status: step.status,
+      childIssueKey: step.childIssueKey,
+      attempt: step.attempt,
+    })),
+  };
+}
+
+/**
+ * @param {Record<string, unknown>} payload
+ */
+export async function recallMemory(payload) {
+  const source = payload && typeof payload === 'object' ? payload : {};
+  const projectKey = readString(source, 'projectKey', {
+    fallback: jiraContext(source).projectKey,
+  });
+  const query = readString(source, 'query');
+  const memories = await recall({ projectKey, query, k: 5 });
+  return { memories };
+}
+
+/**
+ * The Rovo input is named `type`. Storage and WP6 persist `memType`.
+ *
+ * @param {Record<string, unknown>} payload
+ */
+export async function recordDecision(payload) {
+  const source = payload && typeof payload === 'object' ? payload : {};
+  const epicKey = readString(source, 'epicKey', {
+    fallback: jiraContext(source).issueKey,
+  });
+  const text = readString(source, 'text');
+  const type = readString(source, 'type', {
+    required: false,
+    fallback: source.memType,
+  });
+  if (!type) {
+    throw new StoreValidationError('type is required');
+  }
+  const projectKey = projectKeyFrom({ ...source, epicKey });
+  const { memId } = await record({
+    projectKey,
+    epicKey,
+    text,
+    type,
+  });
+  return { memId };
+}
+
+/**
+ * Action modules surface thrown errors as failed tool calls. Wrap the public
+ * handlers only at the Forge boundary if a caller wants a JSON error instead.
+ *
+ * @param {Function} handler
+ * @returns {Function}
+ */
+export function actionHandler(handler) {
+  return async function wrapped(payload, context) {
+    try {
+      return await handler(payload, context);
+    } catch (error) {
+      const normalized = asError(error);
+      return {
+        error: normalized.message,
+        code: /** @type {any} */ (normalized).code ?? 'ERROR',
+      };
+    }
+  };
+}
