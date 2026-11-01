@@ -44,6 +44,8 @@ import {
 } from './graph.js';
 import { withLock } from './locks.js';
 import { briefForStep } from '../skills/brief.js';
+import { maybeReviewWave } from './leadLoop.js';
+import { workSteps } from './digest.js';
 
 /**
  * Statuses after which a run must not change again in WP3.
@@ -258,6 +260,13 @@ async function recomputeRunStatusUnlocked(dependencies, runId) {
     return run;
   }
 
+  // The lead asked a person. Steps stay as they are until that person
+  // replies or transitions the Epic. A duplicate step report must not
+  // stop the run or spawn the next wave on its own.
+  if (run.status === 'awaiting-review') {
+    return run;
+  }
+
   const steps = await dependencies.store.listSteps(runId);
   const blocked = steps.some(
     (step) => step.status === 'failed' || step.status === 'blocked',
@@ -273,21 +282,30 @@ async function recomputeRunStatusUnlocked(dependencies, runId) {
     return blockedRun;
   }
 
-  const allDone =
-    steps.length > 0 && steps.every((step) => step.status === 'done');
-
-  if (allDone) {
-    const doneRun = await patchRun(dependencies.store, runId, {
-      status: 'done',
-    });
-    await ensureSummarizeStep(dependencies, doneRun, steps);
-    return doneRun;
-  }
-
   if (run.status === 'planning') {
     // startRun normally performs this transition. Reaching planning here means
     // the run was created but never dispatched; leave it for startRun.
     return run;
+  }
+
+  const work = workSteps(steps);
+  const inFlight = work.some(
+    (step) =>
+      step.status === 'queued'
+      || step.status === 'running'
+      || step.status === 'waiting',
+  );
+  if (inFlight) {
+    if (run.status !== 'running') {
+      return patchRun(dependencies.store, runId, { status: 'running' });
+    }
+    return run;
+  }
+
+  // Every planned step in the current wave is done, and nothing is waiting
+  // on the graph. The lead reads the digest and spawns, stops, or asks.
+  if (work.length > 0 && work.every((step) => step.status === 'done')) {
+    return maybeReviewWave(dependencies, run, steps);
   }
 
   if (run.status !== 'running') {
@@ -337,6 +355,21 @@ export async function startRun(runId, overrides) {
     const runningRun = await patchRun(dependencies.store, runId, {
       status: 'running',
     });
+
+    // Wave 1 is the plan itself. The event is written once: a second
+    // startRun returns above, while the run is no longer `planning`.
+    if (steps.length > 0) {
+      await recordEvent(dependencies.store, {
+        runId,
+        kind: 'wave_started',
+        detail: {
+          wave: 1,
+          title: 'Wave 1',
+          stepIdxs: steps.map((step) => step.idx),
+          generator: 'fallback',
+        },
+      });
+    }
 
     // Every sub-agent step gets a brief before its child issue is created,
     // so the issue description can show objective, tools, done-when, and

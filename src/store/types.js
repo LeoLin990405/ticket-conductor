@@ -51,6 +51,9 @@ export const RUN_STATUSES = Object.freeze([
   'blocked',
   'done',
   'failed',
+  // The lead paused after a wave and is waiting for a person.
+  // The watchdog does not fail steps while a run is in this status.
+  'awaiting-review',
 ]);
 
 /** @constant {ReadonlyArray<StepStatus>} */
@@ -98,6 +101,10 @@ export const EVENT_KINDS = Object.freeze([
   'memory.written',
   'replan',
   'run.forked',
+  // SuperAgent lead loop. Names are the ones the timeline renders.
+  'wave_started',
+  'lead_decision',
+  'digest_written',
 ]);
 
 /** @constant {ReadonlyArray<MemoryType>} */
@@ -110,7 +117,7 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * Run lifecycle: `planning -> running -> done`, with `blocked`/`failed` as
  * terminal error states.
  *
- * @typedef {'planning'|'running'|'blocked'|'done'|'failed'} RunStatus
+ * @typedef {'planning'|'running'|'blocked'|'done'|'failed'|'awaiting-review'} RunStatus
  */
 
 /**
@@ -168,6 +175,11 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {string} [forkedFromRunId] Original run when this run is a fork.
  * @property {number} [forkedFromStepIdx] Step the fork was taken from.
  * @property {number} [forkSeq] Last copied event seq from the original run.
+ * @property {number} [reviewedThroughWave] Highest wave the lead has already
+ *   decided. Integer, so the lead can compare-and-swap on it. `0` until the
+ *   first wave is reviewed. Do not remove this attribute once it is deployed.
+ * @property {object} [ledger] Wave digests and the last lead decision. One
+ *   `any` value. Digests are about 1 KB each.
  */
 
 /**
@@ -208,7 +220,8 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {any} [output] Worker output (capped at 64 KiB by the store).
  * @property {any} [error] Serialized error (capped at 64 KiB by the store).
  * @property {number} [stallCount] How many times the watchdog has found this step stuck.
- * @property {number[]} [dependsOn] Optional predecessor indexes. Read when present; not required.
+ * @property {number} [wave] 1-based wave. Plan-split steps are wave 1. The lead
+ *   writes 2 and 3. Missing means wave 1. Do not remove this attribute.
  */
 
 /**
@@ -218,6 +231,7 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {string} title Human-readable step title.
  * @property {string} workerType Registered worker type.
  * @property {number[]} [dependsOn] Indexes of earlier steps this one waits on.
+ * @property {number} [wave] Wave number. Omitted in a draft means wave 1.
  * @property {string} [skill] Skill pack name, when the plan resolved one.
  * @property {object} [brief] Sub-agent brief. See {@link Step}.
  * @property {any} [input] Worker input.
@@ -312,6 +326,12 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  *
  * @typedef {object} UpdateRunOptions
  * @property {number} [expectedUpdatedAt] Last `updatedAt` the caller has seen.
+ *   This is a float. Prefer the integer or string options below for new claims.
+ * @property {number} [expectedReviewedWave] Compare-and-swap on the integer
+ *   `reviewedThroughWave`. A mismatch returns null. Do not combine with
+ *   `expectedUpdatedAt` (float conditions have been rejected by Forge).
+ * @property {RunStatus} [expectedStatus] Compare-and-swap on the string
+ *   `status`. A mismatch returns null.
  */
 
 /**
@@ -353,7 +373,7 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
 /**
  * Flight-recorder event kind. The string is also the timeline label key.
  *
- * @typedef {'plan.created'|'step.queued'|'step.started'|'step.succeeded'|'step.failed'|'step.retried'|'watchdog.self-heal'|'effect.written'|'memory.written'|'replan'|'run.forked'} EventKind
+ * @typedef {'plan.created'|'step.queued'|'step.started'|'step.succeeded'|'step.failed'|'step.retried'|'watchdog.self-heal'|'effect.written'|'memory.written'|'replan'|'run.forked'|'wave_started'|'lead_decision'|'digest_written'} EventKind
  */
 
 /**

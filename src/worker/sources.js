@@ -526,18 +526,41 @@ export async function loadUpstream(step, ctx) {
   const explicit = step.dependsOn ?? asRecord(step.input).dependsOn;
   if (Array.isArray(explicit) && explicit.length > 0) {
     const wanted = new Set(explicit.map((value) => String(value)));
-    return steps.filter(
+    return presentUpstream(step, steps.filter(
       (candidate) =>
         candidate.stepId !== step.stepId &&
         (wanted.has(candidate.stepId) || wanted.has(String(candidate.idx))),
-    );
+    ));
   }
-  return steps.filter(
+  return presentUpstream(step, steps.filter(
     (candidate) =>
       candidate.stepId !== step.stepId &&
       candidate.status === 'done' &&
       typeof candidate.idx === 'number' &&
       typeof step.idx === 'number' &&
       candidate.idx < step.idx,
-  );
+  ));
+}
+
+/**
+ * Later waves read the digest stored on the step, not the upstream output.
+ * Wave 1 still receives the real output. That is the plan graph the
+ * existing steps already share.
+ *
+ * @param {import('../store/types.js').Step} step
+ * @param {Array<import('../store/types.js').Step>} upstream
+ * @returns {Array<import('../store/types.js').Step>}
+ */
+function presentUpstream(step, upstream) {
+  const digest = asRecord(step?.input).waveDigest;
+  const wave = Number.isInteger(step?.wave) && step.wave > 0 ? step.wave : 1;
+  if (wave <= 1 || typeof digest !== 'string' || digest.length === 0) {
+    return upstream;
+  }
+  return upstream.map((prior, index) => ({
+    ...prior,
+    output: index === 0
+      ? { summary: digest, digest: true }
+      : { summary: `${prior.title} is included in the wave digest`, digest: true },
+  }));
 }

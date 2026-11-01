@@ -22,6 +22,9 @@ export const EVENT_LABELS = Object.freeze({
   'memory.written': 'Memory written',
   replan: 'Re-plan',
   'run.forked': 'Fork',
+  wave_started: 'Wave started',
+  lead_decision: 'Lead decision',
+  digest_written: 'Digest written',
 });
 
 /**
@@ -57,6 +60,15 @@ export function markersFor(kind) {
   }
   if (kind === 'replan') {
     return ['replan'];
+  }
+  if (kind === 'wave_started') {
+    return ['wave'];
+  }
+  if (kind === 'lead_decision') {
+    return ['lead'];
+  }
+  if (kind === 'digest_written') {
+    return ['digest'];
   }
   return [];
 }
@@ -98,6 +110,9 @@ export function buildTimeline(events) {
       retry: markers.includes('retry'),
       selfHeal: markers.includes('self-heal'),
       replan: markers.includes('replan'),
+      wave: markers.includes('wave'),
+      lead: markers.includes('lead'),
+      digest: markers.includes('digest'),
       detail,
       title: typeof detail.title === 'string' ? detail.title : '',
     };

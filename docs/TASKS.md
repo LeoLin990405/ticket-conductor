@@ -328,6 +328,35 @@ The Run panel adds **Recall** (citations for this plan) and **Lessons** (accept,
 
 `npm test` covers: run 1 failure records a proposed lesson; run 2 is unchanged until accept; after accept the plan starts with check-deps, later steps depend on it, and the plan card cites the lesson id; reject stops that; edit/downvote keep the old row; `lessonsAt` / `recall({asOf})` return the version that held then; global lessons are recalled and rank under a project lesson; recall honours the byte budget; a summarize lesson is proposed once. The Run panel keeps the dependency graph on the Run tab beside Recall and Lessons.
 
+## WP14 — Lead loop with waves and context compression
+
+The package described in [docs/superagent-architecture.md](superagent-architecture.md). Demo script: [docs/wp14-demo.md](wp14-demo.md).
+
+### Interface
+
+```js
+maybeReviewWave(dependencies, run, steps) -> Run
+// Called when every non-summarize step is done and nothing is queued, running, or waiting.
+// Claims the wave with compare-and-swap on integer run.reviewedThroughWave (not updatedAt).
+// Decides spawn | stop | ask. Caps: 3 waves, 8 steps. Effort: small 1 follow-up, medium 2, large 3.
+
+resumeAwaitingRun({issueKey, event, listRuns, dependencies}) -> {status, action, runId}|null
+// awaiting-review only. `conductor stop` or a Done transition stops.
+// `conductor continue` or In Progress spawns the suggested steps.
+// `conductor spawn: <worker> | <title>` adds that one step.
+// A comment that contains `[Conductor wave]` is ignored.
+```
+
+`plan-split` still stores the caller's steps as wave 1 (`step.wave`, default 1). After that wave finishes, the lead may append steps whose `dependsOn` lists the finished wave. Those steps receive `input.waveDigest` and a `dependencyContext` built from the digest. Full outputs stay on the step and the child issue.
+
+`run.ledger` (any) holds `{digests:[{wave, text, bytes, stepIdxs}], lastDecision, resume}`. Each digest is at most 1024 UTF-8 bytes. `run.status` `awaiting-review` pauses the run. The watchdog skips steps in that run. The issue trigger resumes it. The trigger passes `allowLeadLlm: false` so the short invocation uses the deterministic rules. The step worker may call `@forge/llm`; the same `<untrusted>` fence wraps the digest.
+
+New event kinds: `wave_started`, `lead_decision`, `digest_written`. The timeline and the dependency graph show the wave. New attributes are append-only: `run.reviewedThroughWave` (integer), `run.ledger` (any), `step.wave` (integer). The entity key is still not stored as an attribute. Jira writes stay on the effects queue (`assumeTrustedRoute`).
+
+### Acceptance criteria
+
+`npm test` covers: a quiet wave stops and posts one Epic wave report; `unknown dependency` spawns `check-deps` with `dependsOn` and the child sees the digest rather than the full output; effort scaling and the 3-wave / 8-step caps; the model JSON is used when a client is passed and the prompt does not contain the raw output; invalid or disabled model calls fall back to the rules; `ask` pauses until `conductor continue`, `conductor stop`, or a Done transition; the wave report cannot unpause the run; the watchdog does not retry during `awaiting-review`; two claims on `reviewedThroughWave` produce one write. No production deploy.
+
 ## Flight recorder (replay / fork)
 
 Added after the WP1–WP9 split. It extends the store and the supervisor's Rovo actions. It does not add tools to `rovo:mcp` or `conductor-tools`. The write-up is [docs/flight-recorder.md](flight-recorder.md).
