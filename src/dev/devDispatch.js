@@ -42,6 +42,14 @@ export async function devDispatchWebtrigger(request) {
       }
       return reply(200, { effects: out });
     }
+    if (body.lessonOp && typeof body.lessonOp === 'object') {
+      const { lessonOp } = await import('../memory/lessons.js');
+      return reply(200, await lessonOp(body.lessonOp));
+    }
+    if (body.listLessons && typeof body.listLessons === 'object') {
+      const { listLessons } = await import('../memory/lessons.js');
+      return reply(200, { lessons: await listLessons(body.listLessons) });
+    }
     if (body.kvsProbe === true) {
       const { runKvsProbe } = await import('./kvsProbe.js');
       return reply(200, await runKvsProbe());
