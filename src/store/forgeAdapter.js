@@ -92,14 +92,16 @@ const KEY_FIELDS = {
 import { ENTITY_ATTRIBUTES } from './entitySchema.generated.js';
 
 /** Backoff for a transient KVS 422 right after a deploy. @constant {number[]} */
-export const TRANSIENT_422_BACKOFF_MS = Object.freeze([250, 750, 2000]);
+export const TRANSIENT_422_BACKOFF_MS = Object.freeze([500, 1500, 4000, 8000]);
 
 /**
  * A KVS 422 is transient only when the record matches the deployed schema:
  * every attribute is declared for that entity. Seen on dev for the first
  * requests after a major deploy that added attributes (5.4.0, 5.5.0); the
- * same write succeeds seconds later. A 422 for an undeclared attribute is a
- * real error and is not retried.
+ * same write succeeds later. A 422 for an undeclared attribute is a real
+ * error and is not retried. The budget (~14 s) fits a 25 s webtrigger; it
+ * covers short blips but not the ~5 minute window seen after the 5.12.0
+ * schema deploy, so check `kvsProbe` before demoing after a schema change.
  *
  * @param {unknown} error
  * @param {string} entityName
