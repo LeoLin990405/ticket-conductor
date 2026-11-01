@@ -1,0 +1,87 @@
+# Conductor tool contract (version 1)
+
+These are the JSON objects the Forge functions return. Forge action inputs cannot be arrays or objects, so the plan is the string `stepsJson`. Forge does not publish an output schema that can describe a step list. Do not look for an `outputs` block on these actions.
+
+`ok: true` means the tool finished. `ok: false` means it refused the input or the run was missing. The failure object is `{ ok: false, error, code }` and it has no `runId` unless the caller already had one. `code` is `VALIDATION` or `NOT_FOUND` when the store raised that error.
+
+Timestamps are epoch milliseconds. They are stored as Forge `float` attributes because they do not fit a 32-bit integer. Callers do not compare-and-swap them. The entity key (`runId`, `stepId`, `memId`) is not stored as an attribute. It appears in these objects so you can pass it to the next tool.
+
+## plan-split
+
+Success:
+
+```json
+{
+  "ok": true,
+  "runId": "uuid",
+  "status": "planning",
+  "epicKey": "PAY-1",
+  "projectKey": "PAY",
+  "steps": [
+    {
+      "stepId": "uuid",
+      "idx": 0,
+      "title": "Find related issues",
+      "workerType": "research",
+      "input": "label = refunds",
+      "status": "queued"
+    }
+  ],
+  "recalledMemories": [
+    {
+      "memId": "uuid",
+      "projectKey": "PAY",
+      "memType": "decision",
+      "text": "Refunds stay on the ledger",
+      "sourceIssue": "PAY-9",
+      "runId": null
+    }
+  ]
+}
+```
+
+`workerType` you may send: `research`, `draft-spec`, `check-deps`. One to eight steps. `stepsJson` is the array above, serialized as one string.
+
+## dispatch-run
+
+Success: `{ "ok": true, "runId": "uuid", "status": "running" }`.
+
+A second call with the same `runId` returns `running` again and does not enqueue another copy of the steps.
+
+## get-run-status
+
+Success:
+
+```json
+{
+  "ok": true,
+  "run": {
+    "runId": "uuid",
+    "epicKey": "PAY-1",
+    "projectKey": "PAY",
+    "goal": "Ship payment refunds",
+    "status": "running",
+    "summary": null,
+    "createdAt": 1700000000000,
+    "updatedAt": 1700000001000
+  },
+  "steps": [
+    {
+      "idx": 0,
+      "title": "Find related issues",
+      "workerType": "research",
+      "status": "queued",
+      "childIssueKey": null,
+      "attempt": 0
+    }
+  ]
+}
+```
+
+`run` is null and `steps` is empty when the Epic has no run. `status` on a run is `planning`, `running`, `blocked`, `done`, or `failed`.
+
+## recall-memory
+
+Success: `{ "ok": true, "memories": [ /* same memory object as recalledMemories */ ] }`.
+
+At most five memories. Rows with `supersededBy` set, and rows whose expiry is in the past, are not included.

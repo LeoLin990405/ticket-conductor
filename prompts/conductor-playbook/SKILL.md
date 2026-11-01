@@ -74,7 +74,7 @@ Save only: call `plan-split` with `epicKey`, `goal`, and `stepsJson`. Do not cal
 
 Confirm: the user agrees to the plan you showed (any yes: "yes", "ok", "go", "save and start it", "run it"), or the original request already asked you to run it. Call `plan-split` immediately in that same turn; do not show the plan again or ask a second question. From its result, take `runId`. Then call `dispatch-run` with that `runId` only. Rovo shows its own confirmation card; call it once and do not retry if the card is still open. Then call `get-run-status` with that `runId`.
 
-`plan-split` returns `{ runId, steps, recalledMemories }`. The new steps are `queued`, `attempt` is `0`, and `createdAt` is set. `deadlineAt` and `childIssueKey` are not set yet. If `recalledMemories` contains a decision you did not mention, mention it in the next reply.
+`plan-split` returns `{ ok, runId, status, steps, recalledMemories }`. `ok` is true. `status` is `planning`. The new steps are `queued`, `attempt` is `0`, and `createdAt` is set. `deadlineAt` and `childIssueKey` are not set yet. If `recalledMemories` contains a decision you did not mention, mention it in the next reply.
 
 `dispatch-run` returns `{ runId, status }`. Status `running` means `startRun` accepted the run. Child issues appear only after the `createIssue` effects apply.
 
@@ -89,9 +89,9 @@ On "status", "what is running", or "what happened", call `get-run-status`. Pass 
 Report:
 
 - run `status` (`planning`, `running`, `blocked`, `done`, or `failed`) and `goal`
-- for each step: `idx`, `title`, `status`, `attempt`, `childIssueKey`
+- for each step: `idx`, `title`, `workerType`, `status`, `attempt`, `childIssueKey`
 
-`queued` and no `childIssueKey` means the effect is not applied yet. `running` with an `attempt` greater than `0` means the step was retried. `blocked` or `failed` means you say so and quote `error` when the result includes it. Do not invent a cause.
+`queued` with `childIssueKey` null means the effect is not applied yet. `running` with an `attempt` greater than `0` means the step was retried. `blocked` or `failed` means you say so and quote `error` when the result includes it. Do not invent a cause.
 
 Point the user at the Run panel on the Epic. The panel shows the same run and steps. You do not refresh it yourself.
 

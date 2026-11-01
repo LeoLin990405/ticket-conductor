@@ -22,9 +22,12 @@
 # The skill description is what makes the procedure available.
 # Conversation starters stay on the agent. They are copied from prompts/router.md.
 #
-# Do not add llm, permissions.external, a dynamic web trigger, rovo:mcp,
-# rovo:agentConnector, or a sql module. Workers are the step-worker and
-# effect-applier consumers, each with timeoutSeconds 900. That wiring is WP9's.
+# rovo:mcp is included (one module, key conductor-mcp). It exposes
+# plan-split, dispatch-run, get-run-status, and recall-memory to Rovo
+# Studio agents and, after an admin enables them, to external MCP clients.
+# Do not add a second rovo:mcp module. Do not add llm, permissions.external,
+# rovo:agentConnector, or a sql module. Workers stay the step-worker and
+# effect-applier consumers, each with timeoutSeconds 900.
 
 resources:
   - key: conductor-prompts
@@ -49,6 +52,20 @@ modules:
         - record-decision
       skills:
         - conductor-playbook
+    - key: conductor-handoff
+      name: Conductor handoff
+      description: Another agent. Hands a Jira goal to Ticket Conductor and reads the run status. It does not write to Jira itself.
+      prompt: resource:conductor-prompts;handoff.md
+      conversationStarters:
+        - Hand this Epic's goal to Conductor
+        - Read the Conductor status for this Epic
+      actions:
+        - plan-split
+        - dispatch-run
+        - get-run-status
+        - recall-memory
+      skills:
+        - conductor-tools
   rovo:skill:
     - key: conductor-playbook
       source:
@@ -60,3 +77,20 @@ modules:
           - get-run-status
           - recall-memory
           - record-decision
+    - key: conductor-tools
+      source:
+        dir: prompts/conductor-tools
+      dependencies:
+        tools:
+          - plan-split
+          - dispatch-run
+          - get-run-status
+          - recall-memory
+  rovo:mcp:
+    - key: conductor-mcp
+      name: Conductor MCP
+      tools:
+        - plan-split
+        - dispatch-run
+        - get-run-status
+        - recall-memory

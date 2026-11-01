@@ -10,7 +10,7 @@ Throwaway code lives only in [`spikes/capability-spike/`](../spikes/capability-s
 |---|---|---|
 | Q1 | Yes. A Forge function can call an Atlassian-hosted model through `@forge/llm` (`chat`, `stream`, `list`). The Router can also reason with no extra API. An external model works only with declared egress and an encrypted variable. | Keep planning in the Router's own Rovo model. Do not add `@forge/llm` or an external API to the MVP. |
 | Q2 | No documented way for one `rovo:agent` to invoke another agent. A Forge agent invokes `action` modules from the same app. `rovo:mcp` lets a *different* Rovo Studio agent, or an external MCP client, call this app's actions. | Workers stay async consumers in this app (`@forge/events` `Queue`, `timeoutSeconds: 900`). |
-| Q3 | `rovo:skill` exists and is Preview. The module key for an action is `action`, not `rovo:action`. `rovo:mcp` is Preview, one module per app. | Add one `rovo:skill` for the Router playbook. Leave `rovo:mcp` as a stretch. |
+| Q3 | `rovo:skill` exists and is Preview. The module key for an action is `action`, not `rovo:action`. `rovo:mcp` is Preview, one module per app. | Add one `rovo:skill` for the Router playbook. Leave `rovo:mcp` as a stretch. Superseded for the bonus work by [docs/spike-rovo-skill-mcp.md](spike-rovo-skill-mcp.md): the product manifest now has `conductor-tools`, the `conductor-handoff` agent, and one `rovo:mcp`. |
 | Q4 | Forge SQL is a shipped product (`@forge/sql` 4.0.9 on npm) with published per-install quotas. Custom Entity Store covers the run/step/effect/memory queries. | Custom Entity Store for those four records, KVS for small lock and idempotency keys. Not Forge SQL. Store epoch milliseconds as `float`, never `integer`. |
 
 ## Q1. Can a Forge function call an LLM?
