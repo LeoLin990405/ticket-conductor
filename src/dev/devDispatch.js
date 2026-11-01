@@ -29,6 +29,39 @@ export async function devDispatchWebtrigger(request) {
   }
   try {
     const body = request?.body ? JSON.parse(request.body) : {};
+    if (body.inspectEffects === true) {
+      const { getStore } = await import('../store/index.js');
+      const store = getStore();
+      const out = [];
+      for (const status of ['pending', 'retrying', 'applying']) {
+        for (const effect of await store.listEffectsByStatus(status)) {
+          const ownerId = effect.payload?.childOfStepId;
+          const owner = ownerId ? await store.getStep(ownerId) : null;
+          out.push({ effect, owner });
+        }
+      }
+      return reply(200, { effects: out });
+    }
+    if (body.lessonOp && typeof body.lessonOp === 'object') {
+      const { lessonOp } = await import('../memory/lessons.js');
+      return reply(200, await lessonOp(body.lessonOp));
+    }
+    if (body.listLessons && typeof body.listLessons === 'object') {
+      const { listLessons } = await import('../memory/lessons.js');
+      return reply(200, { lessons: await listLessons(body.listLessons) });
+    }
+    if (typeof body.replayRun === 'string') {
+      const { replayRun } = await import('../recorder/replay.js');
+      return reply(200, await replayRun(body.replayRun));
+    }
+    if (body.forkRun && typeof body.forkRun === 'object') {
+      const { forkRun } = await import('../recorder/fork.js');
+      return reply(200, await forkRun(body.forkRun));
+    }
+    if (typeof body.listEvents === 'string') {
+      const { getStore } = await import('../store/index.js');
+      return reply(200, { events: await getStore().listEventsByRun(body.listEvents) });
+    }
     if (body.kvsProbe === true) {
       const { runKvsProbe } = await import('./kvsProbe.js');
       return reply(200, await runKvsProbe());

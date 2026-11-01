@@ -140,3 +140,26 @@ test('concurrent completions append only one summarize step', async () => {
   const all = await harness.store.listSteps(run.runId);
   assert.equal(all.filter((step) => step.workerType === 'summarize').length, 1);
 });
+
+test('startRun pushes the remaining steps when one step push is refused', async () => {
+  const harness = createHarness();
+  const run = await harness.createRun();
+  await harness.createSteps(run.runId, [
+    { title: 'One', workerType: 'draft-spec', input: {} },
+    { title: 'Two', workerType: 'research', input: {} },
+  ]);
+  const pushed = [];
+  let calls = 0;
+  const dependencies = {
+    ...harness.dependencies,
+    async enqueueStep(payload) {
+      calls += 1;
+      if (calls === 1) throw new Error('400 Bad Request');
+      pushed.push(payload);
+    },
+  };
+  const started = await startRun(run.runId, dependencies);
+  assert.equal(started.status, 'running');
+  assert.equal(calls, 2);
+  assert.equal(pushed.length, 1);
+});

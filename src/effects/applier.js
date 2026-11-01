@@ -36,6 +36,17 @@ export const MAX_EFFECT_TRIES = 5;
 /** Wait before re-checking a deferred child issue key. @constant {number} */
 export const CHILD_KEY_WAIT_SECONDS = 5;
 
+/** Slower re-check once a deferred comment has waited a minute. @constant {number} */
+export const CHILD_KEY_SLOW_WAIT_SECONDS = 30;
+
+/**
+ * Give up on a deferred comment whose child issue key has not appeared after
+ * this long (the step's createIssue was lost, e.g. a queue push refused during
+ * a deploy). Without a cap the effect re-pushes itself forever.
+ * @constant {number}
+ */
+export const CHILD_KEY_MAX_WAIT_MS = 20 * 60 * 1000;
+
 /** First retry delay. Later retries double it. @constant {number} */
 export const RETRY_BASE_SECONDS = 5;
 
@@ -470,11 +481,39 @@ export function createEffectApplier(deps = {}) {
               error: new Error(`step ${effect.payload.childOfStepId} not found for deferred comment`),
             });
           }
+          const nowMs = typeof deps.now === 'function' ? deps.now() : Date.now();
+          const waitedMs = nowMs - (Number(effect.updatedAt) || nowMs);
+          if (waitedMs > CHILD_KEY_MAX_WAIT_MS) {
+            log(logger, 'warn', 'Deferred comment gave up: child issue key never appeared', {
+              requestKey,
+              stepId: effect.payload.childOfStepId,
+              waitedMs,
+            });
+            try {
+              return await store.updateEffect(
+                requestKey,
+                {
+                  status: 'failed',
+                  // The deployed effect entity has no `error` attribute; `result` is `any`.
+                  result: { name: 'ChildIssueMissing', message: `step ${effect.payload.childOfStepId} has no child issue key after ${Math.round(waitedMs / 1000)}s` },
+                },
+                { expectedStatus: effect.status },
+              );
+            } catch (storeError) {
+              if (storeError?.code === 'CONFLICT' || storeError?.name === 'ConflictError') {
+                return store.getEffect(requestKey);
+              }
+              throw storeError;
+            }
+          }
           try {
             const queue = await resolveQueue(deps);
             await pushEffectEvent(
               queue,
-              buildEffectEvent(requestKey, CHILD_KEY_WAIT_SECONDS),
+              buildEffectEvent(
+                requestKey,
+                waitedMs > 60_000 ? CHILD_KEY_SLOW_WAIT_SECONDS : CHILD_KEY_WAIT_SECONDS,
+              ),
             );
           } catch (queueError) {
             log(logger, 'error', 'Failed to re-push deferred comment', {
