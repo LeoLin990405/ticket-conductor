@@ -1,0 +1,68 @@
+/**
+ * Read-only resolver for the Run panel (WP8), plus an optional retry.
+ *
+ * The panel must stay under the 25 second UI resolver limit, so these
+ * handlers only read the store or push one queue event. They do not call Jira.
+ *
+ * @module resolvers
+ */
+
+import resolverModule from '@forge/resolver';
+
+import { deadlineFor } from '../run/stateMachine.js';
+import {
+  getStep,
+  updateStep,
+} from '../store/index.js';
+import { issueKeyFrom, loadRun, loadRunsForIssue } from './panelData.js';
+
+// Node's CJS interop exposes `{ default, makeResolver }` while the Forge
+// bundler exposes the class itself. Accept both so unit tests and deploy agree.
+const Resolver = typeof resolverModule === 'function'
+  ? resolverModule
+  : resolverModule.default;
+
+const resolver = new Resolver();
+
+export { issueKeyFrom, loadRun, loadRunsForIssue } from './panelData.js';
+
+resolver.define('getRunsForIssue', async (request) => {
+  return loadRunsForIssue(issueKeyFrom(request));
+});
+
+resolver.define('getRun', async (request) => {
+  const runId = request?.payload?.runId;
+  if (typeof runId !== 'string' || runId.length === 0) {
+    return { run: null, steps: [], effects: [], memories: [] };
+  }
+  return loadRun(runId);
+});
+
+resolver.define('retryStep', async (request) => {
+  const stepId = request?.payload?.stepId;
+  if (typeof stepId !== 'string' || stepId.length === 0) {
+    return { ok: false, error: 'stepId is required' };
+  }
+  const step = await getStep(stepId);
+  if (!step) {
+    return { ok: false, error: 'step not found' };
+  }
+  if (step.status !== 'failed' && step.status !== 'blocked') {
+    return { ok: false, error: 'only a failed or blocked step can be retried' };
+  }
+  const attempt = step.attempt + 1;
+  const updated = await updateStep(stepId, {
+    status: 'queued',
+    attempt,
+    deadlineAt: deadlineFor(Date.now()),
+    error: undefined,
+  });
+  const { Queue } = await import('@forge/events');
+  const queue = new Queue({ key: 'step-queue' });
+  await queue.push({
+    body: { runId: step.runId, stepId: step.stepId, attempt },
+  });
+  return { ok: true, step: updated };
+});
+
+export const panelResolver = resolver.getDefinitions();

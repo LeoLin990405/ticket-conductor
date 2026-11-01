@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { createMemoryStore, resetStore, setStore } from '../../store/index.js';
+import { issueKeyFrom, loadRun, loadRunsForIssue } from '../panelData.js';
+
+test('issueKeyFrom prefers the payload and falls back to the Forge context', () => {
+  assert.equal(issueKeyFrom({ payload: { issueKey: 'PAY-1' } }), 'PAY-1');
+  assert.equal(issueKeyFrom({
+    context: { extension: { issue: { key: 'PAY-2' } } },
+  }), 'PAY-2');
+  assert.equal(issueKeyFrom({}), '');
+});
+
+test('loadRunsForIssue and loadRun return the epic run, steps, and effects', async () => {
+  const store = createMemoryStore({ now: () => 1_700_000_000_000 });
+  setStore(store);
+  try {
+    const run = await store.createRun({
+      epicKey: 'PAY-1',
+      projectKey: 'PAY',
+      goal: 'Ship refunds',
+      createdBy: 'acct',
+    });
+    await store.createSteps(run.runId, [
+      { title: 'Research', workerType: 'research' },
+    ]);
+    await store.putEffectIfAbsent({
+      requestKey: 'effect-1',
+      runId: run.runId,
+      kind: 'comment',
+      payload: { issueKey: 'PAY-1', bodyText: 'hello' },
+    });
+    await store.addMemory({
+      projectKey: 'PAY',
+      memType: 'decision',
+      text: 'Keep the ledger',
+      sourceIssue: 'PAY-1',
+      runId: run.runId,
+    });
+
+    const listed = await loadRunsForIssue('PAY-1');
+    assert.equal(listed.runs.length, 1);
+    assert.equal(listed.runs[0].goal, 'Ship refunds');
+
+    const detail = await loadRun(run.runId);
+    assert.equal(detail.steps.length, 1);
+    assert.equal(detail.effects.length, 1);
+    assert.equal(detail.effects[0].kind, 'comment');
+    assert.equal(detail.memories[0].memType, 'decision');
+    assert.deepEqual(await loadRunsForIssue(''), { issueKey: '', runs: [] });
+  } finally {
+    resetStore();
+  }
+});
