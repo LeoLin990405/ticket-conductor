@@ -134,6 +134,37 @@ async function patchRun(store, runId, patch) {
 }
 
 /**
+ * Set `run.summarizeQueued` once, using the store's `expectedUpdatedAt` CAS.
+ *
+ * @param {object} dependencies
+ * @param {string} runId
+ * @returns {Promise<boolean>} True only for the caller that set the flag.
+ */
+async function claimSummarize(dependencies, runId) {
+  for (let tries = 0; tries < 6; tries += 1) {
+    const latest = await dependencies.store.getRun(runId);
+    if (!latest || latest.summarizeQueued === true) {
+      return false;
+    }
+    try {
+      await dependencies.store.updateRun(
+        runId,
+        { summarizeQueued: true },
+        { expectedUpdatedAt: latest.updatedAt },
+      );
+      return true;
+    } catch (error) {
+      if (error?.name === 'ConflictError' || error?.code === 'CONFLICT') {
+        continue;
+      }
+      dependencies.logger.error('WP3 could not claim the summarize step', error);
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
  * Append the automatic `summarize` step exactly once.
  *
  * The step is generated after the run reaches `done`. It has no child issue:
@@ -145,8 +176,14 @@ async function patchRun(store, runId, patch) {
  * @param {import('../store/types.js').Step[]} steps
  * @returns {Promise<import('../store/types.js').Step|null>}
  */
-async function ensureSummarizeStep(dependencies, run, steps) {
+export async function ensureSummarizeStep(dependencies, run, steps) {
   if (steps.some((step) => step.workerType === SUMMARIZE_WORKER_TYPE)) {
+    return null;
+  }
+  // Two steps finishing at nearly the same time both reach here with a step
+  // list that has no summarize step yet. Claim the append with a
+  // compare-and-set on the run's `updatedAt`; only the winner creates it.
+  if (!(await claimSummarize(dependencies, run.runId))) {
     return null;
   }
 

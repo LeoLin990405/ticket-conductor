@@ -210,6 +210,8 @@ app:
             type: float
           summary:
             type: any
+          summarizeQueued:
+            type: boolean
         indexes:
           - name: by-epic
             partition:
