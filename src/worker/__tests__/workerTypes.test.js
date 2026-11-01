@@ -259,3 +259,15 @@ test('research still passes real JQL strings through', async () => {
   );
   assert.equal(calls[0], 'project = TD ORDER BY created');
 });
+
+test('researchWorker defers its comment when the child issue key is not set yet', async () => {
+  const { researchWorker } = await import('../workerTypes.js');
+  const result = await researchWorker(
+    { stepId: 's-1', title: 'Research', input: 'recent changes' },
+    { run: { projectKey: 'TD', epicKey: 'TD-1' }, jira: { searchIssues: async () => [] } },
+  );
+  assert.equal(result.output.count, 0);
+  assert.equal(result.effects.length, 1);
+  assert.deepEqual(Object.keys(result.effects[0].payload).sort(), ['bodyText', 'childOfStepId']);
+  assert.equal(result.effects[0].payload.childOfStepId, 's-1');
+});

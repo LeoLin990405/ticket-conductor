@@ -729,3 +729,50 @@ test('createForgeQueue lazily builds the effect queue and pushes the event', asy
     { body: { requestKey: 'request-1' }, delayInSeconds: 10 },
   ]);
 });
+
+// Regression (TD-11): the research worker ran before the step's createIssue
+// effect applied, so it had no childIssueKey and dropped its comment.
+test('a deferred step comment waits for the child key and posts once', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira((path) =>
+    path.endsWith('/comment') ? jsonResponse({ id: 'c1' }) : jsonResponse({ key: 'TC-9' }));
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+  try {
+    const { runId, stepId } = await seedStep(store);
+    const comment = {
+      runId,
+      stepId,
+      kind: 'comment',
+      payload: { childOfStepId: stepId, bodyText: 'Research: none found' },
+      discriminator: 'research-comment',
+    };
+    await enqueueEffect(comment);
+    // Applied before the child exists: no Jira call, re-pushed, still pending.
+    const waiting = await effectApplierHandler(queue.events[0]);
+    assert.equal(jira.calls.length, 0);
+    assert.equal(waiting.status, 'pending');
+    assert.equal(queue.events.length, 2);
+
+    await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'createIssue',
+      payload: { projectKey: 'TC', parentKey: 'TC-1', summary: 'Child', issueType: 'Task' },
+      discriminator: 'child-issue',
+    });
+    await effectApplierHandler(queue.events[2]);
+    assert.equal((await store.getStep(stepId)).childIssueKey, 'TC-9');
+
+    const applied = await effectApplierHandler(queue.events[1]);
+    await effectApplierHandler(queue.events[1]); // duplicate delivery
+    // A watchdog retry of the worker enqueues the same comment again.
+    const again = await enqueueEffect(comment);
+    assert.equal(again.created, false);
+    assert.equal(applied.status, 'applied');
+    const commentCalls = jira.calls.filter((call) => call.path.endsWith('/comment'));
+    assert.equal(commentCalls.length, 1);
+    assert.match(commentCalls[0].path, /TC-9/);
+  } finally {
+    teardown();
+  }
+});

@@ -201,11 +201,21 @@ function validateCreateIssuePayload(payload) {
  * @param {any} payload
  * @returns {{issueKey: string, body: Record<string, unknown>}}
  */
-function validateCommentPayload(payload) {
+function validateCommentPayload(payload, { allowDeferredKey = false } = {}) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new EffectValidationError('comment payload must be an object');
   }
-  const issueKey = requireString(payload.issueKey, 'comment.issueKey');
+  // A step comment may be enqueued before its child issue exists. It then
+  // carries `childOfStepId`, and the applier fills `issueKey` from the step's
+  // `childIssueKey` when it applies the effect.
+  const deferred =
+    allowDeferredKey &&
+    payload.issueKey === undefined &&
+    typeof payload.childOfStepId === 'string' &&
+    payload.childOfStepId.length > 0;
+  const issueKey = deferred
+    ? undefined
+    : requireString(payload.issueKey, 'comment.issueKey');
   if (payload.bodyAdf === undefined && payload.bodyText === undefined) {
     throw new EffectValidationError(
       'comment payload needs bodyAdf or bodyText',
@@ -414,7 +424,7 @@ export function validateEffectPayload(kind, payload) {
   if (kind === 'createIssue') {
     validateCreateIssuePayload(payload);
   } else if (kind === 'comment') {
-    validateCommentPayload(payload);
+    validateCommentPayload(payload, { allowDeferredKey: true });
   } else if (kind === 'transition') {
     validateTransitionPayload(payload);
   } else {
