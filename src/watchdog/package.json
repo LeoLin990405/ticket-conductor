@@ -1,0 +1,5 @@
+{
+  "name": "@ticket-conductor/watchdog",
+  "private": true,
+  "type": "module"
+}
