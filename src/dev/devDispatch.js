@@ -29,6 +29,10 @@ export async function devDispatchWebtrigger(request) {
   }
   try {
     const body = request?.body ? JSON.parse(request.body) : {};
+    if (body.kvsProbe === true) {
+      const { runKvsProbe } = await import('./kvsProbe.js');
+      return reply(200, await runKvsProbe());
+    }
     let runId = String(body.runId ?? '');
     if (body.plan) {
       runId = (await planSplit(body.plan, {})).runId;

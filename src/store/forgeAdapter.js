@@ -233,6 +233,16 @@ export function createForgeBackend(sdkOrLoader) {
       if (!current || current.record[field] !== expected) {
         return false;
       }
+      // The condition held, so the write itself was refused (for example an
+      // attribute the deployed schema does not declare). Float, integer, and
+      // string conditions are all accepted by Forge KVS (dev probe, 4.8.0).
+      if (error && typeof error === 'object') {
+        error.kvsWrite = {
+          entityName,
+          conditionField: field,
+          attributes: Object.keys(record).sort(),
+        };
+      }
       throw error;
     }
   }
