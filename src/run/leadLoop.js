@@ -999,6 +999,7 @@ export async function resumeAwaitingRun(input) {
   if (!claimed) {
     return { status: 'ignored', reason: 'already-resumed', runId: run.runId };
   }
+  await dependencies.markActive?.();
   const predecessors = work.filter((step) => waveOf(step) === wave);
   try {
     await spawnWave(

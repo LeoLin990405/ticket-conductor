@@ -309,6 +309,20 @@ export function createWatchdog(dependencies) {
     throw new TypeError('createWatchdog: store is required');
   }
   assertFunction(pushStep, 'pushStep');
+
+  // Per-pass cache: several stuck steps of one run share one getRun read.
+  // Cleared at the start of every pass and whenever the run is written.
+  /** @type {Map<string, Promise<any>>} */
+  const runCache = new Map();
+  function getRunCached(runId) {
+    if (!runCache.has(runId)) {
+      runCache.set(runId, Promise.resolve().then(() => store.getRun(runId)).catch((error) => {
+        runCache.delete(runId);
+        throw error;
+      }));
+    }
+    return runCache.get(runId);
+  }
   assertFunction(pushEffect, 'pushEffect');
 
   for (const method of [
@@ -356,7 +370,7 @@ export function createWatchdog(dependencies) {
   async function blockRun(runId) {
     let lastError = null;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const run = await store.getRun(runId);
+      const run = await getRunCached(runId);
       if (!run) {
         return null;
       }
@@ -364,6 +378,7 @@ export function createWatchdog(dependencies) {
         return run;
       }
       try {
+        runCache.delete(runId);
         return await store.updateRun(
           runId,
           { status: 'blocked' },
@@ -517,7 +532,7 @@ export function createWatchdog(dependencies) {
     let run = null;
 
     try {
-      run = await store.getRun(step.runId);
+      run = await getRunCached(step.runId);
     } catch (error) {
       errors.push({
         scope: 'run',
@@ -657,7 +672,7 @@ export function createWatchdog(dependencies) {
     // The lead asked a person. A queued row in that run is waiting on the
     // reply, not on the watchdog. Retrying it, or failing it after three
     // passes, would unblock work the human has not approved.
-    const pausedRun = await store.getRun(step.runId);
+    const pausedRun = await getRunCached(step.runId);
     if (pausedRun?.status === 'awaiting-review') {
       return {
         status: 'skipped',
@@ -773,6 +788,7 @@ export function createWatchdog(dependencies) {
     const nowMs = assertFiniteNumber(
       options.now === undefined ? clock() : options.now,
     );
+    runCache.clear();
     /** @type {WatchdogSummary} */
     const summary = {
       now: nowMs,

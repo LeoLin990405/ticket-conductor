@@ -15,6 +15,7 @@ import {
 } from './constants.js';
 import { createForgeQueuePusher } from './queues.js';
 import { createWatchdog } from './watchdog.js';
+import { shouldScan } from './gate.js';
 
 export {
   DEFAULT_CONCURRENCY,
@@ -67,6 +68,12 @@ export function createWatchdogHandler(dependencies) {
  * @returns {Promise<import('./watchdog.js').WatchdogSummary>}
  */
 export async function watchdogHandler() {
+  // Off-tick passes cost zero KVS reads; idle passes cost one small read.
+  const gate = await shouldScan();
+  if (!gate.scan) {
+    console.log(`[watchdog] skipped=${gate.reason}`);
+    return { skipped: gate.reason };
+  }
   const store = getStore();
   const watchdog = createWatchdog({
     store,

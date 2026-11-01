@@ -56,6 +56,7 @@ export {
 
 /** @type {import('./types.js').Store|null} */
 let activeStore = null;
+let activeIsForge = false;
 
 /** Methods every store object must provide. @constant */
 const REQUIRED_METHODS = Object.freeze([
@@ -92,6 +93,7 @@ const REQUIRED_METHODS = Object.freeze([
 export function getStore() {
   if (!activeStore) {
     activeStore = createForgeStore();
+    activeIsForge = true;
   }
   return activeStore;
 }
@@ -114,6 +116,7 @@ export function setStore(store) {
     }
   }
   activeStore = store;
+  activeIsForge = false;
   return activeStore;
 }
 
@@ -131,8 +134,13 @@ export function resetStore() {
  * @param {import('./types.js').CreateRunInput} input
  * @returns {Promise<import('./types.js').Run>}
  */
-export function createRun(input) {
-  return getStore().createRun(input);
+export async function createRun(input) {
+  const run = await getStore().createRun(input);
+  if (activeIsForge) {
+    const { markActive } = await import('../watchdog/gate.js');
+    await markActive();
+  }
+  return run;
 }
 
 /**

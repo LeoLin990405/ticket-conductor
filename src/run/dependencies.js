@@ -147,6 +147,11 @@ export function resolveDependencies(overrides = {}) {
     // issue trigger: that invocation is too short for a model call.
     llm: overrides.llm,
     allowLeadLlm: overrides.allowLeadLlm !== false,
+    // Re-opens the watchdog gate when a paused run resumes. Production only:
+    // a test that injects its own store gets no KVS write.
+    markActive: overrides.markActive ?? (overrides.store
+      ? undefined
+      : async () => (await import('../watchdog/gate.js')).markActive()),
   };
 
   if (!dependencies.store || typeof dependencies.store !== 'object') {
