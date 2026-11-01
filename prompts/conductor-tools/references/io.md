@@ -86,4 +86,4 @@ Success:
 
 Success: `{ "ok": true, "memories": [ /* same memory object as recalledMemories */ ] }`.
 
-At most five memories. Rows with `supersededBy` set, and rows whose expiry is in the past, are not included.
+At most five memories, and at most 1536 bytes of text. Each memory includes `scope`. A planner lesson is included only when it is accepted, has a vote, and has a scope; its `text` is the lesson summary. Rows with `supersededBy` set, and rows whose expiry is in the past, are not included.

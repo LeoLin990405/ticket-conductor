@@ -248,10 +248,30 @@ async function blockStep(store, effect, error, logger) {
     if (step.status === 'done') {
       return step;
     }
-    return await store.updateStep(effect.stepId, {
+    const updated = await store.updateStep(effect.stepId, {
       status: 'blocked',
       error: serializeError(error),
     });
+    try {
+      const { recordFailureLesson } = await import('../memory/lessons.js');
+      const run = await store.getRun(updated.runId);
+      if (run) {
+        await recordFailureLesson({
+          store,
+          run,
+          step: updated,
+          status: 'blocked',
+          error,
+          kind: 'step-blocked',
+        });
+      }
+    } catch (lessonError) {
+      log(logger, 'warn', 'Could not record a failure lesson', {
+        stepId: effect.stepId,
+        error: serializeError(lessonError),
+      });
+    }
+    return updated;
   } catch (stepError) {
     log(logger, 'error', 'Failed to block step after effect failure', {
       stepId: effect.stepId,

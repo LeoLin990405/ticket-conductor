@@ -14,6 +14,7 @@ import {
   getStep,
   updateStep,
 } from '../store/index.js';
+import { lessonOp } from '../memory/lessons.js';
 import { issueKeyFrom, loadRun, loadRunsForIssue } from './panelData.js';
 
 // Node's CJS interop exposes `{ default, makeResolver }` while the Forge
@@ -33,7 +34,17 @@ resolver.define('getRunsForIssue', async (request) => {
 resolver.define('getRun', async (request) => {
   const runId = request?.payload?.runId;
   if (typeof runId !== 'string' || runId.length === 0) {
-    return { run: null, steps: [], effects: [], memories: [] };
+    return {
+      run: null,
+      steps: [],
+      effects: [],
+      memories: [],
+      lessons: [],
+      appliedMemories: [],
+      usedMemory: [],
+      usedLessons: [],
+      planCard: '',
+    };
   }
   return loadRun(runId);
 });
@@ -63,6 +74,14 @@ resolver.define('retryStep', async (request) => {
     body: { runId: step.runId, stepId: step.stepId, attempt },
   });
   return { ok: true, step: updated };
+});
+
+resolver.define('lessonOp', async (request) => {
+  const payload = request?.payload;
+  if (!payload || typeof payload !== 'object') {
+    return { ok: false, error: 'lesson op payload is required' };
+  }
+  return lessonOp(payload);
 });
 
 export const panelResolver = resolver.getDefinitions();

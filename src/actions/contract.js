@@ -40,7 +40,7 @@ export const TOOL_DESCRIPTIONS = Object.freeze({
   'get-run-status':
     'Other agents call this to read a Conductor run. Pass runId, or epicKey for the latest run. Returns {ok,run,steps}. Each step has idx, title, workerType, status, dependsOn, childIssueKey, attempt. waiting means a dependency is not done. Read-only.',
   'recall-memory':
-    'Other agents call this before planning. Returns {ok,memories}. Each memory has memId, memType, text, sourceIssue. memType is decision, lesson, or fact. Superseded and expired rows are omitted. Read-only.',
+    'Other agents call this before planning. Returns {ok,memories} within a 1536-byte budget. Each has memId, memType, text, sourceIssue, scope. Planner lessons are accepted and scoped. Superseded and expired rows are omitted. Read-only.',
 });
 
 /**
@@ -62,7 +62,7 @@ export const REUSABLE_TOOL_KEYS = Object.freeze([
  * inside the store. A caller cannot turn a tool response into a write.
  *
  * @param {import('../store/types.js').Memory} memory
- * @returns {{memId: string, projectKey: string, memType: string, text: string, sourceIssue: string|null, runId: string|null}}
+ * @returns {{memId: string, projectKey: string, memType: string, text: string, sourceIssue: string|null, runId: string|null, scope: string|null, confidence: number|null}}
  */
 export function publicMemory(memory) {
   return {
@@ -72,6 +72,8 @@ export function publicMemory(memory) {
     text: memory.text,
     sourceIssue: memory.sourceIssue ? String(memory.sourceIssue) : null,
     runId: memory.runId ? String(memory.runId) : null,
+    scope: memory.scope ? String(memory.scope) : null,
+    confidence: typeof memory.confidence === 'number' ? memory.confidence : null,
   };
 }
 
