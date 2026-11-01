@@ -59,18 +59,13 @@ modules:
       name: Dispatch run
       function: dispatchRun
       actionVerb: UPDATE
-      description: Start a saved plan after the user confirms. confirm must be true. Does not write to Jira itself.
+      description: Start a saved plan after the user confirmed it. Rovo shows its own confirmation. Does not write to Jira itself.
       inputs:
         runId:
           title: Run id
           type: string
           required: true
           description: runId returned by plan-split.
-        confirm:
-          title: Confirm
-          type: boolean
-          required: true
-          description: Must be true. The user has confirmed this plan.
     - key: get-run-status
       name: Get run status
       function: getRunStatus
@@ -156,7 +151,14 @@ modules:
       render: native
       title: Conductor run
       icon: https://developer.atlassian.com/platform/forge/images/issue-panel-icon.svg
+  webtrigger:
+    - key: dev-dispatch
+      function: devDispatch
+      response:
+        type: dynamic
   function:
+    - key: devDispatch
+      handler: index.devDispatchWebtrigger
     - key: planSplit
       handler: index.planSplit
     - key: dispatchRun

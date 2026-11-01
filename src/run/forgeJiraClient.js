@@ -101,7 +101,10 @@ export async function getForgeJiraClient() {
 
   const forgeApi = await import('@forge/api');
   const api = forgeApi.default;
-  const { route } = forgeApi;
+  // Paths are built here with encodeURIComponent on every dynamic part.
+  // route`${url}` would escape the whole path and Forge rejects it as
+  // "path manipulation", so mark the prebuilt path as trusted instead.
+  const { assumeTrustedRoute } = forgeApi;
 
   /**
    * Run a JQL search with the new `/search/jql` endpoint.
@@ -118,7 +121,7 @@ export async function getForgeJiraClient() {
     const url =
       `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}` +
       `&maxResults=${limit}&fields=summary,status,issuetype`;
-    const response = await api.asApp().requestJira(route`${url}`, {
+    const response = await api.asApp().requestJira(assumeTrustedRoute(url), {
       headers: { Accept: 'application/json' },
     });
     const data = await readJson(response, 'JQL search');
@@ -136,7 +139,7 @@ export async function getForgeJiraClient() {
       throw new TypeError('getIssueLinks needs an issue key');
     }
     const url = `/rest/api/3/issue/${encodeURIComponent(issueKey)}?fields=issuelinks`;
-    const response = await api.asApp().requestJira(route`${url}`, {
+    const response = await api.asApp().requestJira(assumeTrustedRoute(url), {
       headers: { Accept: 'application/json' },
     });
     const data = await readJson(response, 'issue links');

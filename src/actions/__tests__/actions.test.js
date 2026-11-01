@@ -70,7 +70,7 @@ test('planSplit stores a run and recalls an earlier decision', async () => {
   }
 });
 
-test('dispatchRun requires confirm and is a no-op once the run is running', async () => {
+test('dispatchRun does not need confirm and is a no-op once the run is running', async () => {
   const store = installStore();
   try {
     const planned = await planSplit({
@@ -79,17 +79,13 @@ test('dispatchRun requires confirm and is a no-op once the run is running', asyn
       goal: 'Ship refunds',
       steps: [{ title: 'Research', workerType: 'research', input: 'x' }],
     });
-    await assert.rejects(
-      () => dispatchRun({ runId: planned.runId, confirm: false }),
-      /confirm/,
-    );
     const overrides = {
       store,
       enqueueEffect: async () => ({ requestKey: 'k', created: true }),
       enqueueStep: async () => ({ jobId: 'job' }),
     };
     const started = await dispatchRun(
-      { runId: planned.runId, confirm: true },
+      { runId: planned.runId },
       {},
       overrides,
     );
@@ -147,4 +143,16 @@ test('recordDecision stores type as memType and recall returns it', async () => 
   } finally {
     resetStore();
   }
+});
+
+test('actionHandler returns a JSON error instead of throwing', async () => {
+  const { actionHandler } = await import('../index.js');
+  const origErr = console.error; const origLog = console.log;
+  console.error = () => {}; console.log = () => {};
+  try {
+    const wrapped = actionHandler(async () => { throw new Error('boom'); }, 'x');
+    const result = await wrapped({ runId: 'r' }, {});
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'boom');
+  } finally { console.error = origErr; console.log = origLog; }
 });

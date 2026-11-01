@@ -239,3 +239,23 @@ test('the registry exposes the four built-ins and supports temporary types', () 
   assert.throws(() => registerWorkerType('Bad Name', handler), /lowercase/);
   assert.throws(() => registerWorkerType('valid', null), /function/);
 });
+
+test('research turns plain-language string input into a safe text search (live JQL 400 regression)', async () => {
+  const calls = [];
+  const result = await researchWorker(
+    { stepId: 's', runId: 'r', idx: 0, title: 'Research', workerType: 'research', input: 'Search TD for onboarding docs', attempt: 0, status: 'running' },
+    { run: { projectKey: 'TD', epicKey: 'TD-1', goal: 'onboarding' }, jira: { async searchIssues(jql) { calls.push(jql); return []; } } },
+  );
+  assert.ok(result);
+  assert.match(calls[0], /^project = "TD" AND text ~ "/);
+  assert.doesNotMatch(calls[0], /^Search TD/);
+});
+
+test('research still passes real JQL strings through', async () => {
+  const calls = [];
+  await researchWorker(
+    { stepId: 's', runId: 'r', idx: 0, title: 'R', workerType: 'research', input: 'project = TD ORDER BY created', attempt: 0, status: 'running' },
+    { run: { projectKey: 'TD', epicKey: 'TD-1', goal: 'g' }, jira: { async searchIssues(jql) { calls.push(jql); return []; } } },
+  );
+  assert.equal(calls[0], 'project = TD ORDER BY created');
+});

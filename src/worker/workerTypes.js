@@ -49,6 +49,14 @@ function escapeJql(value) {
  * @param {import('../store/types.js').Step} step
  * @returns {string}
  */
+/**
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function looksLikeJql(text) {
+  return /^\s*(project|key|issuekey|parent|text|summary|labels|status|assignee|issuetype|type)\s*(=|!=|~|!~|\bin\b|\bnot in\b|\bis\b)/i.test(text);
+}
+
 export function defaultResearchJql(run, step) {
   const words = `${step.title} ${run.goal}`
     .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
@@ -183,9 +191,13 @@ function childCommentEffect(step, bodyText, discriminator) {
  */
 export async function researchWorker(step, ctx) {
   const input = asRecord(step.input);
+  // Rovo plans usually carry plain-language input. Treat a string as JQL only
+  // when it looks like JQL; otherwise search for its words in the project.
   const jql =
     typeof step.input === 'string'
-      ? step.input
+      ? looksLikeJql(step.input)
+        ? step.input
+        : defaultResearchJql(ctx.run, { ...step, title: step.input })
       : typeof input.jql === 'string' && input.jql.length > 0
         ? input.jql
         : typeof input.query === 'string' && input.query.length > 0

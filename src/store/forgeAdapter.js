@@ -73,9 +73,24 @@ function unwrapEntityValue(raw) {
  * @param {Record<string, unknown>} record
  * @returns {Record<string, unknown>}
  */
-function toStoredRecord(record) {
+/**
+ * The row key of each entity. It is the KVS key, not a declared attribute, so
+ * it must never be written into the value: Forge rejects undeclared attributes
+ * with a bare 422 (seen live: startRun's updateRun carried `runId`).
+ * @type {Record<string, string>}
+ */
+const KEY_FIELDS = {
+  run: 'runId',
+  step: 'stepId',
+  effect: 'requestKey',
+  memory: 'memId',
+};
+
+function toStoredRecord(record, entityName) {
+  const keyField = KEY_FIELDS[entityName];
   const cleaned = {};
   for (const [field, value] of Object.entries(record)) {
+    if (field === keyField) continue;
     if (value !== undefined) {
       cleaned[field] = value;
     }
@@ -137,7 +152,7 @@ export function createForgeBackend(sdkOrLoader) {
    */
   async function set(entityName, key, record) {
     const sdk = await getSdk();
-    await sdk.kvs.entity(entityName).set(key, toStoredRecord(record));
+    await sdk.kvs.entity(entityName).set(key, toStoredRecord(record, entityName));
   }
 
   /**
@@ -153,7 +168,7 @@ export function createForgeBackend(sdkOrLoader) {
   async function putIfAbsent(entityName, key, record) {
     const sdk = await getSdk();
     try {
-      await sdk.kvs.entity(entityName).set(key, toStoredRecord(record), {
+      await sdk.kvs.entity(entityName).set(key, toStoredRecord(record, entityName), {
         keyPolicy: 'FAIL_IF_EXISTS',
       });
       return true;
@@ -197,7 +212,7 @@ export function createForgeBackend(sdkOrLoader) {
     try {
       await sdk.kvs
         .transact()
-        .set(key, toStoredRecord(record), {
+        .set(key, toStoredRecord(record, entityName), {
           entityName,
           conditions: new sdk.Filter().and(
             field,
@@ -217,20 +232,6 @@ export function createForgeBackend(sdkOrLoader) {
       }
       if (!current || current.record[field] !== expected) {
         return false;
-      }
-      if (error?.code === 'UNPROCESSABLE_ENTITY') {
-        // Forge KVS answers 422 for a conditional transaction it cannot
-        // evaluate (seen live for an equalTo condition on a `float`
-        // attribute such as updatedAt). The row still matches what the caller
-        // read, so fall back to a direct entity write. Callers that need
-        // mutual exclusion (startRun) already hold a run lock. A real payload
-        // type problem now surfaces as a precise INCORRECT_PROPERTY_TYPE error
-        // instead of a bare 422.
-        console.warn(
-          `[store] conditional write on ${entityName}.${field} returned 422; using a direct write`,
-        );
-        await sdk.kvs.entity(entityName).set(key, toStoredRecord(record));
-        return true;
       }
       throw error;
     }

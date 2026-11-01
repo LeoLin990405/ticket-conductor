@@ -1,0 +1,48 @@
+/**
+ * Development-only webtrigger to exercise dispatch headlessly.
+ *
+ * Guarded by the `DEV_WEBTRIGGER_SECRET` environment variable, which is set
+ * only in the development environment (`forge variables set -e development`).
+ * Without it, or with a wrong `x-dev-secret` header, it answers 403.
+ * Body: {"runId": "..."} → startRun, then returns the run and its steps.
+ * Body: {"plan": {epicKey, goal, stepsJson}} → planSplit first, then dispatch.
+ * Add "statusOnly": true to only read the run.
+ */
+import { planSplit } from '../actions/index.js';
+import { startRun } from '../run/stateMachine.js';
+import { getRun, listSteps } from '../store/index.js';
+
+function reply(statusCode, body) {
+  return {
+    statusCode,
+    headers: { 'Content-Type': ['application/json'] },
+    body: JSON.stringify(body),
+  };
+}
+
+export async function devDispatchWebtrigger(request) {
+  const secret = process.env.DEV_WEBTRIGGER_SECRET;
+  const headers = request?.headers ?? {};
+  const given = [].concat(headers['x-dev-secret'] ?? headers['X-Dev-Secret'] ?? [])[0];
+  if (!secret || given !== secret) {
+    return reply(403, { error: 'forbidden' });
+  }
+  try {
+    const body = request?.body ? JSON.parse(request.body) : {};
+    let runId = String(body.runId ?? '');
+    if (body.plan) {
+      runId = (await planSplit(body.plan, {})).runId;
+      console.log(`[dev-dispatch] planned ${runId}`);
+    }
+    if (body.statusOnly !== true) {
+      console.log(`[dev-dispatch] startRun ${runId}`);
+      await startRun(runId);
+    }
+    const run = await getRun(runId);
+    const steps = await listSteps(runId);
+    return reply(200, { run, steps });
+  } catch (error) {
+    console.error('[dev-dispatch] failed', error);
+    return reply(500, { error: String(error?.message ?? error) });
+  }
+}

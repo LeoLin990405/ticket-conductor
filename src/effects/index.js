@@ -119,9 +119,11 @@ function configuredRequestJira() {
   forgeRequestJiraPromise ??= (async () => {
     const forgeApi = await import('@forge/api');
     const api = forgeApi.default;
-    const route = forgeApi.route;
+    // jira.js encodes every dynamic part; route`${path}` would escape the
+    // slashes and Forge rejects it as path manipulation.
+    const { assumeTrustedRoute } = forgeApi;
     return (path, init) =>
-      api.asApp().requestJira(route`${path}`, init);
+      api.asApp().requestJira(assumeTrustedRoute(path), init);
   })();
   return forgeRequestJiraPromise;
 }

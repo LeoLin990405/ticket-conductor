@@ -44,3 +44,13 @@ src/frontend/         UI Kit issue panel (WP8)
 demo/, tests/scenarios/, docs/VIDEO.md   demo data, scenarios, video script (WP7)
 spikes/, docs/spikes/ week-1 capability spikes (WP0)
 ```
+
+## Development-only dispatch webtrigger
+
+`dev-dispatch` (src/dev/devDispatch.js) lets you plan/dispatch a run without Rovo chat.
+It answers 403 unless the request carries `x-dev-secret` equal to the
+`DEV_WEBTRIGGER_SECRET` variable, which is set **only** in the development
+environment (`forge variables set -e development --encrypt DEV_WEBTRIGGER_SECRET …`).
+Never set that variable in staging/production. Get the URL with
+`forge webtrigger create -e development -s <site> -p jira -f dev-dispatch`.
+Body: `{"runId": "..."}`, `{"plan": {epicKey, goal, stepsJson}}`, or add `"statusOnly": true`.

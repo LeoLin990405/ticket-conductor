@@ -271,54 +271,20 @@ test('Forge adapter updateEffect writes only the changed fields and appliedAt', 
   assert.equal(stored.appliedAt, clock.current);
 });
 
-test('updateRun falls back to a direct write when the conditional transaction returns 422', async () => {
+test('updates never write the row key as an attribute (Forge 422 regression)', async () => {
   const sdk = createFakeForgeSdk();
   const clock = createClock();
   const store = createForgeStore({ sdk, now: clock.now, newId: createIds() });
   const run = await store.createRun(makeRunInput());
-  const realTransact = sdk.kvs.transact;
-  sdk.kvs.transact = () => ({
-    set() { return this; },
-    async execute() {
-      const error = new Error('Request cannot be processed due to one or more semantic errors');
-      error.code = 'UNPROCESSABLE_ENTITY';
-      throw error;
-    },
-  });
-  const origWarn = console.warn;
-  console.warn = () => {};
-  try {
-    clock.advance(10);
-    const updated = await store.updateRun(
-      run.runId,
-      { status: 'running' },
-      { expectedUpdatedAt: run.updatedAt },
-    );
-    assert.equal(updated.status, 'running');
-    assert.equal(sdk.debug.get('run', run.runId).status, 'running');
-  } finally {
-    sdk.kvs.transact = realTransact;
-    console.warn = origWarn;
+  clock.advance(10);
+  const updated = await store.updateRun(run.runId, { status: 'running' }, { expectedUpdatedAt: run.updatedAt });
+  assert.equal(updated.runId, run.runId);
+  const [operation] = sdk.calls.transactions.at(-1).ops;
+  assert.equal('runId' in operation.value, false);
+  assert.equal('runId' in sdk.debug.get('run', run.runId), false);
+  assert.equal((await store.getRun(run.runId)).status, 'running');
+  for (const call of sdk.calls.set) {
+    const keyField = { run: 'runId', step: 'stepId', effect: 'requestKey', memory: 'memId' }[call.entityName];
+    assert.equal(keyField in call.value, false, `${call.entityName} wrote ${keyField}`);
   }
-});
-
-test('updateRun still reports a lost race when the 422 row no longer matches', async () => {
-  const sdk = createFakeForgeSdk();
-  const clock = createClock();
-  const store = createForgeStore({ sdk, now: clock.now, newId: createIds() });
-  const run = await store.createRun(makeRunInput());
-  clock.advance(5);
-  await store.updateRun(run.runId, { goal: 'Moved on' }, { expectedUpdatedAt: run.updatedAt });
-  sdk.kvs.transact = () => ({
-    set() { return this; },
-    async execute() {
-      const error = new Error('422');
-      error.code = 'UNPROCESSABLE_ENTITY';
-      throw error;
-    },
-  });
-  await assert.rejects(
-    store.updateRun(run.runId, { status: 'running' }, { expectedUpdatedAt: run.updatedAt }),
-    (error) => error.name === 'ConflictError',
-  );
 });

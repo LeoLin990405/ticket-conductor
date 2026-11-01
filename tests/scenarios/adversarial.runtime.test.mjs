@@ -167,7 +167,7 @@ testSerial('try 3: an unconfirmed plan stays planning and does not enqueue', asy
   }
 });
 
-testSerial('try 3: dispatchRun ignores confirm that is not boolean true, and a second confirm does not enqueue again', async () => {
+testSerial('try 3: planning alone enqueues nothing (Rovo owns confirmation), and a second dispatch does not enqueue again', async () => {
   const world = await createWorld();
   try {
     const saved = await planSplit({
@@ -182,16 +182,6 @@ testSerial('try 3: dispatchRun ignores confirm that is not boolean true, and a s
     });
     assert.equal((await world.store.getRun(saved.runId)).status, 'planning');
 
-    for (const confirm of [false, 'true', undefined]) {
-      const payload = { runId: saved.runId };
-      if (confirm !== undefined) {
-        payload.confirm = confirm;
-      }
-      await assert.rejects(
-        () => dispatchRun(payload, {}, world.dependencies),
-        { name: 'StoreValidationError' },
-      );
-    }
     assert.equal((await world.store.getRun(saved.runId)).status, 'planning');
     assert.equal(world.bus.size('step-queue'), 0);
     assert.equal(world.bus.size('effect-queue'), 0);

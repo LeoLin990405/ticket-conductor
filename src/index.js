@@ -5,13 +5,22 @@
  * re-exports. Work stays in the package that owns it.
  */
 
-export {
-  dispatchRun,
-  getRunStatus,
-  planSplit,
-  recallMemory,
-  recordDecision,
+import {
+  actionHandler,
+  dispatchRun as dispatchRunImpl,
+  getRunStatus as getRunStatusImpl,
+  planSplit as planSplitImpl,
+  recallMemory as recallMemoryImpl,
+  recordDecision as recordDecisionImpl,
 } from './actions/index.js';
+
+// Every Rovo action returns JSON, also on error, and logs entry and failure.
+export const planSplit = actionHandler(planSplitImpl, 'planSplit');
+export const dispatchRun = actionHandler(dispatchRunImpl, 'dispatchRun');
+export const getRunStatus = actionHandler(getRunStatusImpl, 'getRunStatus');
+export const recallMemory = actionHandler(recallMemoryImpl, 'recallMemory');
+export const recordDecision = actionHandler(recordDecisionImpl, 'recordDecision');
+export { devDispatchWebtrigger } from './dev/devDispatch.js';
 export { effectApplierHandler } from './effects/index.js';
 export { panelResolver } from './resolvers/index.js';
 export { childIssueUpdated } from './triggers/childIssueUpdated.js';
