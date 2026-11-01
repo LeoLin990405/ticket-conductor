@@ -274,6 +274,16 @@ test('createSteps assigns idx from zero and queues each step', async () => {
   assert.deepEqual(await store.getStep('id-3'), steps[1]);
   assert.equal(await store.getStep('missing-step'), null);
   assert.deepEqual(await store.createSteps(run.runId, []), []);
+
+  // A later batch keeps going. The summarize step is created this way.
+  const [extra] = await store.createSteps(run.runId, [
+    { title: 'Summarize', workerType: 'summarize', input: { auto: true } },
+  ]);
+  assert.equal(extra.idx, 3);
+  assert.deepEqual(
+    (await store.listSteps(run.runId)).map((step) => step.idx),
+    [0, 1, 2, 3],
+  );
 });
 
 test('createSteps validates the whole plan before writing anything', async () => {

@@ -494,15 +494,32 @@ export function createStoreFromBackend(backend, options = {}) {
     }
 
     const timestamp = clock();
-    const prepared = steps.map((draft, idx) => {
-      const source = assertPlainObject(draft, `steps[${idx}]`);
+    // Idx is the step's position in the whole run, not just in this call.
+    // `recomputeRunStatus` appends the summarize step with a second
+    // createSteps. Restarting at 0 would give that step the same idx as the
+    // first planned step. The panel and the demo hang both identify a step
+    // by idx, so the collision hides the real step 0 and can hang summarize.
+    let startIdx = 0;
+    if (steps.length > 0) {
+      const newest = await backend.query(STEP_ENTITY, 'by-run', {
+        partition: [runId],
+        range: { op: 'gte', value: 0 },
+        direction: 'DESC',
+        limit: 1,
+      });
+      if (newest.length > 0) {
+        startIdx = Number(newest[0].record.idx) + 1;
+      }
+    }
+    const prepared = steps.map((draft, offset) => {
+      const source = assertPlainObject(draft, `steps[${offset}]`);
       const record = cleanRecord({
         runId,
-        idx,
-        title: assertString(source.title, `steps[${idx}].title`),
+        idx: startIdx + offset,
+        title: assertString(source.title, `steps[${offset}].title`),
         workerType: assertString(
           source.workerType,
-          `steps[${idx}].workerType`,
+          `steps[${offset}].workerType`,
         ),
         input: source.input,
         status: 'queued',
