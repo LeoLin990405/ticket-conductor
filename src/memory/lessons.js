@@ -181,12 +181,15 @@ function resolveNow(deps) {
  * @param {string} projectKey
  * @returns {Promise<object[]>}
  */
-async function loadPools(store, projectKey) {
-  const project = await store.listMemoriesByProject(projectKey);
+async function loadPools(store, projectKey, options = {}) {
+  // Write paths pass fresh: true so a dedupe check never runs on a cached
+  // list. Plan-time reads share the store's short per-instance cache.
+  const listOptions = options.fresh ? { fresh: true } : undefined;
+  const project = await store.listMemoriesByProject(projectKey, listOptions);
   if (projectKey === GLOBAL_PROJECT_KEY) {
     return project;
   }
-  const global = await store.listMemoriesByProject(GLOBAL_PROJECT_KEY);
+  const global = await store.listMemoriesByProject(GLOBAL_PROJECT_KEY, listOptions);
   return project.concat(global);
 }
 
@@ -366,7 +369,7 @@ export async function addLesson(input, deps) {
   const confidence = normalizeConfidence(source.confidence, 0.55);
   const store = resolveStore(deps);
   const now = resolveNow(deps)();
-  const memories = await loadPools(store, placement.projectKey);
+  const memories = await loadPools(store, placement.projectKey, { fresh: true });
   const dedupeKey = dedupeKeyFor({
     tier: placement.tier,
     projectKey: placement.projectKey,
@@ -468,7 +471,7 @@ async function versionFrom(input, deps, change) {
   const projectKey = requiredString(input.projectKey, 'lesson projectKey');
   const store = resolveStore(deps);
   const now = resolveNow(deps)();
-  const memories = await loadPools(store, projectKey);
+  const memories = await loadPools(store, projectKey, { fresh: true });
   const head = requireHead(memories, lessonId);
   const body = parseLesson(head);
   const summary = typeof change.text === 'string' && change.text.trim()
@@ -539,7 +542,7 @@ export async function upvoteLesson(input, deps) {
   const projectKey = requiredString(source.projectKey, 'lesson projectKey');
   const lessonId = requiredString(source.lessonId, 'lessonId');
   const store = resolveStore(deps);
-  const memories = await loadPools(store, projectKey);
+  const memories = await loadPools(store, projectKey, { fresh: true });
   const head = requireHead(memories, lessonId);
   const body = parseLesson(head);
   return versionFrom(source, deps, {
@@ -564,7 +567,7 @@ export async function downvoteLesson(input, deps) {
   const projectKey = requiredString(source.projectKey, 'lesson projectKey');
   const lessonId = requiredString(source.lessonId, 'lessonId');
   const store = resolveStore(deps);
-  const memories = await loadPools(store, projectKey);
+  const memories = await loadPools(store, projectKey, { fresh: true });
   const head = requireHead(memories, lessonId);
   const body = parseLesson(head);
   const votes = body.votes - 1;
@@ -589,7 +592,7 @@ export async function acceptLesson(input, deps) {
   const projectKey = requiredString(source.projectKey, 'lesson projectKey');
   const lessonId = requiredString(source.lessonId, 'lessonId');
   const store = resolveStore(deps);
-  const memories = await loadPools(store, projectKey);
+  const memories = await loadPools(store, projectKey, { fresh: true });
   const head = requireHead(memories, lessonId);
   const body = parseLesson(head);
   return versionFrom(source, deps, {
@@ -612,7 +615,7 @@ export async function rejectLesson(input, deps) {
   const projectKey = requiredString(source.projectKey, 'lesson projectKey');
   const lessonId = requiredString(source.lessonId, 'lessonId');
   const store = resolveStore(deps);
-  const memories = await loadPools(store, projectKey);
+  const memories = await loadPools(store, projectKey, { fresh: true });
   const head = requireHead(memories, lessonId);
   const body = parseLesson(head);
   return versionFrom(source, deps, {

@@ -128,6 +128,26 @@ async function defaultEnqueueEffect(input) {
  * @param {Partial<Wp3Dependencies>} [overrides]
  * @returns {Wp3Dependencies}
  */
+const forgeAwaitIndex = {
+  async get(epicKey) {
+    try {
+      const { kvs } = await import('@forge/kvs');
+      const value = await kvs.get(`tc-await:${epicKey}`);
+      return typeof value === 'string' ? value : null;
+    } catch {
+      return null;
+    }
+  },
+  async set(epicKey, runId) {
+    try {
+      const { kvs } = await import('@forge/kvs');
+      await kvs.set(`tc-await:${epicKey}`, runId);
+    } catch {
+      // Best effort: without the key a reply is ignored, never doubled.
+    }
+  },
+};
+
 export function resolveDependencies(overrides = {}) {
   const dependencies = {
     store: overrides.store ?? storeNamespace,
@@ -149,6 +169,8 @@ export function resolveDependencies(overrides = {}) {
     allowLeadLlm: overrides.allowLeadLlm !== false,
     // Re-opens the watchdog gate when a paused run resumes. Production only:
     // a test that injects its own store gets no KVS write.
+    // Epic -> paused runId, one plain KVS key per Epic. Production only.
+    awaitIndex: overrides.awaitIndex ?? (overrides.store ? undefined : forgeAwaitIndex),
     markActive: overrides.markActive ?? (overrides.store
       ? undefined
       : async () => (await import('../watchdog/gate.js')).markActive()),

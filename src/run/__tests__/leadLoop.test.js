@@ -496,3 +496,39 @@ test('lead decision span names the operation', () => {
   assert.equal(span['gen_ai.operation.name'], 'execute_tool');
   assert.equal(span['gen_ai.request.model'], 'deterministic-fallback');
 });
+
+test('a reply uses the Epic await index, not the run list', async () => {
+  const harness = createHarness();
+  const index = new Map();
+  harness.dependencies.awaitIndex = {
+    async get(key) { return index.get(key) ?? null; },
+    async set(key, runId) { index.set(key, runId); },
+  };
+  const run = await harness.createRun('Ship refunds');
+  const [only] = await harness.createSteps(run.runId, [
+    { title: 'Research', workerType: 'research', input: {} },
+  ]);
+  await startRun(run.runId, harness.dependencies);
+  await reportStep(
+    only.stepId,
+    { status: 'done', output: { askHuman: true, summary: 'needs a decision' } },
+    harness.dependencies,
+  );
+  assert.equal(index.get('TC-1'), run.runId);
+  let listed = 0;
+  const resumed = await resumeAwaitingRun({
+    issueKey: 'TC-1',
+    event: { comment: { body: 'conductor stop' } },
+    listRuns: async () => { listed += 1; return []; },
+    dependencies: harness.dependencies,
+  });
+  assert.equal(resumed.action, 'stop');
+  assert.equal(listed, 0);
+  const again = await resumeAwaitingRun({
+    issueKey: 'TC-1',
+    event: { comment: { body: 'conductor stop' } },
+    listRuns: async () => { listed += 1; return []; },
+    dependencies: harness.dependencies,
+  });
+  assert.equal(again, null, 'a stale index entry is ignored');
+});

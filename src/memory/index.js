@@ -647,6 +647,7 @@ export function createMemoryService(options = {}) {
     // this run's rows, so one read covers a retry after a partial write.
     const existingMemories = await store.listMemoriesByProject(
       run.projectKey,
+      { fresh: true },
     );
     /** @type {Map<string, import('../store/types.js').Memory>} */
     const existingByKey = new Map();

@@ -146,6 +146,40 @@ function assertPlainObject(value, field) {
  * @param {Record<string, unknown>} record
  * @returns {Record<string, unknown>}
  */
+/** Newest memory rows read per project list. */
+export const MEMORY_LIST_CAP = 50;
+/** One run's planning reads the list several times within this window. */
+export const MEMORY_CACHE_MS = 60 * 1000;
+/** Longest string kept in an event payload, in characters. */
+export const EVENT_TEXT_MAX = 400;
+
+/**
+ * Event payloads are a flight log, not an archive: model output already lives
+ * in the step row and the Jira comment. Clip long strings and long arrays so
+ * each event write stays small.
+ *
+ * @param {unknown} value
+ * @param {number} [depth]
+ * @returns {unknown}
+ */
+export function trimEventDetail(value, depth = 0) {
+  if (typeof value === 'string') {
+    return value.length > EVENT_TEXT_MAX ? `${value.slice(0, EVENT_TEXT_MAX - 1)}\u2026` : value;
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 20).map((item) => trimEventDetail(item, depth + 1));
+  }
+  if (value && typeof value === 'object' && depth < 6) {
+    /** @type {Record<string, unknown>} */
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = trimEventDetail(item, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 function cleanRecord(record) {
   /** @type {Record<string, unknown>} */
   const cleaned = {};
@@ -454,6 +488,12 @@ export function createStoreFromBackend(backend, options = {}) {
   }
 
   const clock = options.now ?? (() => Date.now());
+  // Per-instance caches that save KVS reads. See listMemoriesByProject and
+  // nextEventSeq.
+  /** @type {Map<string, {at: number, rows: any[]}>} */
+  const memoryListCache = new Map();
+  /** @type {Map<string, number>} */
+  const eventSeqCache = new Map();
   const newId = options.newId ?? (() => randomUUID());
 
   /**
@@ -1118,6 +1158,7 @@ export function createStoreFromBackend(backend, options = {}) {
    * @returns {Promise<import('./types.js').Memory>}
    */
   async function addMemory(memory) {
+    memoryListCache.clear();
     const source = assertPlainObject(memory, 'addMemory memory');
     if (
       source.memType !== undefined &&
@@ -1174,9 +1215,20 @@ export function createStoreFromBackend(backend, options = {}) {
    */
   async function listMemoriesByProject(projectKey, listOptions) {
     assertString(projectKey, 'projectKey');
-    const limit = readLimit(listOptions, 'listMemoriesByProject');
+    const fresh = listOptions?.fresh === true;
+    const limitOptions = listOptions && 'fresh' in listOptions
+      ? { ...listOptions, fresh: undefined }
+      : listOptions;
+    // Cap: newest MEMORY_LIST_CAP rows, so the read does not grow with
+    // every run. Callers can still pass an explicit limit.
+    const limit = readLimit(limitOptions, 'listMemoriesByProject') ?? MEMORY_LIST_CAP;
     if (limit === 0) {
       return [];
+    }
+    const cacheKey = `${projectKey}|${limit}`;
+    const cached = memoryListCache.get(cacheKey);
+    if (!fresh && cached && clock() - cached.at < MEMORY_CACHE_MS) {
+      return cached.rows.slice();
     }
     const rows = await backend.query(MEMORY_ENTITY, 'by-project', {
       partition: [projectKey],
@@ -1184,7 +1236,9 @@ export function createStoreFromBackend(backend, options = {}) {
       direction: 'DESC',
       limit,
     });
-    return rows.map((row) => /** @type {import('./types.js').Memory} */ (withId('memId', row)));
+    const memories = rows.map((row) => /** @type {import('./types.js').Memory} */ (withId('memId', row)));
+    memoryListCache.set(cacheKey, { at: clock(), rows: memories });
+    return memories.slice();
   }
 
   /**
@@ -1193,6 +1247,7 @@ export function createStoreFromBackend(backend, options = {}) {
    * @returns {Promise<import('./types.js').Memory>}
    */
   async function supersedeMemory(memId, byMemId) {
+    memoryListCache.clear();
     assertString(memId, 'memId');
     assertString(byMemId, 'byMemId');
     const row = await backend.get(MEMORY_ENTITY, memId);
@@ -1242,6 +1297,12 @@ export function createStoreFromBackend(backend, options = {}) {
    * @returns {Promise<number>}
    */
   async function nextEventSeq(runId) {
+    // After this instance wrote an event, the next seq is known without a
+    // read. putIfAbsent still guards the key, so a stale guess only costs a
+    // retry with attempt + 1, never a duplicate row.
+    if (eventSeqCache.has(runId)) {
+      return eventSeqCache.get(runId) + 1;
+    }
     const newest = await backend.query(EVENT_ENTITY, 'by-run', {
       partition: [runId],
       range: { op: 'gte', value: 0 },
@@ -1274,8 +1335,12 @@ export function createStoreFromBackend(backend, options = {}) {
         ? clock()
         : assertNumber(source.at, 'event.at');
 
+    let bump = 0;
     for (let attempt = 0; attempt < 8; attempt += 1) {
-      const seq = (await nextEventSeq(runId)) + attempt;
+      // A cached guess that loses only drops the cache; the bump is for
+      // repeated losses after a fresh read, as before.
+      const cachedHit = eventSeqCache.has(runId);
+      const seq = (await nextEventSeq(runId)) + (cachedHit ? 0 : bump);
       const record = cleanRecord({
         runId,
         seq,
@@ -1290,7 +1355,7 @@ export function createStoreFromBackend(backend, options = {}) {
           optional: true,
         }),
         span: source.span,
-        detail: source.detail,
+        detail: trimEventDetail(source.detail),
       });
       validateEventRecord(record);
       validateValueSizes(EVENT_ENTITY, record);
@@ -1299,7 +1364,15 @@ export function createStoreFromBackend(backend, options = {}) {
       // not a second row.
       const eventId = `${runId}#${String(seq).padStart(8, '0')}`;
       const wrote = await backend.putIfAbsent(EVENT_ENTITY, eventId, record);
+      if (!wrote) {
+        // Another writer took this seq: drop the guess, re-read next time.
+        eventSeqCache.delete(runId);
+        if (!cachedHit) {
+          bump += 1;
+        }
+      }
       if (wrote) {
+        eventSeqCache.set(runId, seq);
         return /** @type {import('./types.js').FlightEvent} */ ({
           eventId,
           ...record,
