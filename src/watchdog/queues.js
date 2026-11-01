@@ -1,3 +1,4 @@
+import { pushWithRetry } from '../platform/queuePushRetry.js';
 /**
  * Lazy `@forge/events` queue pushers (WP4).
  *
@@ -41,6 +42,6 @@ export function createForgeQueuePusher(queueKey) {
       queuePromise = loadQueue();
     }
     const queue = await queuePromise;
-    return queue.push({ body });
+    return pushWithRetry(() => queue.push({ body }), { label: queueKey });
   };
 }

@@ -25,6 +25,7 @@
  */
 
 import * as storeNamespace from '../store/index.js';
+import { pushWithRetry } from '../platform/queuePushRetry.js';
 
 /**
  * Name of the async event queue consumed by `stepWorkerHandler`.
@@ -77,7 +78,7 @@ export const defaultJiraClient = Object.freeze({
 async function defaultEnqueueStep(payload) {
   const { Queue } = await import('@forge/events');
   const queue = new Queue({ key: STEP_QUEUE_NAME });
-  return queue.push({ body: payload });
+  return pushWithRetry(() => queue.push({ body: payload }), { label: STEP_QUEUE_NAME });
 }
 
 /**

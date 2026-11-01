@@ -42,6 +42,8 @@ import {
   isAppliedNote,
   lessonCitation,
   lessonHow,
+  lessonOutcome,
+  outcomeClause,
   lessonSummary,
   parseApplied,
   parseLesson,
@@ -279,6 +281,7 @@ export function toLessonView(memory, byId, now) {
     cause: body.cause,
     goal: body.goal || '',
     kind: body.kind || 'lesson',
+    outcome: lessonOutcome(body),
     dedupeKey: body.dedupeKey,
     sourceIssue: memory.sourceIssue,
     runId: memory.runId,
@@ -357,6 +360,7 @@ export async function addLesson(input, deps) {
     : 'manual';
   const workerType = typeof source.workerType === 'string' ? source.workerType.trim() : '';
   const goal = typeof source.goal === 'string' ? source.goal.trim() : '';
+  const outcome = lessonOutcome({ outcome: source.outcome, kind });
   const status = normalizeStatus(source.status, 'proposed');
   const votes = normalizeVotes(source.votes, 0);
   const confidence = normalizeConfidence(source.confidence, 0.55);
@@ -390,8 +394,9 @@ export async function addLesson(input, deps) {
     cause,
     goal: goal || previousBody?.goal || '',
     kind,
+    outcome,
     workerType,
-    patch: source.patch || previousBody?.patch || defaultPatch(cause, placement.epicKey),
+    patch: source.patch || previousBody?.patch || defaultPatch(cause, placement.epicKey, outcome),
     supersedes: head ? head.memId : undefined,
   };
   const memory = await writeVersion({
@@ -413,7 +418,7 @@ export async function addLesson(input, deps) {
  * @param {string} epicKey
  * @returns {object}
  */
-function defaultPatch(cause, epicKey) {
+function defaultPatch(cause, epicKey, outcome = 'blocked') {
   return {
     op: 'prepend-step',
     step: {
@@ -421,7 +426,7 @@ function defaultPatch(cause, epicKey) {
       workerType: 'check-deps',
       input: {
         issueKey: epicKey || undefined,
-        note: `Last run blocked on ${cause}.`,
+        note: `${capitalize(outcomeClause(cause, outcome))}.`,
       },
     },
   };
@@ -496,7 +501,7 @@ async function versionFrom(input, deps, change) {
   };
   if (typeof input.cause === 'string' && input.cause.trim()) {
     envelope.cause = input.cause.trim();
-    envelope.patch = defaultPatch(envelope.cause, placement.epicKey);
+    envelope.patch = defaultPatch(envelope.cause, placement.epicKey, lessonOutcome(envelope));
   }
   const memory = await writeVersion({
     store,
@@ -756,9 +761,10 @@ export async function recordFailureLesson(input, deps) {
       || `step "${title}" (${workerType}) ${status}: ${clipText(message || 'the step failed', 160)}`;
   }
   const goal = typeof run.goal === 'string' ? run.goal : '';
+  const outcome = kind === 'watchdog-retry' ? 'retried' : status;
   const summary = kind === 'watchdog-retry'
-    ? `Last run blocked on ${cause} while working on "${goal}". The watchdog retried it.`
-    : `Last run blocked on ${cause} while working on "${goal}". Step "${title}" (${workerType}) ${status}: ${clipText(message || cause, 180)}`;
+    ? `${capitalize(outcomeClause(cause, outcome))} while working on "${goal}". The watchdog retried it.`
+    : `${capitalize(outcomeClause(cause, outcome))} while working on "${goal}". Step "${title}" (${workerType}) ${status}: ${clipText(message || cause, 180)}`;
   return addLesson({
     projectKey: run.projectKey,
     scope: 'project',
@@ -768,11 +774,12 @@ export async function recordFailureLesson(input, deps) {
     cause,
     goal,
     kind,
+    outcome,
     workerType,
     status: 'proposed',
     votes: 0,
     confidence: 0.55,
-    patch: defaultPatch(cause, run.epicKey),
+    patch: defaultPatch(cause, run.epicKey, outcome),
   }, { store, now: resolveNow(deps) });
 }
 
@@ -928,7 +935,8 @@ function applyOneLesson(steps, lesson, ctx) {
   } else if (next.length >= ctx.maxSteps) {
     mode = 'full';
   }
-  const how = lessonHow(cause, mode);
+  const outcome = lessonOutcome(lesson);
+  const how = lessonHow(cause, mode, outcome);
   const citation = lessonCitation(lesson, how);
   if (mode === 'prepend') {
     next = prependCheck(next, {
@@ -938,7 +946,7 @@ function applyOneLesson(steps, lesson, ctx) {
         issueKey: ctx.epicKey,
         lessonId: lesson.lessonId,
         citation,
-        note: `Last run blocked on ${cause}.`,
+        note: `${capitalize(outcomeClause(cause, outcome))}.`,
       },
     });
   } else if (mode === 'moved' && existing) {
@@ -1030,7 +1038,7 @@ export async function applyMemoriesToPlan(input, deps) {
   const appliedLessons = [];
   let usedBytes = 0;
   for (const entry of rankedLessons) {
-    const previewHow = lessonHow(entry.lesson.cause || entry.lesson.summary, 'prepend');
+    const previewHow = lessonHow(entry.lesson.cause || entry.lesson.summary, 'prepend', lessonOutcome(entry.lesson));
     const preview = lessonCitation(entry.lesson, previewHow);
     const size = utf8Size(preview);
     if (appliedLessons.length > 0 && usedBytes + size > RECALL_BUDGET_BYTES) {
@@ -1263,4 +1271,9 @@ function finishRunMemory(run, memories, lessons, appliedMemories) {
     usedLessons,
     usedMemory,
   };
+}
+
+/** @param {string} text @returns {string} */
+function capitalize(text) {
+  return text ? text[0].toUpperCase() + text.slice(1) : text;
 }

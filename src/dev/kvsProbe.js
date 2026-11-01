@@ -41,6 +41,10 @@ export async function runKvsProbe() {
   await attempt('condInteger_attempt', () => cond('step', stepKey, { ...baseStep, title: 'd' }, 'attempt', 0));
   await attempt('plainSetBoolean_summarizeQueued', () => kvs.entity('run').set(runKey, { ...baseRun, summarizeQueued: true }));
   await attempt('condFloat_withBooleanValue', () => cond('run', runKey, { ...baseRun, summarizeQueued: true, goal: 'e' }, 'updatedAt', now));
+  // WP14 attributes: a 422 here right after a deploy means the schema has not propagated yet.
+  await attempt('plainSetRun_wp14', () => kvs.entity('run').set(runKey, { ...baseRun, reviewedThroughWave: 0, ledger: { digests: [] } }));
+  await attempt('condInteger_reviewedThroughWave', () => cond('run', runKey, { ...baseRun, reviewedThroughWave: 1, ledger: { digests: [] } }, 'reviewedThroughWave', 0));
+  await attempt('plainSetStep_wave', () => kvs.entity('step').set(stepKey, { ...baseStep, wave: 1 }));
   await attempt('condMismatch_status', () => cond('run', runKey, { ...baseRun, goal: 'f' }, 'status', 'nope'));
   const final = await kvs.entity('run').get(runKey).catch(() => null);
   await kvs.entity('run').delete(runKey).catch(() => {});

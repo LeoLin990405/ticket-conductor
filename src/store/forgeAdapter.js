@@ -89,6 +89,57 @@ const KEY_FIELDS = {
   event: 'eventId',
 };
 
+import { ENTITY_ATTRIBUTES } from './entitySchema.generated.js';
+
+/** Backoff for a transient KVS 422 right after a deploy. @constant {number[]} */
+export const TRANSIENT_422_BACKOFF_MS = Object.freeze([500, 1500, 4000, 8000]);
+
+/**
+ * A KVS 422 is transient only when the record matches the deployed schema:
+ * every attribute is declared for that entity. Seen on dev for the first
+ * requests after a major deploy that added attributes (5.4.0, 5.5.0); the
+ * same write succeeds later. A 422 for an undeclared attribute is a real
+ * error and is not retried. The budget (~14 s) fits a 25 s webtrigger; it
+ * covers short blips but not the ~5 minute window seen after the 5.12.0
+ * schema deploy, so check `kvsProbe` before demoing after a schema change.
+ *
+ * @param {unknown} error
+ * @param {string} entityName
+ * @param {Record<string, unknown>} stored
+ * @returns {boolean}
+ */
+export function isTransientKvs422(error, entityName, stored) {
+  const e = /** @type {any} */ (error);
+  const status = e?.responseDetails?.status ?? e?.status;
+  if (e?.code === 'CONDITIONAL_CHECK_FAILED') return false;
+  if (status !== 422 && e?.code !== 'UNPROCESSABLE_ENTITY') return false;
+  const declared = ENTITY_ATTRIBUTES[entityName];
+  if (!Array.isArray(declared)) return false;
+  return Object.keys(stored).every((field) => declared.includes(field));
+}
+
+/**
+ * @template T
+ * @param {() => Promise<T>} write
+ * @param {string} entityName
+ * @param {Record<string, unknown>} stored
+ * @param {(ms: number) => Promise<void>} sleep
+ * @returns {Promise<T>}
+ */
+async function withTransient422Retry(write, entityName, stored, sleep) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await write();
+    } catch (error) {
+      if (attempt >= TRANSIENT_422_BACKOFF_MS.length || !isTransientKvs422(error, entityName, stored)) {
+        throw error;
+      }
+      console.warn(`[store] transient KVS 422 on ${entityName}; retry ${attempt + 1}`);
+      await sleep(TRANSIENT_422_BACKOFF_MS[attempt]);
+    }
+  }
+}
+
 function toStoredRecord(record, entityName) {
   const keyField = KEY_FIELDS[entityName];
   const cleaned = {};
@@ -105,7 +156,8 @@ function toStoredRecord(record, entityName) {
  * @param {ForgeKvsSdk|(() => Promise<ForgeKvsSdk>)|undefined} sdkOrLoader
  * @returns {object} Backend consumed by `createStoreFromBackend`.
  */
-export function createForgeBackend(sdkOrLoader) {
+export function createForgeBackend(sdkOrLoader, backendOptions = {}) {
+  const sleep = backendOptions.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   /** @type {(() => Promise<ForgeKvsSdk>)|null} */
   let loader = null;
   if (typeof sdkOrLoader === 'function') {
@@ -155,7 +207,11 @@ export function createForgeBackend(sdkOrLoader) {
    */
   async function set(entityName, key, record) {
     const sdk = await getSdk();
-    await sdk.kvs.entity(entityName).set(key, toStoredRecord(record, entityName));
+    const stored = toStoredRecord(record, entityName);
+    await withTransient422Retry(
+      () => sdk.kvs.entity(entityName).set(key, stored),
+      entityName, stored, sleep,
+    );
   }
 
   /**
@@ -171,9 +227,11 @@ export function createForgeBackend(sdkOrLoader) {
   async function putIfAbsent(entityName, key, record) {
     const sdk = await getSdk();
     try {
-      await sdk.kvs.entity(entityName).set(key, toStoredRecord(record, entityName), {
-        keyPolicy: 'FAIL_IF_EXISTS',
-      });
+      const stored = toStoredRecord(record, entityName);
+      await withTransient422Retry(
+        () => sdk.kvs.entity(entityName).set(key, stored, { keyPolicy: 'FAIL_IF_EXISTS' }),
+        entityName, stored, sleep,
+      );
       return true;
     } catch (error) {
       let existing;
@@ -213,16 +271,20 @@ export function createForgeBackend(sdkOrLoader) {
   ) {
     const sdk = await getSdk();
     try {
-      await sdk.kvs
-        .transact()
-        .set(key, toStoredRecord(record, entityName), {
-          entityName,
-          conditions: new sdk.Filter().and(
-            field,
-            sdk.FilterConditions.equalTo(expected),
-          ),
-        })
-        .execute();
+      const stored = toStoredRecord(record, entityName);
+      await withTransient422Retry(
+        () => sdk.kvs
+          .transact()
+          .set(key, stored, {
+            entityName,
+            conditions: new sdk.Filter().and(
+              field,
+              sdk.FilterConditions.equalTo(expected),
+            ),
+          })
+          .execute(),
+        entityName, stored, sleep,
+      );
       return true;
     } catch (error) {
       let current;
@@ -364,5 +426,5 @@ export function createForgeStore(options = {}) {
     const sdk = options.sdk;
     loader = async () => sdk;
   }
-  return createStoreFromBackend(createForgeBackend(loader), options);
+  return createStoreFromBackend(createForgeBackend(loader, { sleep: options.sleep }), options);
 }

@@ -38,7 +38,7 @@ The stored plan is different:
 
 1. `Check dependencies: missing access to billing-api` (`check-deps`) is first.
 2. The research step follows it.
-3. The check-deps input cites the lesson: `Lesson <id> (confidence 0.80, scope project): last run blocked on missing access to billing-api, so added a check-deps step first.`
+3. The check-deps input cites the lesson: `Lesson <id> (confidence 0.80, scope project): last run failed on missing access to billing-api, so added a check-deps step first.` The clause follows the source outcome: `blocked on`, `failed on`, `needed a watchdog retry on`, or `succeeded and noted:` for a lesson from a successful run's summary.
 4. `plan-split` returns `usedLessons: ["<id>"]` and `planCard` with that sentence. `usedMemory` names any other memories that fit the 1.5 KB budget.
 5. The Epic gets one comment headed `[Conductor plan]` with the same citation. The Run tab shows it as the plan card. The **Recall** tab lists the citation.
 
