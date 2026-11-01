@@ -100,6 +100,7 @@ function setup(deps = {}) {
     requestJira: deps.requestJira,
     queue: deps.queue,
     logger: null,
+    now: clock.now,
   });
   return { clock, store };
 }
@@ -772,6 +773,54 @@ test('a deferred step comment waits for the child key and posts once', async () 
     const commentCalls = jira.calls.filter((call) => call.path.endsWith('/comment'));
     assert.equal(commentCalls.length, 1);
     assert.match(commentCalls[0].path, /TC-9/);
+  } finally {
+    teardown();
+  }
+});
+
+test('a deferred comment whose child issue never appears fails cleanly instead of re-pushing forever', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ id: 'c1' }));
+  const { store, clock } = setup({ queue, requestJira: jira.requestJira });
+  try {
+    const { runId, stepId } = await seedStep(store);
+    await enqueueEffect({
+      runId, stepId, kind: 'comment',
+      payload: { childOfStepId: stepId, bodyText: 'Research: none found' },
+      discriminator: 'research-comment',
+    });
+    await effectApplierHandler(queue.events[0]);
+    assert.equal(queue.events.at(-1).delayInSeconds, 5);
+    clock.advance(2 * 60 * 1000);
+    await effectApplierHandler(queue.events[0]);
+    assert.equal(queue.events.at(-1).delayInSeconds, 30);
+    const pushesBefore = queue.events.length;
+    clock.advance(25 * 60 * 1000);
+    const result = await effectApplierHandler(queue.events[0]);
+    assert.equal(result.status, 'failed');
+    assert.equal(result.error.name, 'ChildIssueMissing');
+    assert.equal(queue.events.length, pushesBefore);
+    assert.equal(jira.calls.length, 0);
+  } finally {
+    teardown();
+  }
+});
+
+test('enqueueEffect keeps the pending row when the queue push is refused', async () => {
+  let refused = 0;
+  const queue = { async push() { refused += 1; throw new Error('400 Bad Request'); } };
+  const { store } = setup({ queue });
+  try {
+    const { runId, stepId } = await seedStep(store);
+    const result = await enqueueEffect({
+      runId, stepId, kind: 'comment',
+      payload: { issueKey: 'TC-1', bodyText: 'hi' },
+      discriminator: 'x',
+    }, { queue, store, sleep: async () => {} });
+    assert.equal(result.created, true);
+    assert.equal(result.pushed, false);
+    assert.equal(refused, 3);
+    assert.equal((await store.getEffect(result.requestKey)).status, 'pending');
   } finally {
     teardown();
   }

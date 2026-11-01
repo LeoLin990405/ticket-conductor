@@ -148,6 +148,7 @@ function getDefaultApplier() {
     getQueue: configuredQueue,
     getRequestJira: configuredRequestJira,
     logger: configuredLogger(),
+    now: () => (typeof overrides.now === 'function' ? overrides.now() : Date.now()),
   });
   return defaultApplier;
 }
@@ -182,6 +183,9 @@ export function configureEffects(config = {}) {
   }
   if (Object.hasOwn(config, 'logger')) {
     overrides.logger = config.logger ?? null;
+  }
+  if (Object.hasOwn(config, 'now')) {
+    overrides.now = config.now ?? null;
   }
   // Rebuild so a changed logger (or a future cached dependency) takes effect.
   defaultApplier = null;
@@ -279,7 +283,27 @@ export async function enqueueEffect(input, options = {}) {
   if (created) {
     // Only the insert pushes. A duplicate enqueue therefore cannot create a
     // second delivery, and an applied effect is already terminal.
-    await pushEffectEvent(queue, buildEffectEvent(requestKey));
+    // A refused push (Forge returns 400 while a deploy rolls over) must not
+    // abort the caller: the row is already `pending`, and the watchdog
+    // re-pushes pending rows. Retry briefly, then log and carry on.
+    let pushed = false;
+    let lastError = null;
+    const sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    for (let tryIndex = 0; tryIndex < 3 && !pushed; tryIndex += 1) {
+      try {
+        await pushEffectEvent(queue, buildEffectEvent(requestKey));
+        pushed = true;
+      } catch (error) {
+        lastError = error;
+        if (tryIndex < 2) await sleep(1000 * (tryIndex + 1));
+      }
+    }
+    if (!pushed) {
+      console.error('[effects] push failed; watchdog will re-push pending row', {
+        requestKey,
+        error: String(lastError?.message ?? lastError),
+      });
+    }
     // Journal the effect under its requestKey as soon as the row exists.
     // Replay looks this key up and will not write it to Jira again once the
     // applier has recorded phase `applied`.
@@ -305,6 +329,7 @@ export async function enqueueEffect(input, options = {}) {
         },
       });
     }
+    return { requestKey, created, pushed };
   }
 
   return { requestKey, created };

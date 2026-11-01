@@ -29,6 +29,19 @@ export async function devDispatchWebtrigger(request) {
   }
   try {
     const body = request?.body ? JSON.parse(request.body) : {};
+    if (body.inspectEffects === true) {
+      const { getStore } = await import('../store/index.js');
+      const store = getStore();
+      const out = [];
+      for (const status of ['pending', 'retrying', 'applying']) {
+        for (const effect of await store.listEffectsByStatus(status)) {
+          const ownerId = effect.payload?.childOfStepId;
+          const owner = ownerId ? await store.getStep(ownerId) : null;
+          out.push({ effect, owner });
+        }
+      }
+      return reply(200, { effects: out });
+    }
     if (body.kvsProbe === true) {
       const { runKvsProbe } = await import('./kvsProbe.js');
       return reply(200, await runKvsProbe());
