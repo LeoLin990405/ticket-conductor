@@ -47,6 +47,10 @@ export const MEMORY_INDEX_DEFINITIONS = Object.freeze({
       partition: Object.freeze(['status']),
       range: 'createdAt',
     }),
+    'by-child-issue': Object.freeze({
+      partition: Object.freeze(['childIssueKey']),
+      range: 'createdAt',
+    }),
   }),
   effect: Object.freeze({
     'by-status': Object.freeze({

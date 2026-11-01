@@ -219,11 +219,7 @@ test('summarize aggregates completed outputs, keeps decisions, and comments on t
   });
   assert.equal(result.output.completedAt, 1_700_000_123_000);
 
-  assert.equal(result.effects.length, 1);
-  assert.equal(result.effects[0].payload.issueKey, 'TC-1');
-  assert.equal(result.effects[0].discriminator, 'run-memory-summary');
-  assert.match(result.effects[0].payload.bodyText, /^\[Conductor memory\]/);
-  assert.match(result.effects[0].payload.bodyText, /Use the existing refund table\./);
+  assert.deepEqual(result.effects, []);
 });
 
 test('the registry exposes the four built-ins and supports temporary types', () => {

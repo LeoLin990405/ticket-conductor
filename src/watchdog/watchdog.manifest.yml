@@ -10,9 +10,9 @@
 modules:
   scheduledTrigger:
     - key: watchdog
-      function: watchdog
+      function: watchdogHandler
       interval: fiveMinute
   function:
-    - key: watchdog
+    - key: watchdogHandler
       handler: index.watchdogHandler
       timeoutSeconds: 900

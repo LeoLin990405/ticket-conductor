@@ -89,16 +89,17 @@ test('scenario: a four-step run reaches done and produces the Epic summary', asy
   assert.ok(summarizeStep);
   assert.equal(summarizeStep.input.auto, true);
 
-  // The summarize worker emits the WP6 marker comment on the Epic.
-  const memoryEffect = harness.enqueuedEffects.find(
+  // WP6 writeBack is the only owner of the Epic memory comment.
+  const memoryEffects = harness.enqueuedEffects.filter(
     (effect) =>
       effect.kind === 'comment' &&
       effect.payload.issueKey === 'TC-1' &&
-      effect.discriminator === 'run-memory-summary',
+      typeof effect.payload.bodyText === 'string' &&
+      effect.payload.bodyText.startsWith('[Conductor memory]'),
   );
-  assert.ok(memoryEffect);
-  assert.match(memoryEffect.payload.bodyText, /^\[Conductor memory\]/);
-  assert.match(memoryEffect.payload.bodyText, /Draft refund spec|completed 4/);
+  assert.equal(memoryEffects.length, 1);
+  assert.equal(memoryEffects[0].discriminator, 'memory:epic-comment');
+  assert.match(memoryEffects[0].payload.bodyText, /Draft refund spec|completed 4/);
 });
 
 test('scenario: a failed step blocks the run and the failing worker is recorded', async () => {

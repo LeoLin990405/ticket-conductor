@@ -71,6 +71,8 @@ const REQUIRED_METHODS = Object.freeze([
   'getEffect',
   'updateEffect',
   'listEffectsByStatus',
+  'listEffectsByRun',
+  'getStepByChildIssueKey',
   'addMemory',
   'listMemoriesByProject',
   'supersedeMemory',
@@ -219,8 +221,30 @@ export function getEffect(requestKey) {
  * @param {Partial<import('./types.js').Effect>} patch
  * @returns {Promise<import('./types.js').Effect>}
  */
-export function updateEffect(requestKey, patch) {
-  return getStore().updateEffect(requestKey, patch);
+export function updateEffect(requestKey, patch, options) {
+  return getStore().updateEffect(requestKey, patch, options);
+}
+
+/**
+ * Effects for one run, newest update first. The panel timeline uses this.
+ *
+ * @param {string} runId
+ * @param {import('./types.js').ListOptions} [options]
+ * @returns {Promise<import('./types.js').Effect[]>}
+ */
+export function listEffectsByRun(runId, options) {
+  return getStore().listEffectsByRun(runId, options);
+}
+
+/**
+ * Step whose `childIssueKey` is this Jira issue, if the effect applier has
+ * recorded one. The child-issue trigger uses this lookup.
+ *
+ * @param {string} issueKey
+ * @returns {Promise<import('./types.js').Step|null>}
+ */
+export function getStepByChildIssueKey(issueKey) {
+  return getStore().getStepByChildIssueKey(issueKey);
 }
 
 /**

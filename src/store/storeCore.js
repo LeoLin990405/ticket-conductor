@@ -682,11 +682,32 @@ export function createStoreFromBackend(backend, options = {}) {
    * @param {Partial<import('./types.js').Effect>} patch
    * @returns {Promise<import('./types.js').Effect>}
    */
-  async function updateEffect(requestKey, patch) {
+  async function updateEffect(requestKey, patch, updateOptions) {
     assertString(requestKey, 'requestKey');
+    const expectedStatus =
+      updateOptions === undefined || updateOptions === null
+        ? undefined
+        : updateOptions.expectedStatus === undefined
+          ? undefined
+          : assertEnum(
+              updateOptions.expectedStatus,
+              'effect.expectedStatus',
+              EFFECT_STATUSES,
+            );
     const existing = await getEffect(requestKey);
     if (!existing) {
       throw new NotFoundError(EFFECT_ENTITY, requestKey);
+    }
+    if (
+      expectedStatus !== undefined &&
+      existing.status !== expectedStatus
+    ) {
+      throw new ConflictError(
+        EFFECT_ENTITY,
+        requestKey,
+        existing.updatedAt,
+        existing.updatedAt,
+      );
     }
     if (
       patch &&
@@ -711,8 +732,70 @@ export function createStoreFromBackend(backend, options = {}) {
     }
     validateEffectRecord(merged);
     validateValueSizes(EFFECT_ENTITY, merged);
-    await backend.set(EFFECT_ENTITY, requestKey, merged);
+
+    // No expected status: last write wins, which is what older callers use.
+    // With expectedStatus, the backend compares the stored status and refuses
+    // the write when another invocation already changed it.
+    if (expectedStatus === undefined) {
+      await backend.set(EFFECT_ENTITY, requestKey, merged);
+      return /** @type {import('./types.js').Effect} */ (merged);
+    }
+
+    const updated = await backend.updateIfMatch(
+      EFFECT_ENTITY,
+      requestKey,
+      merged,
+      'status',
+      expectedStatus,
+    );
+    if (!updated) {
+      const current = await getEffect(requestKey);
+      throw new ConflictError(
+        EFFECT_ENTITY,
+        requestKey,
+        existing.updatedAt,
+        current?.updatedAt ?? null,
+      );
+    }
     return /** @type {import('./types.js').Effect} */ (merged);
+  }
+
+  /**
+   * @param {string} runId
+   * @param {import('./types.js').ListOptions} [listOptions]
+   * @returns {Promise<import('./types.js').Effect[]>}
+   */
+  async function listEffectsByRun(runId, listOptions) {
+    assertString(runId, 'runId');
+    const limit = readLimit(listOptions, 'listEffectsByRun');
+    if (limit === 0) {
+      return [];
+    }
+    const rows = await backend.query(EFFECT_ENTITY, 'by-run', {
+      partition: [runId],
+      range: { op: 'gte', value: 0 },
+      direction: 'DESC',
+      limit,
+    });
+    return rows.map((row) => /** @type {import('./types.js').Effect} */ (withId('requestKey', row)));
+  }
+
+  /**
+   * @param {string} issueKey
+   * @returns {Promise<import('./types.js').Step|null>}
+   */
+  async function getStepByChildIssueKey(issueKey) {
+    assertString(issueKey, 'issueKey');
+    const rows = await backend.query(STEP_ENTITY, 'by-child-issue', {
+      partition: [issueKey],
+      range: { op: 'gte', value: 0 },
+      direction: 'DESC',
+      limit: 1,
+    });
+    const row = rows[0];
+    return row
+      ? /** @type {import('./types.js').Step} */ (withId('stepId', row))
+      : null;
   }
 
   /**
@@ -845,6 +928,8 @@ export function createStoreFromBackend(backend, options = {}) {
     getEffect,
     updateEffect,
     listEffectsByStatus,
+    listEffectsByRun,
+    getStepByChildIssueKey,
     addMemory,
     listMemoriesByProject,
     supersedeMemory,

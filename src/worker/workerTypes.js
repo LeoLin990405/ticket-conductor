@@ -344,8 +344,10 @@ function collectDecisions(steps) {
 }
 
 /**
- * `summarize`: aggregate the run's step outputs and emit the Epic memory
- * comment.
+ * `summarize`: aggregate the run's step outputs for WP6.
+ *
+ * WP6 `writeBack` is the only writer of the `[Conductor memory]` Epic
+ * comment. This worker returns the summary and decisions and no effects.
  *
  * This is the automatic closing step created by `recomputeRunStatus`. It is not
  * a model call: it concatenates step summaries and forwards structured
@@ -369,18 +371,6 @@ export async function summarizeWorker(step, ctx) {
           ...completed.map(summarizeStepOutput),
         ].join('\n');
 
-  // The header is the marker WP6 uses to find memory comments on the Epic
-  // (docs/DESIGN.md §2.6). It is emitted once per run thanks to the stable
-  // request key derived from the `run-memory-summary` discriminator.
-  const commentLines = ['[Conductor memory]', '', summaryText];
-  if (decisions.length > 0) {
-    commentLines.push('', 'Decisions:');
-    for (const decision of decisions) {
-      commentLines.push(`- (${decision.type}) ${decision.text}`);
-    }
-  }
-  const bodyText = commentLines.join('\n');
-
   return {
     output: {
       workerType: 'summarize',
@@ -389,12 +379,8 @@ export async function summarizeWorker(step, ctx) {
       stepCount: completed.length,
       completedAt: ctx.now(),
     },
-    effects: [
-      {
-        kind: 'comment',
-        payload: { issueKey: ctx.run.epicKey, bodyText },
-        discriminator: 'run-memory-summary',
-      },
-    ],
+    // No Jira effect. The step worker calls WP6 writeBack, which enqueues
+    // the single `[Conductor memory]` comment.
+    effects: [],
   };
 }

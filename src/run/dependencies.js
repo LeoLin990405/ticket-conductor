@@ -135,6 +135,12 @@ export function resolveDependencies(overrides = {}) {
     jira: overrides.jira ?? defaultJiraClient,
     now: overrides.now ?? (() => Date.now()),
     logger: overrides.logger ?? console,
+    sleep:
+      overrides.sleep ??
+      ((ms) => new Promise((resolve) => {
+        setTimeout(resolve, ms);
+      })),
+    env: overrides.env ?? process.env,
   };
 
   if (!dependencies.store || typeof dependencies.store !== 'object') {

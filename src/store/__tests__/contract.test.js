@@ -67,6 +67,7 @@ test('step entity has createdAt, the by-status-created index, and input', () => 
   assert.match(block, /^ {10}- name: by-run$/m);
   assert.match(block, /^ {10}- name: by-status-deadline$/m);
   assert.match(block, /^ {10}- name: by-status-created$/m);
+  assert.match(block, /^ {10}- name: by-child-issue$/m);
   // The range attribute for the queued-age index must be createdAt.
   assert.match(
     block,
