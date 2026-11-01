@@ -1,0 +1,852 @@
+/**
+ * Adapter-independent store logic (WP1).
+ *
+ * The high-level functions in this module implement the contract from
+ * docs/TASKS.md exactly once. Both `memoryAdapter.js` and `forgeAdapter.js`
+ * provide the same small persistence backend, so unit tests exercise the same
+ * validation, defaults, optimistic-update, and query semantics that run in
+ * production.
+ *
+ * Backend contract (internal, not part of the public WP1 API):
+ *   get(entityName, key) -> Promise<{id, record}|null>
+ *   set(entityName, key, record) -> Promise<void>
+ *   putIfAbsent(entityName, key, record) -> Promise<boolean>
+ *   updateIfMatch(entityName, key, record, field, expected) -> Promise<boolean>
+ *   query(entityName, indexName, options) -> Promise<Array<{id, record}>>
+ *
+ * @module store/storeCore
+ */
+
+import { randomUUID } from 'node:crypto';
+
+import {
+  ConflictError,
+  NotFoundError,
+  StoreValidationError,
+  ValueTooLargeError,
+} from './errors.js';
+import {
+  EFFECT_KINDS,
+  EFFECT_STATUSES,
+  MAX_VALUE_BYTES,
+  MEMORY_SCOPES,
+  MEMORY_TYPES,
+  RUN_STATUSES,
+  STEP_STATUSES,
+  STUCK_QUEUED_MS,
+} from './types.js';
+
+const RUN_ENTITY = 'run';
+const STEP_ENTITY = 'step';
+const EFFECT_ENTITY = 'effect';
+const MEMORY_ENTITY = 'memory';
+
+const textEncoder = new TextEncoder();
+
+/**
+ * @param {unknown} value
+ * @param {string} field
+ * @param {{optional?: boolean, allowEmpty?: boolean}} [options]
+ * @returns {string|undefined}
+ */
+function assertString(value, field, options = {}) {
+  const { optional = false, allowEmpty = false } = options;
+  if (value === undefined || value === null) {
+    if (optional) {
+      return undefined;
+    }
+    throw new StoreValidationError(`${field} is required`);
+  }
+  if (typeof value !== 'string') {
+    throw new StoreValidationError(`${field} must be a string`);
+  }
+  if (!allowEmpty && value.length === 0) {
+    throw new StoreValidationError(`${field} must not be empty`);
+  }
+  return value;
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} field
+ * @param {{optional?: boolean}} [options]
+ * @returns {number|undefined}
+ */
+function assertNumber(value, field, options = {}) {
+  const { optional = false } = options;
+  if (value === undefined || value === null) {
+    if (optional) {
+      return undefined;
+    }
+    throw new StoreValidationError(`${field} is required`);
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new StoreValidationError(`${field} must be a finite number`);
+  }
+  return value;
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} field
+ * @param {{optional?: boolean, min?: number}} [options]
+ * @returns {number|undefined}
+ */
+function assertInteger(value, field, options = {}) {
+  const { optional = false, min = Number.MIN_SAFE_INTEGER } = options;
+  const number = assertNumber(value, field, { optional });
+  if (number === undefined) {
+    return undefined;
+  }
+  if (!Number.isInteger(number) || number < min) {
+    throw new StoreValidationError(
+      `${field} must be an integer greater than or equal to ${min}`,
+    );
+  }
+  return number;
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} field
+ * @param {ReadonlyArray<string>} allowed
+ * @returns {string}
+ */
+function assertEnum(value, field, allowed) {
+  const text = assertString(value, field);
+  if (!allowed.includes(text)) {
+    throw new StoreValidationError(
+      `${field} must be one of ${allowed.join(', ')}; received ${text}`,
+    );
+  }
+  return text;
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} field
+ * @returns {Record<string, unknown>}
+ */
+function assertPlainObject(value, field) {
+  if (value === undefined || value === null || typeof value !== 'object') {
+    throw new StoreValidationError(`${field} must be an object`);
+  }
+  if (Array.isArray(value)) {
+    throw new StoreValidationError(`${field} must be an object, not an array`);
+  }
+  return /** @type {Record<string, unknown>} */ (value);
+}
+
+/**
+ * Remove keys whose value is undefined. Forge string attributes cannot be
+ * empty, so callers use `undefined` in a patch to drop an optional field.
+ *
+ * @param {Record<string, unknown>} record
+ * @returns {Record<string, unknown>}
+ */
+function cleanRecord(record) {
+  /** @type {Record<string, unknown>} */
+  const cleaned = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (value !== undefined) {
+      cleaned[key] = value;
+    }
+  }
+  return cleaned;
+}
+
+/**
+ * Measure a single value using the same rule the 64 KiB cap documents:
+ * UTF-8 bytes for strings, JSON bytes for objects/arrays.
+ *
+ * @param {string} entityName
+ * @param {string} field
+ * @param {unknown} value
+ * @returns {number}
+ */
+function measureValue(entityName, field, value) {
+  if (value === undefined) {
+    return 0;
+  }
+  let json;
+  if (typeof value === 'string') {
+    return textEncoder.encode(value).length;
+  }
+  try {
+    json = JSON.stringify(value);
+  } catch (error) {
+    throw new StoreValidationError(
+      `${entityName}.${field} is not JSON-serializable: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (json === undefined) {
+    throw new StoreValidationError(
+      `${entityName}.${field} is not JSON-serializable`,
+    );
+  }
+  return textEncoder.encode(json).length;
+}
+
+/**
+ * Enforce the app-level 64 KiB cap on every field of a record.
+ *
+ * @param {string} entityName
+ * @param {Record<string, unknown>} record
+ * @returns {void}
+ */
+function validateValueSizes(entityName, record) {
+  for (const [field, value] of Object.entries(record)) {
+    const bytes = measureValue(entityName, field, value);
+    if (bytes > MAX_VALUE_BYTES) {
+      throw new ValueTooLargeError(entityName, field, bytes);
+    }
+  }
+}
+
+/**
+ * @param {Record<string, unknown>} record
+ * @returns {void}
+ */
+function validateRunRecord(record) {
+  assertString(record.epicKey, 'run.epicKey');
+  assertString(record.projectKey, 'run.projectKey');
+  assertString(record.goal, 'run.goal');
+  assertEnum(record.status, 'run.status', RUN_STATUSES);
+  assertString(record.createdBy, 'run.createdBy');
+  assertNumber(record.createdAt, 'run.createdAt');
+  assertNumber(record.updatedAt, 'run.updatedAt');
+}
+
+/**
+ * @param {Record<string, unknown>} record
+ * @returns {void}
+ */
+function validateStepRecord(record) {
+  assertString(record.runId, 'step.runId');
+  assertInteger(record.idx, 'step.idx', { min: 0 });
+  assertString(record.title, 'step.title');
+  assertString(record.workerType, 'step.workerType');
+  assertEnum(record.status, 'step.status', STEP_STATUSES);
+  assertInteger(record.attempt, 'step.attempt', { min: 0 });
+  assertNumber(record.createdAt, 'step.createdAt');
+  assertString(record.childIssueKey, 'step.childIssueKey', { optional: true });
+  assertNumber(record.deadlineAt, 'step.deadlineAt', { optional: true });
+}
+
+/**
+ * @param {Record<string, unknown>} record
+ * @returns {void}
+ */
+function validateEffectRecord(record) {
+  assertString(record.runId, 'effect.runId', { optional: true });
+  assertString(record.stepId, 'effect.stepId', { optional: true });
+  assertEnum(record.kind, 'effect.kind', EFFECT_KINDS);
+  assertEnum(record.status, 'effect.status', EFFECT_STATUSES);
+  assertInteger(record.tries, 'effect.tries', { min: 0 });
+  assertNumber(record.updatedAt, 'effect.updatedAt');
+  assertNumber(record.appliedAt, 'effect.appliedAt', { optional: true });
+}
+
+/**
+ * @param {Record<string, unknown>} record
+ * @returns {void}
+ */
+function validateMemoryRecord(record) {
+  assertString(record.projectKey, 'memory.projectKey');
+  assertEnum(record.scope, 'memory.scope', MEMORY_SCOPES);
+  assertEnum(record.memType, 'memory.memType', MEMORY_TYPES);
+  assertString(record.text, 'memory.text');
+  assertNumber(record.createdAt, 'memory.createdAt');
+  assertNumber(record.validUntil, 'memory.validUntil');
+  assertString(record.sourceIssue, 'memory.sourceIssue', { optional: true });
+  assertString(record.runId, 'memory.runId', { optional: true });
+  assertString(record.supersededBy, 'memory.supersededBy', { optional: true });
+}
+
+/**
+ * Apply a partial patch to an existing record.
+ *
+ * `undefined` removes an optional field. Identity fields are protected: a
+ * patch may repeat the current value but cannot change it.
+ *
+ * @param {Record<string, unknown>} existing
+ * @param {Record<string, unknown>} patch
+ * @param {ReadonlyArray<string>} protectedFields
+ * @param {string} entityName
+ * @returns {Record<string, unknown>}
+ */
+function applyPatch(existing, patch, protectedFields, entityName) {
+  assertPlainObject(patch, `${entityName} patch`);
+  const next = { ...existing };
+  for (const [field, value] of Object.entries(patch)) {
+    if (protectedFields.includes(field)) {
+      if (value !== undefined && value !== existing[field]) {
+        throw new StoreValidationError(
+          `${entityName}.${field} is immutable and cannot be patched`,
+        );
+      }
+      continue;
+    }
+    if (value === undefined) {
+      delete next[field];
+    } else {
+      next[field] = value;
+    }
+  }
+  return cleanRecord(next);
+}
+
+/**
+ * Return a timestamp strictly newer than the previous one. Two updates in the
+ * same millisecond still produce distinct `updatedAt` values, which keeps
+ * optimistic locking meaningful.
+ *
+ * @param {number|undefined} previous
+ * @param {() => number} clock
+ * @returns {number}
+ */
+function nextTimestamp(previous, clock) {
+  const now = clock();
+  return Number.isFinite(previous) ? Math.max(now, previous + 1) : now;
+}
+
+/**
+ * @param {unknown} options
+ * @param {string} operation
+ * @returns {number|undefined}
+ */
+function readLimit(options, operation) {
+  if (options === undefined || options === null) {
+    return undefined;
+  }
+  assertPlainObject(options, `${operation} options`);
+  const limit = /** @type {{limit?: unknown}} */ (options).limit;
+  if (limit === undefined) {
+    return undefined;
+  }
+  return assertInteger(limit, `${operation} limit`, { min: 0 });
+}
+
+/**
+ * @param {string} idField
+ * @param {{id: string, record: Record<string, unknown>}} row
+ * @returns {Record<string, unknown>}
+ */
+function withId(idField, row) {
+  return { ...row.record, [idField]: row.id };
+}
+
+/**
+ * Create the complete WP1 store on top of a persistence backend.
+ *
+ * @param {object} backend Persistence backend (memory or Forge).
+ * @param {import('./types.js').StoreOptions} [options] Clock/id injection.
+ * @returns {import('./types.js').Store}
+ */
+export function createStoreFromBackend(backend, options = {}) {
+  if (!backend || typeof backend !== 'object') {
+    throw new StoreValidationError('backend is required');
+  }
+  const required = ['get', 'set', 'putIfAbsent', 'updateIfMatch', 'query'];
+  for (const method of required) {
+    if (typeof backend[method] !== 'function') {
+      throw new StoreValidationError(
+        `backend.${method} must be a function`,
+      );
+    }
+  }
+
+  const clock = options.now ?? (() => Date.now());
+  const newId = options.newId ?? (() => randomUUID());
+
+  /**
+   * @param {import('./types.js').CreateRunInput} input
+   * @returns {Promise<import('./types.js').Run>}
+   */
+  async function createRun(input) {
+    const source = assertPlainObject(input, 'createRun input');
+    const timestamp = clock();
+    const record = cleanRecord({
+      epicKey: assertString(source.epicKey, 'run.epicKey'),
+      projectKey: assertString(source.projectKey, 'run.projectKey'),
+      goal: assertString(source.goal, 'run.goal'),
+      status: 'planning',
+      createdBy: assertString(source.createdBy, 'run.createdBy'),
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    validateRunRecord(record);
+    validateValueSizes(RUN_ENTITY, record);
+
+    const runId = newId();
+    await backend.set(RUN_ENTITY, runId, record);
+    return /** @type {import('./types.js').Run} */ ({ runId, ...record });
+  }
+
+  /**
+   * @param {string} runId
+   * @returns {Promise<import('./types.js').Run|null>}
+   */
+  async function getRun(runId) {
+    assertString(runId, 'runId');
+    const row = await backend.get(RUN_ENTITY, runId);
+    return row
+      ? /** @type {import('./types.js').Run} */ (withId('runId', row))
+      : null;
+  }
+
+  /**
+   * @param {string} epicKey
+   * @param {import('./types.js').ListOptions} [listOptions]
+   * @returns {Promise<import('./types.js').Run[]>}
+   */
+  async function listRunsByEpic(epicKey, listOptions) {
+    assertString(epicKey, 'epicKey');
+    const limit = readLimit(listOptions, 'listRunsByEpic');
+    if (limit === 0) {
+      return [];
+    }
+    const rows = await backend.query(RUN_ENTITY, 'by-epic', {
+      partition: [epicKey],
+      range: { op: 'gte', value: 0 },
+      direction: 'DESC',
+      limit,
+    });
+    return rows.map((row) => /** @type {import('./types.js').Run} */ (withId('runId', row)));
+  }
+
+  /**
+   * @param {string} runId
+   * @param {Partial<import('./types.js').Run>} patch
+   * @param {import('./types.js').UpdateRunOptions} [updateOptions]
+   * @returns {Promise<import('./types.js').Run>}
+   */
+  async function updateRun(runId, patch, updateOptions) {
+    assertString(runId, 'runId');
+    const expectedUpdatedAt =
+      updateOptions === undefined || updateOptions === null
+        ? undefined
+        : assertNumber(
+            updateOptions.expectedUpdatedAt,
+            'updateRun expectedUpdatedAt',
+            { optional: true },
+          );
+
+    const existing = await getRun(runId);
+    if (!existing) {
+      throw new NotFoundError(RUN_ENTITY, runId);
+    }
+    if (
+      expectedUpdatedAt !== undefined &&
+      existing.updatedAt !== expectedUpdatedAt
+    ) {
+      throw new ConflictError(
+        RUN_ENTITY,
+        runId,
+        expectedUpdatedAt,
+        existing.updatedAt,
+      );
+    }
+
+    const merged = applyPatch(
+      /** @type {Record<string, unknown>} */ (existing),
+      patch,
+      ['runId', 'createdAt'],
+      RUN_ENTITY,
+    );
+    merged.updatedAt = nextTimestamp(existing.updatedAt, clock);
+    validateRunRecord(merged);
+    validateValueSizes(RUN_ENTITY, merged);
+
+    if (expectedUpdatedAt === undefined) {
+      await backend.set(RUN_ENTITY, runId, merged);
+      return /** @type {import('./types.js').Run} */ (merged);
+    }
+
+    const updated = await backend.updateIfMatch(
+      RUN_ENTITY,
+      runId,
+      merged,
+      'updatedAt',
+      expectedUpdatedAt,
+    );
+    if (!updated) {
+      const current = await getRun(runId);
+      throw new ConflictError(
+        RUN_ENTITY,
+        runId,
+        expectedUpdatedAt,
+        current?.updatedAt ?? null,
+      );
+    }
+    return /** @type {import('./types.js').Run} */ (merged);
+  }
+
+  /**
+   * @param {string} runId
+   * @param {import('./types.js').StepDraft[]} steps
+   * @returns {Promise<import('./types.js').Step[]>}
+   */
+  async function createSteps(runId, steps) {
+    assertString(runId, 'runId');
+    if (!Array.isArray(steps)) {
+      throw new StoreValidationError('createSteps steps must be an array');
+    }
+
+    const timestamp = clock();
+    const prepared = steps.map((draft, idx) => {
+      const source = assertPlainObject(draft, `steps[${idx}]`);
+      const record = cleanRecord({
+        runId,
+        idx,
+        title: assertString(source.title, `steps[${idx}].title`),
+        workerType: assertString(
+          source.workerType,
+          `steps[${idx}].workerType`,
+        ),
+        input: source.input,
+        status: 'queued',
+        attempt: 0,
+        createdAt: timestamp,
+      });
+      validateStepRecord(record);
+      validateValueSizes(STEP_ENTITY, record);
+      return record;
+    });
+
+    const created = await Promise.all(
+      prepared.map(async (record) => {
+        const stepId = newId();
+        await backend.set(STEP_ENTITY, stepId, record);
+        return /** @type {import('./types.js').Step} */ ({ stepId, ...record });
+      }),
+    );
+    return created;
+  }
+
+  /**
+   * @param {string} stepId
+   * @returns {Promise<import('./types.js').Step|null>}
+   */
+  async function getStep(stepId) {
+    assertString(stepId, 'stepId');
+    const row = await backend.get(STEP_ENTITY, stepId);
+    return row
+      ? /** @type {import('./types.js').Step} */ (withId('stepId', row))
+      : null;
+  }
+
+  /**
+   * @param {string} runId
+   * @returns {Promise<import('./types.js').Step[]>}
+   */
+  async function listSteps(runId) {
+    assertString(runId, 'runId');
+    const rows = await backend.query(STEP_ENTITY, 'by-run', {
+      partition: [runId],
+      range: { op: 'gte', value: 0 },
+      direction: 'ASC',
+    });
+    return rows.map((row) => /** @type {import('./types.js').Step} */ (withId('stepId', row)));
+  }
+
+  /**
+   * @param {string} stepId
+   * @param {Partial<import('./types.js').Step>} patch
+   * @returns {Promise<import('./types.js').Step>}
+   */
+  async function updateStep(stepId, patch) {
+    assertString(stepId, 'stepId');
+    const existing = await getStep(stepId);
+    if (!existing) {
+      throw new NotFoundError(STEP_ENTITY, stepId);
+    }
+
+    const merged = applyPatch(
+      /** @type {Record<string, unknown>} */ (existing),
+      patch,
+      ['stepId', 'runId', 'idx', 'createdAt'],
+      STEP_ENTITY,
+    );
+    validateStepRecord(merged);
+    validateValueSizes(STEP_ENTITY, merged);
+    await backend.set(STEP_ENTITY, stepId, merged);
+    return /** @type {import('./types.js').Step} */ (merged);
+  }
+
+  /**
+   * @param {number} [nowMs]
+   * @returns {Promise<import('./types.js').Step[]>}
+   */
+  async function findStuckSteps(nowMs = clock()) {
+    assertNumber(nowMs, 'nowMs');
+    const [overdueRunning, overdueQueued] = await Promise.all([
+      backend.query(STEP_ENTITY, 'by-status-deadline', {
+        partition: ['running'],
+        range: { op: 'lt', value: nowMs },
+        direction: 'ASC',
+      }),
+      backend.query(STEP_ENTITY, 'by-status-created', {
+        partition: ['queued'],
+        range: { op: 'lt', value: nowMs - STUCK_QUEUED_MS },
+        direction: 'ASC',
+      }),
+    ]);
+
+    const seen = new Set();
+    const stuck = [];
+    for (const row of [...overdueRunning, ...overdueQueued]) {
+      if (seen.has(row.id)) {
+        continue;
+      }
+      seen.add(row.id);
+      stuck.push(
+        /** @type {import('./types.js').Step} */ (withId('stepId', row)),
+      );
+    }
+    return stuck;
+  }
+
+  /**
+   * @param {import('./types.js').EffectInput} effect
+   * @returns {Promise<import('./types.js').PutEffectResult>}
+   */
+  async function putEffectIfAbsent(effect) {
+    const source = assertPlainObject(effect, 'putEffectIfAbsent effect');
+    const requestKey = assertString(source.requestKey, 'effect.requestKey');
+    const timestamp = clock();
+    const status =
+      source.status === undefined
+        ? 'pending'
+        : assertEnum(source.status, 'effect.status', EFFECT_STATUSES);
+    const record = cleanRecord({
+      runId: assertString(source.runId, 'effect.runId', { optional: true }),
+      stepId: assertString(source.stepId, 'effect.stepId', {
+        optional: true,
+      }),
+      kind: assertEnum(source.kind, 'effect.kind', EFFECT_KINDS),
+      payload: source.payload === undefined ? {} : source.payload,
+      status,
+      tries:
+        source.tries === undefined
+          ? 0
+          : assertInteger(source.tries, 'effect.tries', { min: 0 }),
+      result: source.result,
+      appliedAt:
+        source.appliedAt === undefined
+          ? status === 'applied'
+            ? timestamp
+            : undefined
+          : assertNumber(source.appliedAt, 'effect.appliedAt'),
+      updatedAt: timestamp,
+    });
+    validateEffectRecord(record);
+    validateValueSizes(EFFECT_ENTITY, record);
+
+    const created = await backend.putIfAbsent(
+      EFFECT_ENTITY,
+      requestKey,
+      record,
+    );
+    if (created) {
+      return {
+        effect: /** @type {import('./types.js').Effect} */ ({
+          requestKey,
+          ...record,
+        }),
+        created: true,
+      };
+    }
+
+    const existing = await getEffect(requestKey);
+    if (!existing) {
+      throw new NotFoundError(EFFECT_ENTITY, requestKey);
+    }
+    return { effect: existing, created: false };
+  }
+
+  /**
+   * @param {string} requestKey
+   * @returns {Promise<import('./types.js').Effect|null>}
+   */
+  async function getEffect(requestKey) {
+    assertString(requestKey, 'requestKey');
+    const row = await backend.get(EFFECT_ENTITY, requestKey);
+    return row
+      ? /** @type {import('./types.js').Effect} */ (withId('requestKey', row))
+      : null;
+  }
+
+  /**
+   * @param {string} requestKey
+   * @param {Partial<import('./types.js').Effect>} patch
+   * @returns {Promise<import('./types.js').Effect>}
+   */
+  async function updateEffect(requestKey, patch) {
+    assertString(requestKey, 'requestKey');
+    const existing = await getEffect(requestKey);
+    if (!existing) {
+      throw new NotFoundError(EFFECT_ENTITY, requestKey);
+    }
+    if (
+      patch &&
+      typeof patch === 'object' &&
+      patch.requestKey !== undefined &&
+      patch.requestKey !== requestKey
+    ) {
+      throw new StoreValidationError(
+        'effect.requestKey is immutable and cannot be patched',
+      );
+    }
+
+    const merged = applyPatch(
+      /** @type {Record<string, unknown>} */ (existing),
+      patch,
+      ['requestKey'],
+      EFFECT_ENTITY,
+    );
+    merged.updatedAt = nextTimestamp(existing.updatedAt, clock);
+    if (merged.status === 'applied' && patch.appliedAt === undefined) {
+      merged.appliedAt ??= merged.updatedAt;
+    }
+    validateEffectRecord(merged);
+    validateValueSizes(EFFECT_ENTITY, merged);
+    await backend.set(EFFECT_ENTITY, requestKey, merged);
+    return /** @type {import('./types.js').Effect} */ (merged);
+  }
+
+  /**
+   * @param {import('./types.js').EffectStatus} status
+   * @param {import('./types.js').ListOptions} [listOptions]
+   * @returns {Promise<import('./types.js').Effect[]>}
+   */
+  async function listEffectsByStatus(status, listOptions) {
+    assertEnum(status, 'effect.status', EFFECT_STATUSES);
+    const limit = readLimit(listOptions, 'listEffectsByStatus');
+    if (limit === 0) {
+      return [];
+    }
+    const rows = await backend.query(EFFECT_ENTITY, 'by-status', {
+      partition: [status],
+      range: { op: 'gte', value: 0 },
+      direction: 'ASC',
+      limit,
+    });
+    return rows.map((row) => /** @type {import('./types.js').Effect} */ (withId('requestKey', row)));
+  }
+
+  /**
+   * @param {import('./types.js').MemoryInput} memory
+   * @returns {Promise<import('./types.js').Memory>}
+   */
+  async function addMemory(memory) {
+    const source = assertPlainObject(memory, 'addMemory memory');
+    if (
+      source.memType !== undefined &&
+      source.type !== undefined &&
+      source.memType !== source.type
+    ) {
+      throw new StoreValidationError(
+        'memory.memType and memory.type disagree; use memType',
+      );
+    }
+    const memType = source.memType ?? source.type;
+    const timestamp = clock();
+    const record = cleanRecord({
+      projectKey: assertString(source.projectKey, 'memory.projectKey'),
+      scope:
+        source.scope === undefined
+          ? 'project'
+          : assertEnum(source.scope, 'memory.scope', MEMORY_SCOPES),
+      memType: assertEnum(memType, 'memory.memType', MEMORY_TYPES),
+      text: assertString(source.text, 'memory.text'),
+      sourceIssue: assertString(source.sourceIssue, 'memory.sourceIssue', {
+        optional: true,
+      }),
+      runId: assertString(source.runId, 'memory.runId', { optional: true }),
+      validUntil:
+        source.validUntil === undefined
+          ? 0
+          : assertNumber(source.validUntil, 'memory.validUntil'),
+      supersededBy: assertString(
+        source.supersededBy,
+        'memory.supersededBy',
+        { optional: true },
+      ),
+      createdAt:
+        source.createdAt === undefined
+          ? timestamp
+          : assertNumber(source.createdAt, 'memory.createdAt'),
+    });
+    validateMemoryRecord(record);
+    validateValueSizes(MEMORY_ENTITY, record);
+
+    const memId =
+      source.memId === undefined
+        ? newId()
+        : assertString(source.memId, 'memory.memId');
+    await backend.set(MEMORY_ENTITY, memId, record);
+    return /** @type {import('./types.js').Memory} */ ({ memId, ...record });
+  }
+
+  /**
+   * @param {string} projectKey
+   * @param {import('./types.js').ListOptions} [listOptions]
+   * @returns {Promise<import('./types.js').Memory[]>}
+   */
+  async function listMemoriesByProject(projectKey, listOptions) {
+    assertString(projectKey, 'projectKey');
+    const limit = readLimit(listOptions, 'listMemoriesByProject');
+    if (limit === 0) {
+      return [];
+    }
+    const rows = await backend.query(MEMORY_ENTITY, 'by-project', {
+      partition: [projectKey],
+      range: { op: 'gte', value: 0 },
+      direction: 'DESC',
+      limit,
+    });
+    return rows.map((row) => /** @type {import('./types.js').Memory} */ (withId('memId', row)));
+  }
+
+  /**
+   * @param {string} memId
+   * @param {string} byMemId
+   * @returns {Promise<import('./types.js').Memory>}
+   */
+  async function supersedeMemory(memId, byMemId) {
+    assertString(memId, 'memId');
+    assertString(byMemId, 'byMemId');
+    const row = await backend.get(MEMORY_ENTITY, memId);
+    if (!row) {
+      throw new NotFoundError(MEMORY_ENTITY, memId);
+    }
+    const merged = cleanRecord({ ...row.record, supersededBy: byMemId });
+    validateMemoryRecord(merged);
+    validateValueSizes(MEMORY_ENTITY, merged);
+    await backend.set(MEMORY_ENTITY, memId, merged);
+    return /** @type {import('./types.js').Memory} */ ({
+      memId,
+      ...merged,
+    });
+  }
+
+  return {
+    createRun,
+    getRun,
+    listRunsByEpic,
+    updateRun,
+    createSteps,
+    getStep,
+    listSteps,
+    updateStep,
+    findStuckSteps,
+    putEffectIfAbsent,
+    getEffect,
+    updateEffect,
+    listEffectsByStatus,
+    addMemory,
+    listMemoriesByProject,
+    supersedeMemory,
+  };
+}
