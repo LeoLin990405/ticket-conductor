@@ -56,6 +56,7 @@ export const RUN_STATUSES = Object.freeze([
 /** @constant {ReadonlyArray<StepStatus>} */
 export const STEP_STATUSES = Object.freeze([
   'queued',
+  'waiting',
   'running',
   'done',
   'failed',
@@ -93,9 +94,12 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
 
 /**
  * Step lifecycle. `queued -> running -> done`, with `failed`/`blocked` for
- * terminal errors. The watchdog may retry a running step up to 3 attempts.
+ * terminal errors. `waiting` means the step is held until every `dependsOn`
+ * step is `done`; the watchdog does not scan `waiting` (it only queries
+ * `queued` and `running`). The watchdog may retry a running step up to 3
+ * attempts.
  *
- * @typedef {'queued'|'running'|'done'|'failed'|'blocked'} StepStatus
+ * @typedef {'queued'|'waiting'|'running'|'done'|'failed'|'blocked'} StepStatus
  */
 
 /**
@@ -161,6 +165,10 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {number} idx Zero-based position in the plan.
  * @property {string} title Human-readable step title.
  * @property {string} workerType Registered worker type, e.g. `research`.
+ * @property {number[]} [dependsOn] Indexes of steps that must be `done` first.
+ *   Missing or `[]` means the step can start with the run.
+ * @property {any} [dependencyContext] Outputs of `dependsOn` steps, written
+ *   when this step is released. Workers read it from the step object.
  * @property {any} [input] Worker input supplied by the Router plan.
  * @property {string} [childIssueKey] Jira child issue created for this step.
  * @property {StepStatus} status Step status.
@@ -177,6 +185,7 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @typedef {object} StepDraft
  * @property {string} title Human-readable step title.
  * @property {string} workerType Registered worker type.
+ * @property {number[]} [dependsOn] Indexes of earlier steps this one waits on.
  * @property {any} [input] Worker input.
  */
 
@@ -291,7 +300,7 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {(runId: string, steps: StepDraft[]) => Promise<Step[]>} createSteps
  * @property {(stepId: string) => Promise<Step|null>} getStep
  * @property {(runId: string) => Promise<Step[]>} listSteps
- * @property {(stepId: string, patch: Partial<Step>) => Promise<Step>} updateStep
+ * @property {(stepId: string, patch: Partial<Step>, options?: {expectedStatus?: StepStatus}) => Promise<Step|null>} updateStep
  * @property {(nowMs?: number) => Promise<Step[]>} findStuckSteps
  * @property {(effect: EffectInput) => Promise<PutEffectResult>} putEffectIfAbsent
  * @property {(requestKey: string) => Promise<Effect|null>} getEffect

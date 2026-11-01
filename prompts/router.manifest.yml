@@ -11,7 +11,8 @@
 # plan-split's plan input is `stepsJson` (string). There is no `steps` array
 # input: action input types are boolean, integer, number, and string only.
 # The handler is planSplit. It JSON.parses stepsJson into
-# steps[{title, workerType, input}].
+# steps[{title, workerType, input, dependsOn}]. dependsOn is a list of
+# step indexes. An empty list starts with the run. Cycles are rejected.
 #
 # get-run-status and recall-memory use actionVerb GET.
 # dispatch-run and record-decision use UPDATE or CREATE.

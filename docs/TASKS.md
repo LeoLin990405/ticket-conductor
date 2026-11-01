@@ -16,6 +16,7 @@ Shared conventions: ESM JavaScript (Node 22 local, `nodejs24.x` runtime), JSDoc 
 | WP7 | Router/agent prompts, demo data, test scenarios, video script | grok | WP5 interface (prompt); WP0 Q2/Q3 may change wording |
 | WP8 | UI Kit Run panel (jira:issuePanel) | cursor | WP1 interface |
 | WP9 | Integration: manifest, handler exports, Jira trigger, CI | cursor | all others (incremental; can start with skeleton exports) |
+| WP10 | Step dependency graph (`dependsOn`) | cursor | WP3, WP5, WP8 |
 
 ## WP0 — Week-1 capability spikes: LLM access, agent delegation, rovo:skill, Forge SQL
 
@@ -157,7 +158,7 @@ recordDecision({epicKey, text, type}) -> {memId}                // delegates to 
 ```
 Input validation (max 8 steps, allowed workerTypes from WP3 registry). Action input schemas delivered as `src/actions/actions.manifest.yml` for WP9.
 
-Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt}` and each step includes `workerType` and `childIssueKey` (`null` until the child exists). `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
+Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt}` and each step includes `workerType`, `dependsOn`, and `childIssueKey` (`null` until the child exists). `plan-split` also returns `dependsOn` on each step. `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
 
 ### Acceptance criteria
 
@@ -234,3 +235,25 @@ Panel renders on Epic in dev env with seeded data; empty state; blocked/failed v
 ### Acceptance criteria
 
 `forge lint` clean; dev deploy shows all modules; end-to-end happy path scenario from WP7 passes on dev site.
+
+## WP10 — Step dependency graph
+
+- **Suggested owner:** cursor
+- **Files owned:** `src/run/` (graph + when steps start), plan schema (`dependsOn` on the step and on `plan-split`), `prompts/router.md` dependency section, Run panel graph
+- **Dependencies:** WP3, WP5, WP8
+
+### Inputs / outputs / interface
+
+Additive. Do not remove KVS fields.
+
+`stepsJson` objects gain optional `dependsOn: number[]` (step indexes in the same plan). Omitted or `[]` means the step starts with the run. `plan-split` rejects a self-index, an unknown index, a duplicate index, and a cycle, and stores nothing in that case.
+
+`startRun` still creates a child issue for every step. It enqueues `step-queue` only for steps whose dependencies are already `done`. The others are stored as status `waiting` (not scanned by the watchdog). When `reportStep` marks a step `done`, every waiting step whose `dependsOn` indexes are all `done` is set back to `queued` and enqueued. Its row then has `dependencyContext`: `[{idx, title, workerType, output}]` in `dependsOn` order. Workers read that field from the step object. Independent steps are enqueued together.
+
+`updateStep(stepId, patch, {expectedStatus})` writes only while the stored status is still `expectedStatus`, using the existing string compare-and-swap on `status`. A mismatch returns null. Callers that do not pass `expectedStatus` keep the previous retry behaviour. Do not add a condition on a float attribute.
+
+The Run panel shows an indented dependency graph with one status lozenge per planned step.
+
+### Acceptance criteria
+
+A chain does not start the later step until the earlier one is `done`, and the later step's `dependencyContext` contains that output. Two steps with empty `dependsOn` are both enqueued at dispatch. A cycle is rejected at plan time. `npm test` passes. No deploy.

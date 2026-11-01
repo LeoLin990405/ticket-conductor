@@ -72,7 +72,7 @@ modules:
       name: Plan split
       function: planSplit
       actionVerb: CREATE
-      description: "Other agents call this to save a Conductor plan. Returns {ok,runId,status,steps,recalledMemories}. stepsJson is JSON text of 1-8 objects {title,workerType,input}. workerType is research, draft-spec, or check-deps. No Jira writes."
+      description: "Other agents call this to save a Conductor plan. Returns {ok,runId,status,steps,recalledMemories}. stepsJson is JSON text of 1-8 objects {title,workerType,input,dependsOn}. dependsOn is step indexes; a cycle is rejected. No Jira writes."
       inputs:
         epicKey:
           title: Epic key
@@ -88,7 +88,7 @@ modules:
           title: Steps JSON
           type: string
           required: true
-          description: JSON array of objects with title, workerType, and input.
+          description: JSON array of objects with title, workerType, input, and dependsOn indexes.
         projectKey:
           title: Project key
           type: string
@@ -98,7 +98,7 @@ modules:
       name: Dispatch run
       function: dispatchRun
       actionVerb: UPDATE
-      description: "Other agents call this to start a saved plan. Input runId from plan-split. Returns {ok,runId,status}. A repeat call stays running and does not enqueue the steps again. Does not write to Jira itself."
+      description: "Other agents call this to start a saved plan. Input runId from plan-split. Returns {ok,runId,status}. A step starts when every dependsOn index is done; others wait. A repeat call does not enqueue again. No Jira writes."
       inputs:
         runId:
           title: Run id
@@ -109,7 +109,7 @@ modules:
       name: Get run status
       function: getRunStatus
       actionVerb: GET
-      description: "Other agents call this to read a Conductor run. Pass runId, or epicKey for the latest run. Returns {ok,run,steps}. run has runId, epicKey, projectKey, goal, status. Each step has idx, title, workerType, status, childIssueKey, attempt. Read-only."
+      description: "Other agents call this to read a Conductor run. Pass runId, or epicKey for the latest run. Returns {ok,run,steps}. Each step has idx, title, workerType, status, dependsOn, childIssueKey, attempt. waiting means a dependency is not done. Read-only."
       inputs:
         runId:
           title: Run id
@@ -289,6 +289,10 @@ app:
           output:
             type: any
           error:
+            type: any
+          dependsOn:
+            type: any
+          dependencyContext:
             type: any
         indexes:
           - name: by-run

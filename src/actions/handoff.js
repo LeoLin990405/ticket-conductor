@@ -35,8 +35,10 @@ import {
 /**
  * A three-step plan used when a demo caller did not supply `stepsJson`.
  * The input of each step is the goal text. Worker types are the three
- * types the supervisor is allowed to put in a plan. `summarize` is left
- * out; the run adds that step itself when the others finish.
+ * types the supervisor is allowed to put in a plan. `dependsOn` makes
+ * this a chain: research, then the spec, then the dependency check.
+ * `summarize` is left out; the run adds that step itself when the others
+ * finish.
  *
  * @param {string} goal
  * @returns {string} JSON array string suitable for `plan-split`.
@@ -47,16 +49,19 @@ export function defaultStepsJson(goal) {
       title: 'Find related issues',
       workerType: 'research',
       input: goal,
+      dependsOn: [],
     },
     {
       title: 'Draft the spec',
       workerType: 'draft-spec',
       input: goal,
+      dependsOn: [0],
     },
     {
       title: 'Check dependencies',
       workerType: 'check-deps',
       input: goal,
+      dependsOn: [1],
     },
   ]);
 }

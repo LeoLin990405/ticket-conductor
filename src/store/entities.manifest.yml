@@ -78,6 +78,15 @@ app:
             type: any
           error:
             type: any
+          # Step indexes this step waits on. `any` because a Forge attribute
+          # has no array type. Empty list means the step can start immediately.
+          # Added in WP10. Do not remove: existing rows may already store it.
+          dependsOn:
+            type: any
+          # Outputs of the dependsOn steps, copied on when this step is released.
+          # Workers read this from the step row. Also `any`, also append-only.
+          dependencyContext:
+            type: any
         indexes:
           - name: by-run
             partition:

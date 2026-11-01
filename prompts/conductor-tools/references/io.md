@@ -24,6 +24,7 @@ Success:
       "title": "Find related issues",
       "workerType": "research",
       "input": "label = refunds",
+      "dependsOn": [],
       "status": "queued"
     }
   ],
@@ -40,7 +41,7 @@ Success:
 }
 ```
 
-`workerType` you may send: `research`, `draft-spec`, `check-deps`. One to eight steps. `stepsJson` is the array above, serialized as one string.
+`workerType` you may send: `research`, `draft-spec`, `check-deps`. One to eight steps. `stepsJson` is the array above, serialized as one string. Each object may include `dependsOn`, an array of `idx` values in that same array. `[]` starts with the run. A cycle, a self-index, or an index that is not in the plan is `ok: false` with `code` `VALIDATION`, and no run is stored. After `dispatch-run`, a step whose dependencies are not done has `status` `waiting`.
 
 ## dispatch-run
 
@@ -71,6 +72,7 @@ Success:
       "title": "Find related issues",
       "workerType": "research",
       "status": "queued",
+      "dependsOn": [],
       "childIssueKey": null,
       "attempt": 0
     }

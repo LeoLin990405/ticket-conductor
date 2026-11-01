@@ -39,10 +39,14 @@ Do not put `summarize` in the plan. When every planned step is `done`, the run e
 
 Each `title` is a short issue summary, under 120 characters. Each `input` is one string. Do not put an object or an array in `input`.
 
+`dependsOn` is a separate array of step indexes, not part of `input`. The index is the object's position in the array, starting at 0. A step waits until every index in `dependsOn` is done, then receives those outputs. Omit it, or use `[]`, when the step can start with the run. Steps that do not depend on each other run at the same time. A typical chain is research, then draft-spec depending on that research, then check-deps depending on the draft. Two research steps can both use `[]`, and a later draft can list both indexes.
+
+Do not depend on the step's own index, an index that is not in the plan, or a cycle. `plan-split` rejects the plan and stores nothing.
+
 `stepsJson` shape, as a single string (this is a shape, not a plan to copy onto every Epic):
 
 ```json
-[{"title":"Find related issues","workerType":"research","input":"issues in this project that share the Epic label"},{"title":"Draft the spec","workerType":"draft-spec","input":"one-page spec from the Epic description"},{"title":"Check dependencies","workerType":"check-deps","input":"name the issue this work depends on"}]
+[{"title":"Find related issues","workerType":"research","input":"issues in this project that share the Epic label","dependsOn":[]},{"title":"Draft the spec","workerType":"draft-spec","input":"one-page spec from the Epic description","dependsOn":[0]},{"title":"Check dependencies","workerType":"check-deps","input":"name the issue this work depends on","dependsOn":[1]}]
 ```
 
 Wrong shapes, and why:
@@ -52,6 +56,7 @@ Wrong shapes, and why:
 - More than 8 objects. The handler rejects the plan.
 - Zero objects. The handler rejects an empty plan.
 - A string that is not a JSON array, a JSON object where an array is required, or an element missing `title`, `workerType`, or `input`.
+- A `dependsOn` entry that is not an index in this plan, a step that depends on itself, or a cycle. The handler rejects the plan.
 
 Serialize the array yourself. The argument is raw JSON text, with no markdown fence around it.
 
@@ -59,7 +64,7 @@ Serialize the array yourself. The argument is raw JSON text, with no markdown fe
 
 Reply with:
 
-1. The numbered list: title, `workerType`, and `input`.
+1. The numbered list: title, `workerType`, `input`, and `dependsOn`.
 2. The memories you followed, or a line that none applied.
 3. The exact `stepsJson` string.
 4. The question: "Save this plan and start the run?" Ask it once.
