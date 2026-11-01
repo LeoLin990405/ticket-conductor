@@ -16,7 +16,7 @@
 
 /**
  * @param {unknown} steps
- * @returns {Array<{stepId?: string, idx: number, title: string, workerType: string, status: string, dependsOn: number[], depth: number}>}
+ * @returns {Array<{stepId?: string, idx: number, title: string, workerType: string, status: string, dependsOn: number[], depth: number, wave: number}>}
  */
 export function layoutDependencyGraph(steps) {
   const list = (Array.isArray(steps) ? steps : []).filter(
@@ -67,6 +67,7 @@ export function layoutDependencyGraph(steps) {
     status: typeof step.status === 'string' ? step.status : '',
     dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn : [],
     depth: depth(step.idx, new Set()),
+    wave: Number.isInteger(step.wave) && step.wave > 0 ? step.wave : 1,
   }));
   nodes.sort((left, right) => left.depth - right.depth || left.idx - right.idx);
   return nodes;

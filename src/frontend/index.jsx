@@ -346,7 +346,7 @@ function DependencyGraph({ steps }) {
       <Heading size="xsmall">Dependency graph</Heading>
       {nodes.map((node) => (
         <Inline key={node.stepId || String(node.idx)} space="space.100" alignBlock="center">
-          <Text>{`${dependencyIndent(node.depth)}${node.idx}. ${node.title}`}</Text>
+          <Text>{`${dependencyIndent(node.depth)}wave ${node.wave} · ${node.idx}. ${node.title}`}</Text>
           <StatusLozenge status={node.status} />
           <Text>
             {node.dependsOn.length > 0
@@ -667,6 +667,12 @@ function App() {
             {blocked ? (
               <SectionMessage appearance="error" title="This run is blocked">
                 <Text>A step failed or exhausted its retries. Retry the blocked step, or ask Conductor for status.</Text>
+              </SectionMessage>
+            ) : null}
+            {run?.status === 'awaiting-review' ? (
+              <SectionMessage appearance="warning" title="Report back, you decide">
+                <Text>{run.ledger?.lastDecision?.why || 'The lead paused this run after a wave.'}</Text>
+                <Text>Reply on this Epic with conductor continue or conductor stop. Transition the Epic to Done to stop, or to In Progress to continue.</Text>
               </SectionMessage>
             ) : null}
             <Inline space="space.400" alignBlock="start">

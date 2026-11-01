@@ -299,6 +299,13 @@ app:
             type: integer
           forkSeq:
             type: integer
+          # WP14 lead loop. Integer so a review can compare-and-swap without a
+          # float condition. Do not remove this attribute once it is deployed.
+          reviewedThroughWave:
+            type: integer
+          # Digests (about 1 KB each) and the last lead decision. One any value.
+          ledger:
+            type: any
         indexes:
           - name: by-epic
             partition:
@@ -348,6 +355,9 @@ app:
             type: string
           brief:
             type: any
+          # WP14. 1-based wave. Plan steps are wave 1. Do not remove once deployed.
+          wave:
+            type: integer
         indexes:
           - name: by-run
             partition:

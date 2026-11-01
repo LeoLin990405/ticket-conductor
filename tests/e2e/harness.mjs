@@ -339,7 +339,8 @@ export async function dispatchAndDrain(world, runId) {
  * The Jira writes a finished planned run is allowed to perform.
  *
  * - one `createIssue` per planned step, parented to the Epic
- * - comments only on those new children, or a single Epic memory comment
+ * - comments only on those new children, one Epic memory comment, and the
+ *   wave reports (`[Conductor wave]`) the lead posts after each finished wave
  * - no transitions, no `fetch`, no URL that is not Jira REST
  *
  * @param {object} world
@@ -379,9 +380,11 @@ export function assertNoUnapprovedEffects(world, expected) {
   for (const comment of comments) {
     if (comment.issueKey === expected.epicKey) {
       epicComments.push(comment);
-      if (!comment.bodyText.startsWith('[Conductor memory]')) {
+      const allowed = comment.bodyText.startsWith('[Conductor memory]')
+        || comment.bodyText.startsWith('[Conductor wave]');
+      if (!allowed) {
         throw new Error(
-          `Epic comment ${comment.commentId} is not a memory write-back: ${comment.bodyText.slice(0, 80)}`,
+          `Epic comment ${comment.commentId} is not a memory write-back or a wave report: ${comment.bodyText.slice(0, 80)}`,
         );
       }
     } else if (!childKeys.has(comment.issueKey)) {
@@ -390,10 +393,19 @@ export function assertNoUnapprovedEffects(world, expected) {
       );
     }
   }
-  if (epicComments.length !== 1) {
+  const memoryComments = epicComments.filter((comment) =>
+    comment.bodyText.startsWith('[Conductor memory]'),
+  );
+  const waveComments = epicComments.filter((comment) =>
+    comment.bodyText.startsWith('[Conductor wave]'),
+  );
+  if (memoryComments.length !== 1) {
     throw new Error(
-      `expected one Epic memory comment, found ${epicComments.length}`,
+      `expected one Epic memory comment, found ${memoryComments.length}`,
     );
+  }
+  if (waveComments.length < 1) {
+    throw new Error('expected a wave report on the Epic');
   }
 
   const transitions = world.jira.mutationsOf('transition');

@@ -9,8 +9,10 @@
  * @module triggers/childIssueUpdated
  */
 
+import { resumeAwaitingRun } from '../run/leadLoop.js';
+import { resolveDependencies } from '../run/dependencies.js';
 import { reportStep } from '../run/stateMachine.js';
-import { getStepByChildIssueKey } from '../store/index.js';
+import { getStepByChildIssueKey, getStore } from '../store/index.js';
 
 /** Status names that mean the child issue is finished. @constant */
 const DONE_STATUS = /^(done|closed|resolved|complete|completed)$/i;
@@ -85,12 +87,42 @@ export async function childIssueUpdated(event, deps = {}) {
   }
   const step = await lookup(issueKey);
   if (!step) {
+    // A unit test that injects its own lookup is exercising the child-step
+    // path. It does not open the Forge store. Production, and a test that
+    // passes `listRunsByEpic`, can unpause a run that is waiting on this Epic.
+    const canResume = typeof deps.listRunsByEpic === 'function' || !deps.getStepByChildIssueKey;
+    if (canResume) {
+      const listRuns = deps.listRunsByEpic
+        ?? ((key, options) => getStore().listRunsByEpic(key, options));
+      const dependencies = deps.leadDependencies
+        ?? resolveDependencies({ allowLeadLlm: false });
+      try {
+        const resumed = await resumeAwaitingRun({
+          issueKey,
+          event,
+          listRuns,
+          dependencies,
+        });
+        if (resumed) {
+          return resumed;
+        }
+      } catch {
+        // An unrelated issue should stay ignored when storage is unavailable.
+        // A real reply is delivered again; the pause stays in place until then.
+      }
+    }
     return { status: 'ignored', reason: 'not-a-child-step' };
   }
 
   const eventType = eventTypeFrom(event);
   if (DONE_STATUS.test(statusToString(event))) {
-    const result = await report(step.stepId, { status: 'done' });
+    // The product trigger is short. The lead still runs, on the deterministic
+    // rules, so a person marking the last child Done can finish the wave
+    // without a model call. The step worker (900s) is the path that may call
+    // the model.
+    const result = await report(step.stepId, { status: 'done' }, {
+      allowLeadLlm: false,
+    });
     return {
       status: 'reported',
       stepId: result.step.stepId,
