@@ -282,22 +282,58 @@ export function activeAt(memory, byId, asOf) {
   return true;
 }
 
+/** Outcomes a lesson can come from. @constant {ReadonlyArray<string>} */
+export const LESSON_OUTCOMES = Object.freeze(['blocked', 'failed', 'retried', 'succeeded']);
+
+/**
+ * The run outcome a lesson came from. An explicit `outcome` wins; otherwise
+ * it follows the lesson kind. Manual and legacy lessons keep `blocked`.
+ *
+ * @param {{outcome?: string, kind?: string, status?: string}} [source]
+ * @returns {'blocked'|'failed'|'retried'|'succeeded'}
+ */
+export function lessonOutcome(source = {}) {
+  if (LESSON_OUTCOMES.includes(source.outcome)) {
+    return /** @type {any} */ (source.outcome);
+  }
+  if (source.kind === 'summarize') return 'succeeded';
+  if (source.kind === 'watchdog-retry') return 'retried';
+  if (source.kind === 'step-failed') return 'failed';
+  return 'blocked';
+}
+
+/**
+ * "last run blocked on X" only when it did block. The wording follows the outcome.
+ *
+ * @param {string} cause
+ * @param {string} [outcome]
+ * @returns {string}
+ */
+export function outcomeClause(cause, outcome = 'blocked') {
+  if (outcome === 'succeeded') return `last run succeeded and noted: ${cause}`;
+  if (outcome === 'retried') return `last run needed a watchdog retry on ${cause}`;
+  if (outcome === 'failed') return `last run failed on ${cause}`;
+  return `last run blocked on ${cause}`;
+}
+
 /**
  * @param {string} cause
  * @param {'prepend'|'annotate'|'full'|'moved'} mode
+ * @param {string} [outcome]
  * @returns {string}
  */
-export function lessonHow(cause, mode) {
+export function lessonHow(cause, mode, outcome = 'blocked') {
+  const clause = outcomeClause(cause, outcome);
   if (mode === 'moved') {
-    return `last run blocked on ${cause}, so moved the check-deps step to the front`;
+    return `${clause}, so moved the check-deps step to the front`;
   }
   if (mode === 'annotate') {
-    return `last run blocked on ${cause}, so the check-deps step cites this lesson`;
+    return `${clause}, so the check-deps step cites this lesson`;
   }
   if (mode === 'full') {
-    return `last run blocked on ${cause}, so the plan was already at 8 steps and the first step was told to check dependencies before continuing`;
+    return `${clause}, so the plan was already at 8 steps and the first step was told to check dependencies before continuing`;
   }
-  return `last run blocked on ${cause}, so added a check-deps step first`;
+  return `${clause}, so added a check-deps step first`;
 }
 
 /**

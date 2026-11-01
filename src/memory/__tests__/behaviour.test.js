@@ -288,7 +288,7 @@ test('demo: run 1 fails on missing access, an accepted lesson makes run 2 cite i
     assert.match(after.planCard, new RegExp(`Lesson ${accepted.lessonId}`));
     assert.match(
       after.planCard,
-      /last run blocked on missing access to billing-api, so added a check-deps step first/,
+      /last run failed on missing access to billing-api, so added a check-deps step first/,
     );
     assert.equal(after.steps[0].input.lessonId, accepted.lessonId);
     assert.match(after.steps[0].input.citation, new RegExp(accepted.lessonId));
@@ -351,6 +351,8 @@ test('summarize lessons are proposed once and recall-memory waits for accept', a
     assert.equal(lessons.length, 1);
     assert.equal(lessons[0].rawStatus, 'proposed');
     assert.equal(lessons[0].kind, 'summarize');
+    assert.doesNotMatch(JSON.stringify(lessons[0].patch), /blocked/);
+    assert.equal(lessons[0].outcome, 'succeeded');
 
     const hidden = await recallMemory({
       projectKey: 'PAY',
