@@ -737,6 +737,11 @@ export async function maybeReviewWave(dependencies, run, steps) {
   if (!claimed) {
     return (await dependencies.store.getRun(run.runId)) || run;
   }
+  if (nextStatus === 'awaiting-review') {
+    // One small key per Epic, so a reply comment reads one key instead of
+    // the Epic's 20 newest run records.
+    await dependencies.awaitIndex?.set?.(run.epicKey, run.runId);
+  }
 
   await recordEvent(dependencies.store, {
     runId: run.runId,
@@ -933,6 +938,26 @@ async function recordHumanResume(dependencies, runId, wave, action, via, spawned
 }
 
 /**
+ * The paused run on this Epic. With the index key: one small read plus one
+ * getRun. Without it (tests, or a store with no index): the 20 newest runs.
+ *
+ * @returns {Promise<any|null>}
+ */
+async function findAwaitingRun(input, dependencies) {
+  const index = dependencies?.awaitIndex;
+  if (index && typeof index.get === 'function') {
+    const runId = await index.get(input.issueKey);
+    if (!runId) {
+      return null;
+    }
+    const run = await dependencies.store.getRun(runId);
+    return run && run.status === 'awaiting-review' && run.epicKey === input.issueKey ? run : null;
+  }
+  const runs = await input.listRuns(input.issueKey, { limit: 20 });
+  return (Array.isArray(runs) ? runs : []).find((item) => item?.status === 'awaiting-review') ?? null;
+}
+
+/**
  * Unpause one `awaiting-review` run on this issue.
  *
  * `conductor stop`, or a transition to Done, stops the run.
@@ -951,12 +976,11 @@ export async function resumeAwaitingRun(input) {
   if (!command || typeof input.listRuns !== 'function') {
     return null;
   }
-  const runs = await input.listRuns(input.issueKey, { limit: 20 });
-  const run = (Array.isArray(runs) ? runs : []).find((item) => item?.status === 'awaiting-review');
+  const dependencies = input.dependencies;
+  const run = await findAwaitingRun(input, dependencies);
   if (!run) {
     return null;
   }
-  const dependencies = input.dependencies;
   const via = parseHumanCommand(commentPlainText(input.event)) ? 'comment' : 'transition';
   const extra = { actor: humanActor(input.event), requested: command.action };
   const steps = await dependencies.store.listSteps(run.runId);

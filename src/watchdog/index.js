@@ -67,7 +67,15 @@ export function createWatchdogHandler(dependencies) {
  *
  * @returns {Promise<import('./watchdog.js').WatchdogSummary>}
  */
-export async function watchdogHandler() {
+export async function watchdogHandler(event, context) {
+  // The app is installed on the site for Jira and for Confluence, and Forge
+  // fires the scheduled trigger once per installation: that is why the logs
+  // show a pass every ~2.5 minutes. Runs live only in the Jira installation,
+  // so the Confluence pass stops here with zero KVS reads.
+  const installContext = String(context?.installContext ?? event?.context?.installContext ?? '');
+  if (installContext.includes(':confluence:')) {
+    return { skipped: 'confluence-install' };
+  }
   // Off-tick passes cost zero KVS reads; idle passes cost one small read.
   const gate = await shouldScan();
   if (!gate.scan) {
