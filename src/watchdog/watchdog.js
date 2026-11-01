@@ -263,6 +263,36 @@ function buildFailureComment(run, step, nowMs) {
 }
 
 /**
+ * A retry or an exhausted step becomes a proposed lesson. The watchdog pass
+ * still finishes if memory is unavailable.
+ *
+ * @param {import('../store/types.js').Store} store
+ * @param {import('../store/types.js').Step} step
+ * @param {string} kind
+ * @param {unknown} error
+ * @returns {Promise<void>}
+ */
+async function noteWatchdogLesson(store, step, kind, error) {
+  try {
+    const { recordFailureLesson } = await import('../memory/lessons.js');
+    const run = await store.getRun(step.runId);
+    if (!run) {
+      return;
+    }
+    await recordFailureLesson({
+      store,
+      run,
+      step,
+      status: 'blocked',
+      error,
+      kind,
+    });
+  } catch {
+    // The retry itself already succeeded.
+  }
+}
+
+/**
  * Create a watchdog pass function with injected dependencies.
  *
  * @param {WatchdogDependencies} dependencies
@@ -404,6 +434,9 @@ export function createWatchdog(dependencies) {
       };
     }
 
+    await noteWatchdogLesson(store, step, 'watchdog-retry', {
+      message: 'watchdog retried a stuck step',
+    });
     return {
       status: 'retried',
       stepId: step.stepId,
@@ -514,6 +547,11 @@ export function createWatchdog(dependencies) {
       };
     }
 
+    await noteWatchdogLesson(store, {
+      ...step,
+      status: 'failed',
+      error: failure,
+    }, 'watchdog-exhausted', failure);
     return {
       status: 'failed',
       stepId: step.stepId,

@@ -6,8 +6,9 @@
  */
 
 import * as store from '../store/index.js';
+import { describeRunMemory } from '../memory/lessons.js';
 
-const { getRun, listMemoriesByProject, listRunsByEpic, listSteps } = store;
+const { getRun, listRunsByEpic, listSteps } = store;
 
 /**
  * Effects for one run. Prefer the by-run index when the store exports it.
@@ -71,19 +72,27 @@ export async function loadRunsForIssue(issueKey, listRuns = listRunsByEpic) {
 export async function loadRun(runId) {
   const run = await getRun(runId);
   if (!run) {
-    return { run: null, steps: [], effects: [], memories: [] };
+    return {
+      run: null,
+      steps: [],
+      effects: [],
+      memories: [],
+      lessons: [],
+      appliedMemories: [],
+      usedMemory: [],
+      usedLessons: [],
+      planCard: '',
+    };
   }
-  const [steps, effects, memories] = await Promise.all([
+  const [steps, effects, memoryView] = await Promise.all([
     listSteps(runId),
     effectsForRun(runId),
-    listMemoriesByProject(run.projectKey, { limit: 20 }),
+    describeRunMemory(store, run),
   ]);
   return {
     run,
     steps,
     effects,
-    memories: memories.filter((memory) => (
-      memory.runId === runId || memory.sourceIssue === run.epicKey
-    )),
+    ...memoryView,
   };
 }

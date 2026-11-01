@@ -43,6 +43,55 @@ import {
   buildMemoryComment,
 } from './comment.js';
 import { scoreMemory } from './scoring.js';
+import {
+  GLOBAL_PROJECT_KEY,
+  RECALL_BUDGET_BYTES,
+  activeAt,
+  defaultConfidence,
+  isHiddenFromRecall,
+  lessonSummary,
+  parseLesson,
+  temporalBounds,
+  truncateUtf8,
+  utf8Size,
+} from './lessonText.js';
+import {
+  acceptLesson,
+  addLesson,
+  applyMemoriesToPlan,
+  describeRunMemory,
+  downvoteLesson,
+  editLesson,
+  lessonOp,
+  lessonsAt,
+  listLessons,
+  publishPlanCard,
+  recordFailureLesson,
+  recordPlanCitations,
+  rejectLesson,
+  upvoteLesson,
+} from './lessons.js';
+
+export {
+  GLOBAL_PROJECT_KEY,
+  RECALL_BUDGET_BYTES,
+} from './lessonText.js';
+export {
+  acceptLesson,
+  addLesson,
+  applyMemoriesToPlan,
+  describeRunMemory,
+  downvoteLesson,
+  editLesson,
+  lessonOp,
+  lessonsAt,
+  listLessons,
+  publishPlanCard,
+  recordFailureLesson,
+  recordPlanCitations,
+  rejectLesson,
+  upvoteLesson,
+};
 
 export { MEMORY_COMMENT_DISCRIMINATOR, MEMORY_COMMENT_HEADER };
 
@@ -82,6 +131,14 @@ const DEFAULT_RECALL_K = 5;
  * @property {string|string[]|object} query Goal text, or an object whose string
  *   values (for example `{goal, labels}`) are searched together.
  * @property {number} [k] Maximum results, default 5.
+ * @property {string} [epicKey] Same-Epic memories are ranked above an equal match.
+ * @property {number} [asOf] Replay timestamp. When set, a superseded lesson is
+ *   returned if it was the version that held at that time.
+ * @property {number} [budgetBytes] UTF-8 cap on the returned text. Default
+ *   1536. The cap is applied in process, not as a storage query.
+ * @property {boolean} [acceptedLessonsOnly] When true, planner-rule lessons
+ *   are returned only if they are accepted, have at least one vote, and
+ *   carry a scope. Their text is the prose summary, not the envelope.
  */
 
 /**
@@ -285,6 +342,73 @@ function normalizeK(value) {
     );
   }
   return value;
+}
+
+/**
+ * Injection budget. The default is {@link RECALL_BUDGET_BYTES}. Zero returns
+ * nothing. This is not a KVS filter.
+ *
+ * @param {unknown} value
+ * @returns {number}
+ */
+function normalizeBudget(value) {
+  if (value === undefined || value === null) {
+    return RECALL_BUDGET_BYTES;
+  }
+  if (!Number.isInteger(value) || value < 0) {
+    throw new StoreValidationError(
+      'recall budgetBytes must be a non-negative integer',
+    );
+  }
+  return value;
+}
+
+/**
+ * Attach the confidence, tier, and validity window callers read. The stored
+ * row is not modified. Confidence for a plain decision is a default; a lesson
+ * envelope carries its own score.
+ *
+ * @param {import('../store/types.js').Memory} memory
+ * @param {Map<string, object>} byId
+ * @returns {import('../store/types.js').Memory}
+ */
+function decorateMemory(memory, byId) {
+  const bounds = temporalBounds(memory, byId);
+  const lesson = parseLesson(memory);
+  const lessonConfidence = typeof lesson?.confidence === 'number'
+    ? lesson.confidence
+    : typeof memory.confidence === 'number'
+      ? memory.confidence
+      : parseLessonConfidence(memory);
+  return {
+    ...memory,
+    confidence: lessonConfidence ?? defaultConfidence(memory.memType),
+    // A global lesson is stored with the entity scope `project` and the
+    // pool key `__global__`. Callers should see the envelope scope.
+    scope: lesson?.scope || memory.scope,
+    tier: lesson?.tier || (memory.projectKey === GLOBAL_PROJECT_KEY ? 'global' : 'project'),
+    validFrom: bounds.validFrom,
+    validTo: bounds.validTo,
+  };
+}
+
+/**
+ * @param {object} memory
+ * @returns {number|null}
+ */
+function parseLessonConfidence(memory) {
+  const marker = '[Conductor lesson]';
+  const text = typeof memory.text === 'string' ? memory.text : '';
+  const at = text.indexOf(marker);
+  if (at === -1) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(text.slice(at + marker.length).trim());
+    return typeof parsed?.confidence === 'number' ? parsed.confidence : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -554,6 +678,29 @@ export function createMemoryService(options = {}) {
         continue;
       }
 
+      // Summarize (and any other write-back) puts model lessons on
+      // `decisions` with type `lesson`. Those become proposed planner
+      // lessons. addLesson dedupes an identical one, so a second summarize
+      // does not store a second row, and we do not also keep a plain copy.
+      if (decision.type === 'lesson') {
+        const recorded = await addLesson({
+          projectKey: run.projectKey,
+          scope: 'project',
+          epicKey: run.epicKey,
+          runId: runKey,
+          text: decision.text,
+          cause: decision.text,
+          goal: typeof run.goal === 'string' ? run.goal : '',
+          kind: 'summarize',
+          workerType: 'summarize',
+          status: 'proposed',
+          votes: 0,
+          confidence: 0.55,
+        }, { store, now });
+        memIds.push(recorded.lessonId);
+        continue;
+      }
+
       const memory = await store.addMemory({
         projectKey: run.projectKey,
         scope: 'project',
@@ -602,34 +749,93 @@ export function createMemoryService(options = {}) {
     );
     const k = normalizeK(source.k);
     const query = normalizeQuery(source.query);
+    const epicKey = typeof source.epicKey === 'string' ? source.epicKey.trim() : '';
+    const budgetBytes = normalizeBudget(source.budgetBytes);
+    const asOf = source.asOf;
+    if (asOf !== undefined && (typeof asOf !== 'number' || !Number.isFinite(asOf))) {
+      throw new StoreValidationError(
+        'recall asOf must be an epoch-millisecond number',
+      );
+    }
 
     // No query terms means no keyword overlap. Returning recent memories
     // would make recall look like an unscoped list, which is not the contract.
-    if (k === 0 || query.length === 0) {
+    if (k === 0 || query.length === 0 || budgetBytes === 0) {
       return [];
     }
 
     const store = activeStore();
-    const memories = await store.listMemoriesByProject(projectKey);
+    // Two tiers: this Jira project, plus the global pool. Both reads use the
+    // by-project index. Expiry and confidence stay in process because
+    // `validUntil` is a float and this code does not put a condition on it.
+    const projectMemories = await store.listMemoriesByProject(projectKey);
+    const globalMemories = projectKey === GLOBAL_PROJECT_KEY
+      ? []
+      : await store.listMemoriesByProject(GLOBAL_PROJECT_KEY);
+    const memories = projectMemories.concat(globalMemories);
+    const byId = new Map(memories.map((memory) => [memory.memId, memory]));
     const nowMs = now();
 
     /** @type {Array<{memory: import('../store/types.js').Memory, score: number}>} */
     const ranked = [];
     for (const memory of memories) {
-      if (memory.supersededBy) {
+      if (isHiddenFromRecall(memory)) {
         continue;
       }
-      const validUntil =
-        typeof memory.validUntil === 'number' ? memory.validUntil : 0;
-      if (validUntil !== 0 && validUntil <= nowMs) {
+      if (!memory.scope) {
+        // Fail closed: a row with no scope is not readable.
         continue;
+      }
+      if (asOf !== undefined) {
+        if (!activeAt(memory, byId, asOf)) {
+          continue;
+        }
+      } else if (memory.supersededBy) {
+        continue;
+      } else {
+        const validUntil =
+          typeof memory.validUntil === 'number' ? memory.validUntil : 0;
+        if (validUntil !== 0 && validUntil <= nowMs) {
+          continue;
+        }
       }
 
-      const score = scoreMemory(memory, query);
+      const lesson = parseLesson(memory);
+      /** @type {typeof memory} */
+      let viewed = memory;
+      if (lesson) {
+        if (!lesson.scope) {
+          continue;
+        }
+        if (source.acceptedLessonsOnly === true) {
+          if (lesson.status !== 'accepted' || !(lesson.votes >= 1)) {
+            continue;
+          }
+          // The tool contract shows the lesson a person can read. The
+          // envelope stays in storage. Budget is counted on this prose.
+          viewed = {
+            ...memory,
+            text: lessonSummary(memory),
+            scope: lesson.scope,
+            confidence: lesson.confidence,
+            tier: lesson.tier,
+          };
+        }
+      }
+
+      let score = scoreMemory(viewed, query);
       if (score <= 0) {
         continue;
       }
-      ranked.push({ memory, score });
+      if (epicKey && memory.sourceIssue === epicKey) {
+        score += 1.5;
+      }
+      // A global lesson can answer, but a project lesson with the same
+      // overlap is the closer match.
+      if (memory.projectKey === GLOBAL_PROJECT_KEY) {
+        score *= 0.9;
+      }
+      ranked.push({ memory: viewed, score });
     }
 
     ranked.sort((left, right) => {
@@ -646,7 +852,32 @@ export function createMemoryService(options = {}) {
       );
     });
 
-    return ranked.slice(0, k).map((entry) => entry.memory);
+    /** @type {import('../store/types.js').Memory[]} */
+    const chosen = [];
+    let usedBytes = 0;
+    for (const entry of ranked) {
+      if (chosen.length >= k) {
+        break;
+      }
+      const size = utf8Size(entry.memory.text);
+      if (size > budgetBytes - usedBytes) {
+        // A single oversized best hit is truncated so the caller still sees
+        // it. The budget is then full. Smaller later rows are tried only
+        // when an earlier row was skipped without filling the budget.
+        if (chosen.length === 0 && budgetBytes > 0) {
+          chosen.push({
+            ...entry.memory,
+            text: truncateUtf8(entry.memory.text, budgetBytes),
+          });
+          usedBytes = budgetBytes;
+        }
+        continue;
+      }
+      chosen.push(entry.memory);
+      usedBytes += size;
+    }
+
+    return chosen.map((memory) => decorateMemory(memory, byId));
   }
 
   /**

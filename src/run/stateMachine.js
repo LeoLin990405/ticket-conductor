@@ -423,7 +423,8 @@ export async function reportStep(stepId, report, overrides) {
     throw new NotFoundError('step', stepId);
   }
 
-  return withLock(`run:${initialStep.runId}`, async () => {
+  const initialStatus = initialStep.status;
+  const outcome = await withLock(`run:${initialStep.runId}`, async () => {
     const step = await dependencies.store.getStep(stepId);
     if (!step) {
       throw new NotFoundError('step', stepId);
@@ -470,6 +471,32 @@ export async function reportStep(stepId, report, overrides) {
     );
     return { step: updatedStep, run };
   });
+
+  // A failed or blocked step becomes a proposed lesson. A duplicate report
+  // (the step was already terminal) does not write a second one. The lesson
+  // write is not allowed to fail the status update.
+  if (
+    (report.status === 'failed' || report.status === 'blocked') &&
+    initialStatus !== 'done' &&
+    initialStatus !== 'failed' &&
+    initialStatus !== 'blocked' &&
+    outcome?.step?.status === report.status
+  ) {
+    try {
+      const { recordFailureLesson } = await import('../memory/lessons.js');
+      await recordFailureLesson({
+        store: dependencies.store,
+        run: outcome.run,
+        step: outcome.step,
+        status: report.status,
+        error: report.error ?? outcome.step.error,
+        kind: report.status === 'blocked' ? 'step-blocked' : 'step-failed',
+      });
+    } catch {
+      // The step result is already stored.
+    }
+  }
+  return outcome;
 }
 
 /**

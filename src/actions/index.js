@@ -24,10 +24,18 @@ import {
   createRun,
   createSteps,
   getRun,
+  getStore,
   listRunsByEpic,
   listSteps,
 } from '../store/index.js';
-import { recall, record } from '../memory/index.js';
+import {
+  RECALL_BUDGET_BYTES,
+  applyMemoriesToPlan,
+  publishPlanCard,
+  recall,
+  record,
+  recordPlanCitations,
+} from '../memory/index.js';
 import {
   publicMemory,
   publicPlanStep,
@@ -201,16 +209,48 @@ export async function planSplit(payload, context) {
   const steps = parsePlanSteps(
     source.steps !== undefined ? source.steps : source.stepsJson,
   );
+  // Accepted lessons (and matching memories) change the steps before they
+  // are stored. Rejected and proposed lessons are recalled later but do not
+  // change the plan. The plan names every id it used.
+  const plan = await applyMemoriesToPlan({
+    projectKey,
+    epicKey,
+    goal,
+    steps,
+    maxSteps: MAX_PLAN_STEPS,
+  });
   const run = await createRun({
     epicKey,
     projectKey,
     goal,
     createdBy: accountId(source, context),
   });
-  const stored = await createSteps(run.runId, steps);
-  const recalledMemories = await recall({ projectKey, query: goal, k: 5 });
-  // `ok` is part of the tool contract other agents branch on. The rest of
-  // the object is the plan-split shape documented in contract.js.
+  const stored = await createSteps(run.runId, plan.steps);
+  const recalledMemories = await recall({
+    projectKey,
+    epicKey,
+    query: goal,
+    k: 5,
+  });
+  const store = getStore();
+  await recordPlanCitations({ store, run, plan });
+  // The Epic comment is the plan card. It is posted only when a lesson was
+  // applied, so a routine decision recall does not add a second comment.
+  if (plan.usedLessons.length > 0 && plan.planCard) {
+    try {
+      const effects = await import('../effects/index.js');
+      await publishPlanCard({
+        run,
+        planCard: plan.planCard,
+        enqueueEffect: effects.enqueueEffect,
+      });
+    } catch {
+      // The citation is already stored on the run. A queue failure must not
+      // discard the plan.
+    }
+  }
+  // `ok` is part of the tool contract other agents branch on. Steps keep
+  // `dependsOn` so a caller can see that the inserted check runs first.
   return {
     ok: true,
     runId: run.runId,
@@ -219,6 +259,11 @@ export async function planSplit(payload, context) {
     projectKey: run.projectKey,
     steps: stored.map(publicPlanStep),
     recalledMemories: recalledMemories.map(publicMemory),
+    appliedMemories: plan.appliedMemories,
+    appliedLessons: plan.appliedLessons,
+    usedMemory: plan.usedMemory,
+    usedLessons: plan.usedLessons,
+    planCard: plan.planCard,
   };
 }
 
@@ -275,7 +320,15 @@ export async function recallMemory(payload) {
     fallback: jiraContext(source).projectKey,
   });
   const query = readString(source, 'query');
-  const memories = await recall({ projectKey, query, k: 5 });
+  // Planner lessons are included only when a person has accepted them and
+  // they carry a scope. The byte budget is the same cap plan-split uses.
+  const memories = await recall({
+    projectKey,
+    query,
+    k: 5,
+    budgetBytes: RECALL_BUDGET_BYTES,
+    acceptedLessonsOnly: true,
+  });
   return { ok: true, memories: memories.map(publicMemory) };
 }
 

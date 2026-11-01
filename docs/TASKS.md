@@ -257,3 +257,39 @@ The Run panel shows an indented dependency graph with one status lozenge per pla
 ### Acceptance criteria
 
 A chain does not start the later step until the earlier one is `done`, and the later step's `dependencyContext` contains that output. Two steps with empty `dependsOn` are both enqueued at dispatch. A cycle is rejected at plan time. `npm test` passes. No deploy.
+
+## WP12 — Lessons that change the next plan
+
+Folded in from docs/novelty.md (lessons that change behaviour), docs/oss-borrow.md (ExpeL ops, mem0 dedupe, Graphiti validity), and docs/superagent-architecture.md (WP15 two-tier memory). Owned with WP6's `src/memory/`.
+
+### Interface
+
+```js
+addLesson({projectKey, scope, epicKey, text, cause, goal, kind, confidence, votes, status}) -> {op, lessonId, ...}
+// scope is required: 'global' | 'project' | 'epic'. Missing scope throws.
+// op is 'add' | 'edit' | 'noop'. Identical text on a live head is a noop.
+editLesson({lessonId, projectKey, text}) -> {op, lessonId, votes, status, confidence, validFrom, validTo}
+upvoteLesson / downvoteLesson / acceptLesson / rejectLesson({lessonId, projectKey})
+// accept sets status 'accepted' and votes >= 1. reject sets 'rejected' and does not delete.
+// downvote of an accepted lesson with votes < 1 sets validUntil (expired), row kept.
+listLessons({projectKey}) -> Lesson[]          // current heads, including expired
+lessonsAt({projectKey, asOf, query}) -> Lesson[] // versions that held at asOf
+recordFailureLesson({run, step, status, error, kind})  // proposed lesson; deduped
+applyMemoriesToPlan({projectKey, epicKey, goal, steps, maxSteps}) -> {
+  steps, appliedLessons, appliedMemories, usedLessons, usedMemory, planCard
+}
+```
+
+`planSplit` calls `applyMemoriesToPlan` before `createSteps`. It returns the WP5 fields plus `appliedLessons`, `appliedMemories`, `usedLessons`, `usedMemory`, and `planCard`. Only an accepted lesson with votes >= 1 and keyword overlap is injected. The usual change is a leading `check-deps` step whose input cites `Lesson <memId>`. That step has `dependsOn: []`. Every later step's indexes shift up by one and gain a dependency on the new step, so the graph still waits for the check. When a lesson is applied, one Epic comment is enqueued with header `[Conductor plan]` and discriminator `plan:lesson-citation`.
+
+`writeBack` stores a `type: 'lesson'` decision as a proposed planner lesson (`kind: 'summarize'`), not as a second plain row. An identical lesson is a noop. `recall-memory` (the tool and MCP action) returns accepted, scoped lessons inside the 1536-byte budget, plus other scoped memories. Proposed planner lessons are omitted from that tool.
+
+`recall({projectKey, query, k, epicKey, asOf, budgetBytes})` reads the project pool and the global pool (`projectKey` `__global__`). Default `budgetBytes` is 1536. `asOf` replays superseded rows that were valid then. Rows with no `scope` are skipped. `validUntil` is not a KVS condition.
+
+Each lesson envelope stores `votes`, `status` (`proposed|accepted|rejected`), `confidence` (0–1), `tier`, `scope`, `validFrom`, `validTo`, and `dedupeKey` in the memory text. The entity attributes are unchanged: expiry still uses `validUntil`, replacement still uses `supersededBy`. No attribute is removed.
+
+The Run panel adds **Recall** (citations for this plan) and **Lessons** (accept, reject, upvote, downvote, edit, add) via resolver `lessonOp`.
+
+### Acceptance criteria
+
+`npm test` covers: run 1 failure records a proposed lesson; run 2 is unchanged until accept; after accept the plan starts with check-deps, later steps depend on it, and the plan card cites the lesson id; reject stops that; edit/downvote keep the old row; `lessonsAt` / `recall({asOf})` return the version that held then; global lessons are recalled and rank under a project lesson; recall honours the byte budget; a summarize lesson is proposed once. The Run panel keeps the dependency graph on the Run tab beside Recall and Lessons.
