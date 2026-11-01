@@ -75,7 +75,15 @@ function clip(value, max) {
   if (single.length === 0) {
     return '';
   }
-  return truncateUtf8(single, max);
+  if (Buffer.byteLength(single, 'utf8') <= max) {
+    return single;
+  }
+  // Cut on a word boundary and mark the cut, so the wave report never ends
+  // mid-word ("schema" read as "sche"). The ellipsis is 3 bytes.
+  const cut = truncateUtf8(single, Math.max(0, max - 3));
+  const space = cut.lastIndexOf(' ');
+  const word = space > cut.length * 0.6 ? cut.slice(0, space) : cut;
+  return `${word.replace(/[\s,;:.-]+$/, '')}\u2026`;
 }
 
 /**
