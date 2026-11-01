@@ -1,4 +1,12 @@
 modules:
+  # WP11. Atlassian-hosted Claude for step workers. Adding this module is a
+  # major version: an existing install must be approved again. One llm module
+  # per app, family `claude` only. Workers call it from the step-worker
+  # consumer, not from an action. See src/worker/LLM.md.
+  llm:
+    - key: conductor-llm
+      model:
+        - claude
   rovo:agent:
     - key: conductor-router
       name: Ticket Conductor
@@ -334,6 +342,9 @@ permissions:
     - read:jira-work
     - write:jira-work
     - storage:app
+    # CQL search for the research worker (GET /wiki/rest/api/search). Read only.
+    # Page bodies are not expanded, so read:confluence-content.all is not requested.
+    - search:confluence
 resources:
   - key: conductor-prompts
     path: prompts

@@ -218,8 +218,36 @@ test('summarize aggregates completed outputs, keeps decisions, and comments on t
     type: 'lesson',
   });
   assert.equal(result.output.completedAt, 1_700_000_123_000);
+  assert.equal(result.output.generator, 'fallback');
 
+  // This step already has a child issue, so the summary is posted there.
+  // The Epic "[Conductor memory]" comment is still WP6's, from output.summary.
+  assert.equal(result.effects.length, 1);
+  assert.equal(result.effects[0].kind, 'comment');
+  assert.equal(result.effects[0].payload.issueKey, 'TC-2');
+  assert.equal(result.effects[0].discriminator, 'summarize-comment');
+  assert.equal(result.effects[0].payload.bodyAdf.type, 'doc');
+  assert.match(result.effects[0].payload.bodyText, /completed 2 step/);
+});
+
+test('summarize does not defer a comment when the automatic step has no child issue', async () => {
+  const result = await summarizeWorker(
+    step({
+      stepId: 'current',
+      title: 'Summarize',
+      workerType: 'summarize',
+      childIssueKey: undefined,
+    }),
+    ctx({
+      store: {
+        async listSteps() {
+          return [];
+        },
+      },
+    }),
+  );
   assert.deepEqual(result.effects, []);
+  assert.match(result.output.summary, /no completed steps/);
 });
 
 test('the registry exposes the four built-ins and supports temporary types', () => {
@@ -268,6 +296,8 @@ test('researchWorker defers its comment when the child issue key is not set yet'
   );
   assert.equal(result.output.count, 0);
   assert.equal(result.effects.length, 1);
-  assert.deepEqual(Object.keys(result.effects[0].payload).sort(), ['bodyText', 'childOfStepId']);
   assert.equal(result.effects[0].payload.childOfStepId, 's-1');
+  assert.equal(result.effects[0].payload.issueKey, undefined);
+  assert.equal(result.effects[0].payload.bodyAdf.type, 'doc');
+  assert.match(result.effects[0].payload.bodyText, /No related issues/);
 });
