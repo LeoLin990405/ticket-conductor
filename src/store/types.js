@@ -65,6 +65,7 @@ export const STEP_STATUSES = Object.freeze([
 /** @constant {ReadonlyArray<EffectStatus>} */
 export const EFFECT_STATUSES = Object.freeze([
   'pending',
+  'applying',
   'applied',
   'retrying',
   'failed',
@@ -101,7 +102,10 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * Effect lifecycle. `pending` and `retrying` are eligible for the watchdog;
  * `applied` and `failed` are terminal.
  *
- * @typedef {'pending'|'applied'|'retrying'|'failed'} EffectStatus
+ * `applying` is the compare-and-set claim the effect applier takes before it
+ * calls Jira. A second invocation that still sees `pending` loses the race.
+ *
+ * @typedef {'pending'|'applying'|'applied'|'retrying'|'failed'} EffectStatus
  */
 
 /**
@@ -291,8 +295,10 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {(nowMs?: number) => Promise<Step[]>} findStuckSteps
  * @property {(effect: EffectInput) => Promise<PutEffectResult>} putEffectIfAbsent
  * @property {(requestKey: string) => Promise<Effect|null>} getEffect
- * @property {(requestKey: string, patch: Partial<Effect>) => Promise<Effect>} updateEffect
+ * @property {(requestKey: string, patch: Partial<Effect>, options?: {expectedStatus?: EffectStatus}) => Promise<Effect>} updateEffect
  * @property {(status: EffectStatus, options?: ListOptions) => Promise<Effect[]>} listEffectsByStatus
+ * @property {(runId: string, options?: ListOptions) => Promise<Effect[]>} listEffectsByRun
+ * @property {(issueKey: string) => Promise<Step|null>} getStepByChildIssueKey
  * @property {(input: MemoryInput) => Promise<Memory>} addMemory
  * @property {(projectKey: string, options?: ListOptions) => Promise<Memory[]>} listMemoriesByProject
  * @property {(memId: string, byMemId: string) => Promise<Memory>} supersedeMemory

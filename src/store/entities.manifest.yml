@@ -94,6 +94,11 @@ app:
               - status
             range:
               - createdAt
+          - name: by-child-issue
+            partition:
+              - childIssueKey
+            range:
+              - createdAt
       - name: effect
         attributes:
           runId:

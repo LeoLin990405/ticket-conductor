@@ -1,95 +1,335 @@
 modules:
-  action:
-    - key: fetch-comments
-      name: Fetch Comments from an Issue
-      function: fetchComments
-      description: Fetches comments from an issue.
-      inputs:
-        issueId:
-          title: Issue Id
-          type: string
-          description: The issue id for the Jira issue id that the comments are being
-            retrieved for.
-          required: true
-      actionVerb: GET
-    - key: add-comment
-      name: Add Comment on an Issue
-      function: addCommentToIssue
-      description: adds comment on an issue.
-      inputs:
-        issueId:
-          title: Issue Id
-          type: string
-          description: The issue id for the Jira issue id where a comments needs to be added
-          required: true
-        comment:
-          title: Comment
-          type: string
-          description: The comment that needs to be added to the issue
-          required: true
-      actionVerb: CREATE
   rovo:agent:
-    - key: hello-codegeist-hello-world-agent
+    - key: conductor-router
       name: Ticket Conductor
-      description: A simple agent to demonstrate the use of actions.
-      prompt: >
-        You are a helpful agent that demonstrates how to use actions.
-
-
-        You can perform the following jobs:
-
-        a. Summarise comments on an issue
-
-        b. Add a comment to an issue
-
-
-        I'll separate the instructions for each job with a. '---' on a new line,
-        followed by the job title.
-
-
-        ---
-
-        a. Summarise comments on an issue
-
-        To do this, follow these steps:
-
-        1. If there is not an issue key in the context, ask for one
-
-        2. fetch the comments using the fetch-comments action
-
-        3. summarize the comments
-
-        4. return the summary to the user
-
-        ---
-
-        b. Add a comment to an issue
-
-        To do this, follow these steps:
-
-        1. If the user hasn't provided a comment, ask for one
-
-        2. If there is not an issue key in the context, ask for one
-
-        3. Add the comment to the issue using the add-comment action
+      description: Plans a Jira Epic into steps, then runs the plan you confirm.
+      prompt: resource:conductor-prompts;router.md
       conversationStarters:
-        - add a comment to this issue
-        - summarise the comments on this issue
+        - Plan and run this Epic
+        - Show the status of this run
+        - What did we decide last time?
+        - Remember this decision for the project
       actions:
-        - fetch-comments
-        - add-comment
+        - plan-split
+        - dispatch-run
+        - get-run-status
+        - recall-memory
+        - record-decision
+      skills:
+        - conductor-playbook
+  rovo:skill:
+    - key: conductor-playbook
+      source:
+        dir: prompts/conductor-playbook
+      dependencies:
+        tools:
+          - plan-split
+          - dispatch-run
+          - get-run-status
+          - recall-memory
+          - record-decision
+  action:
+    - key: plan-split
+      name: Plan split
+      function: planSplit
+      actionVerb: CREATE
+      description: Save a plan for an Epic. stepsJson is a JSON string of 1 to 8 steps. Does not write to Jira.
+      inputs:
+        epicKey:
+          title: Epic key
+          type: string
+          required: true
+          description: Jira Epic issue key, such as PAY-1.
+        goal:
+          title: Goal
+          type: string
+          required: true
+          description: What this run should accomplish.
+        stepsJson:
+          title: Steps JSON
+          type: string
+          required: true
+          description: JSON array of objects with title, workerType, and input.
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Jira project key. Defaults to the issue context.
+    - key: dispatch-run
+      name: Dispatch run
+      function: dispatchRun
+      actionVerb: UPDATE
+      description: Start a saved plan after the user confirms. confirm must be true. Does not write to Jira itself.
+      inputs:
+        runId:
+          title: Run id
+          type: string
+          required: true
+          description: runId returned by plan-split.
+        confirm:
+          title: Confirm
+          type: boolean
+          required: true
+          description: Must be true. The user has confirmed this plan.
+    - key: get-run-status
+      name: Get run status
+      function: getRunStatus
+      actionVerb: GET
+      description: Read one run and its steps. Pass runId or epicKey. Does not write to Jira.
+      inputs:
+        runId:
+          title: Run id
+          type: string
+          required: false
+          description: Run to read. Omit to use epicKey.
+        epicKey:
+          title: Epic key
+          type: string
+          required: false
+          description: Latest run for this Epic when runId is omitted.
+    - key: recall-memory
+      name: Recall memory
+      function: recallMemory
+      actionVerb: GET
+      description: Return project memories that overlap the query. Skips superseded and expired rows.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key whose memories should be recalled.
+        query:
+          title: Query
+          type: string
+          required: true
+          description: Goal or Epic summary text used to score memories.
+    - key: record-decision
+      name: Record decision
+      function: recordDecision
+      actionVerb: CREATE
+      description: Store one decision, lesson, or fact. The input name is type. Storage writes memType.
+      inputs:
+        epicKey:
+          title: Epic key
+          type: string
+          required: true
+          description: Epic the decision came from.
+        text:
+          title: Text
+          type: string
+          required: true
+          description: The decision, lesson, or fact to remember.
+        type:
+          title: Type
+          type: string
+          required: true
+          description: One of decision, lesson, or fact. Stored as memType.
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Jira project key. Defaults to the issue context.
+  consumer:
+    - key: step-worker
+      queue: step-queue
+      function: stepWorker
+    - key: effect-applier
+      queue: effect-queue
+      function: effectApplier
+  scheduledTrigger:
+    - key: watchdog
+      function: watchdogHandler
+      interval: fiveMinute
+  trigger:
+    - key: child-issue-updated
+      function: childIssueUpdated
+      events:
+        - avi:jira:updated:issue
+        - avi:jira:commented:issue
+      filter:
+        ignoreSelf: true
+  jira:issuePanel:
+    - key: run-panel
+      resource: run-panel
+      resolver:
+        function: panelResolver
+      render: native
+      title: Conductor run
+      icon: https://developer.atlassian.com/platform/forge/images/issue-panel-icon.svg
   function:
-    - key: fetchComments
-      handler: index.fetchComments
-    - key: addCommentToIssue
-      handler: index.addComment
+    - key: planSplit
+      handler: index.planSplit
+    - key: dispatchRun
+      handler: index.dispatchRun
+    - key: getRunStatus
+      handler: index.getRunStatus
+    - key: recallMemory
+      handler: index.recallMemory
+    - key: recordDecision
+      handler: index.recordDecision
+    - key: stepWorker
+      handler: index.stepWorkerHandler
+      timeoutSeconds: 900
+    - key: effectApplier
+      handler: index.effectApplierHandler
+      timeoutSeconds: 900
+    - key: watchdogHandler
+      handler: index.watchdogHandler
+      timeoutSeconds: 900
+    - key: childIssueUpdated
+      handler: index.childIssueUpdated
+    - key: panelResolver
+      handler: index.panelResolver
 app:
   runtime:
     name: nodejs24.x
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd
+  storage:
+    classifications:
+      - ugc
+    entities:
+      - name: run
+        attributes:
+          epicKey:
+            type: string
+          projectKey:
+            type: string
+          goal:
+            type: string
+          status:
+            type: string
+          createdBy:
+            type: string
+          createdAt:
+            type: float
+          updatedAt:
+            type: float
+          summary:
+            type: any
+        indexes:
+          - name: by-epic
+            partition:
+              - epicKey
+            range:
+              - createdAt
+          - name: by-status
+            partition:
+              - status
+            range:
+              - updatedAt
+      - name: step
+        attributes:
+          runId:
+            type: string
+          idx:
+            type: integer
+          title:
+            type: string
+          workerType:
+            type: string
+          input:
+            type: any
+          childIssueKey:
+            type: string
+          status:
+            type: string
+          attempt:
+            type: integer
+          deadlineAt:
+            type: float
+          createdAt:
+            type: float
+          output:
+            type: any
+          error:
+            type: any
+        indexes:
+          - name: by-run
+            partition:
+              - runId
+            range:
+              - idx
+          - name: by-status-deadline
+            partition:
+              - status
+            range:
+              - deadlineAt
+          - name: by-status-created
+            partition:
+              - status
+            range:
+              - createdAt
+          - name: by-child-issue
+            partition:
+              - childIssueKey
+            range:
+              - createdAt
+      - name: effect
+        attributes:
+          runId:
+            type: string
+          stepId:
+            type: string
+          kind:
+            type: string
+          payload:
+            type: any
+          status:
+            type: string
+          tries:
+            type: integer
+          result:
+            type: any
+          appliedAt:
+            type: float
+          updatedAt:
+            type: float
+        indexes:
+          - name: by-status
+            partition:
+              - status
+            range:
+              - updatedAt
+          - name: by-run
+            partition:
+              - runId
+            range:
+              - updatedAt
+      - name: memory
+        attributes:
+          projectKey:
+            type: string
+          scope:
+            type: string
+          memType:
+            type: string
+          text:
+            type: string
+          sourceIssue:
+            type: string
+          runId:
+            type: string
+          validUntil:
+            type: float
+          supersededBy:
+            type: string
+          createdAt:
+            type: float
+        indexes:
+          - name: by-project
+            partition:
+              - projectKey
+            range:
+              - createdAt
 permissions:
   scopes:
-    - write:jira-work
     - read:jira-work
+    - write:jira-work
+    - storage:app
+resources:
+  - key: conductor-prompts
+    path: prompts
+  - key: run-panel
+    path: src/frontend/index.jsx

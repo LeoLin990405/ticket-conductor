@@ -37,7 +37,11 @@ import { isDemoStuckEnabled } from './demo.js';
 import { requestKeyFor } from './requestKey.js';
 
 const TERMINAL_RUN_STATUSES = Object.freeze(['blocked', 'done', 'failed']);
-const EFFECT_STATUSES_TO_REPUSH = Object.freeze(['pending', 'retrying']);
+const EFFECT_STATUSES_TO_REPUSH = Object.freeze([
+  'pending',
+  'retrying',
+  'applying',
+]);
 
 /**
  * @typedef {object} StepQueueEvent
@@ -601,6 +605,22 @@ export function createWatchdog(dependencies) {
       concurrency,
       async (effect) => {
         try {
+          // `applying` means an applier claimed the row. Only a stale claim
+          // is released, and only one watchdog wins the compare-and-set.
+          if (effect.status === 'applying') {
+            try {
+              await store.updateEffect(
+                effect.requestKey,
+                { status: 'retrying' },
+                { expectedStatus: 'applying' },
+              );
+            } catch (error) {
+              if (error?.code === 'CONFLICT' || error?.name === 'ConflictError') {
+                return { status: 'skipped', requestKey: effect.requestKey };
+              }
+              throw error;
+            }
+          }
           await pushEffect({ requestKey: effect.requestKey });
           return { status: 'repushed', requestKey: effect.requestKey };
         } catch (error) {

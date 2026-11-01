@@ -13,11 +13,10 @@
  *   same `{ requestKey }` message with a platform `delayInSeconds`. After five
  *   attempts the effect becomes `failed` and its step becomes `blocked`.
  *
- * Cross-instance races are bounded by the store's single effect row and by
- * Jira's own behaviour; the platform does not provide a compare-and-set method
- * on effects in the WP1 interface, so this package cannot claim a distributed
- * lock. The in-process lock covers duplicate deliveries handled by one warm
- * function instance, which is the normal demo path.
+ * Cross-instance races use `updateEffect(..., { expectedStatus })`. That
+ * compare-and-set moves `pending` or `retrying` to `applying` before Jira is
+ * called. The loser sees a conflict and does not call Jira. The in-process
+ * lock still serialises duplicate deliveries inside one warm instance.
  *
  * @module effects/applier
  */
@@ -315,11 +314,18 @@ async function handleFailure(input) {
 
   let updated;
   try {
-    updated = await store.updateEffect(effect.requestKey, {
-      status,
-      tries: attempt,
-    });
+    updated = await store.updateEffect(
+      effect.requestKey,
+      {
+        status,
+        tries: attempt,
+      },
+      { expectedStatus: 'applying' },
+    );
   } catch (storeError) {
+    if (storeError?.code === 'CONFLICT' || storeError?.name === 'ConflictError') {
+      return store.getEffect(effect.requestKey);
+    }
     log(logger, 'error', 'Failed to record effect failure', {
       requestKey: effect.requestKey,
       attempt,
@@ -406,17 +412,50 @@ export function createEffectApplier(deps = {}) {
       if (effect.status === 'applied' || effect.status === 'failed') {
         return effect;
       }
+      // Another invocation already claimed this row. Leave it alone. The
+      // watchdog turns a stale `applying` row back into `retrying`.
+      if (effect.status === 'applying') {
+        return effect;
+      }
+      if (effect.status !== 'pending' && effect.status !== 'retrying') {
+        return effect;
+      }
 
       const requestJira = await resolveRequestJira(deps);
       const attempt = (effect.tries ?? 0) + 1;
+      let claimed;
+      try {
+        claimed = await store.updateEffect(
+          requestKey,
+          { status: 'applying', tries: attempt },
+          { expectedStatus: effect.status },
+        );
+      } catch (error) {
+        if (error?.code === 'CONFLICT' || error?.name === 'ConflictError') {
+          return store.getEffect(requestKey);
+        }
+        throw error;
+      }
 
       try {
-        const result = await applyJiraEffect(effect, { requestJira });
-        const applied = await store.updateEffect(requestKey, {
-          status: 'applied',
-          tries: attempt,
-          result,
-        });
+        const result = await applyJiraEffect(claimed, { requestJira });
+        let applied;
+        try {
+          applied = await store.updateEffect(
+            requestKey,
+            {
+              status: 'applied',
+              tries: attempt,
+              result,
+            },
+            { expectedStatus: 'applying' },
+          );
+        } catch (error) {
+          if (error?.code === 'CONFLICT' || error?.name === 'ConflictError') {
+            return store.getEffect(requestKey);
+          }
+          throw error;
+        }
         await recordChildIssueKey(store, applied, result, logger);
         return applied;
       } catch (error) {
@@ -425,7 +464,7 @@ export function createEffectApplier(deps = {}) {
           store,
           queue,
           logger,
-          effect,
+          effect: claimed,
           attempt,
           error,
         });

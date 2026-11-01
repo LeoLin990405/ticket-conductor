@@ -28,6 +28,7 @@ import {
 } from '../run/stateMachine.js';
 import { resolveDependencies } from '../run/dependencies.js';
 import { withLock } from '../run/locks.js';
+import { demoHangDelayMs, shouldDemoHang } from '../watchdog/demo.js';
 import {
   checkDepsWorker,
   draftSpecWorker,
@@ -350,6 +351,22 @@ export async function stepWorkerHandler(event, overrides) {
       );
     }
 
+    // Demo switch owned by WP4. Hang once, on attempt 0, and leave the step
+    // running so the watchdog can retry it. The sleep is injectable so tests
+    // do not wait out the 12 minute deadline.
+    if (shouldDemoHang(claimedStep, dependencies.env)) {
+      const delay = demoHangDelayMs(claimedStep, {
+        env: dependencies.env,
+        now: dependencies.now(),
+      });
+      await dependencies.sleep(delay);
+      return {
+        status: 'demo-hang',
+        reason: 'demo-stuck-step',
+        step: claimedStep,
+      };
+    }
+
     /** @type {{output?: any, effects?: Array<object>}} */
     let result;
     try {
@@ -395,24 +412,41 @@ export async function stepWorkerHandler(event, overrides) {
         enqueued.push(queued);
       }
 
-      // The summarize worker owns the human-readable run summary. Store it on
-      // the run so the panel and WP6 can read it without walking steps.
+      // WP6 owns the Epic "[Conductor memory]" comment and the memory rows.
+      // The summarize worker only produces the summary and decisions. Posting
+      // the comment here as well duplicated it (different request keys).
       if (
         claimedStep.workerType === 'summarize' &&
         output &&
-        typeof output === 'object' &&
-        typeof output.summary === 'string' &&
-        output.summary.length > 0
+        typeof output === 'object'
       ) {
         try {
-          await dependencies.store.updateRun(claimedStep.runId, {
-            summary: output.summary,
-          });
+          if (
+            typeof output.summary === 'string' &&
+            output.summary.length > 0
+          ) {
+            await dependencies.store.updateRun(claimedStep.runId, {
+              summary: output.summary,
+            });
+          }
+          const { writeBack } = await import('../memory/index.js');
+          await writeBack(
+            claimedStep.runId,
+            {
+              summary: output.summary,
+              decisions: Array.isArray(output.decisions) ? output.decisions : [],
+            },
+            {
+              store: dependencies.store,
+              enqueueEffect: dependencies.enqueueEffect,
+            },
+          );
         } catch (error) {
           dependencies.logger.error(
-            `WP3 could not store the run summary for ${claimedStep.runId}`,
+            `WP3 could not write back memory for ${claimedStep.runId}`,
             error,
           );
+          return failStep(dependencies, claimedStep, error);
         }
       }
 

@@ -665,6 +665,34 @@ test('effects can be injected per call without configureEffects', async () => {
   assert.equal(jira.calls.length, 1);
 });
 
+test('concurrent appliers claim the effect once and call Jira once', async () => {
+  const store = createMemoryStore();
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ id: 20002 }));
+  const { runId, stepId } = await seedStep(store);
+  const { requestKey } = await enqueueEffect(
+    {
+      runId,
+      stepId,
+      kind: 'comment',
+      payload: { issueKey: 'TC-2', bodyText: 'once' },
+      discriminator: 'concurrent',
+    },
+    { store, queue },
+  );
+
+  const deps = { store, queue, requestJira: jira.requestJira, logger: null };
+  const [first, second] = await Promise.all([
+    effectApplierHandler({ body: { requestKey } }, deps),
+    effectApplierHandler({ body: { requestKey } }, deps),
+  ]);
+
+  assert.equal(jira.calls.length, 1);
+  const stored = await store.getEffect(requestKey);
+  assert.equal(stored.status, 'applied');
+  assert.equal(first.status === 'applied' || second.status === 'applied', true);
+});
+
 test('retryDelaySeconds uses bounded exponential backoff', () => {
   assert.equal(retryDelaySeconds(1), 5);
   assert.equal(retryDelaySeconds(2), 10);
