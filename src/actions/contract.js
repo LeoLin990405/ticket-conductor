@@ -1,0 +1,132 @@
+/**
+ * Stable tool contract for agents other than the Ticket Conductor supervisor.
+ *
+ * Forge `action` inputs, and the optional `outputs` map, only allow
+ * `boolean`, `integer`, `number`, and `string` (Forge CLI 14.2.0 schema,
+ * at most 10 properties). A list of steps cannot be one input and cannot be
+ * one declared output. Callers send the plan as the string `stepsJson`.
+ * Each function returns a JSON object. The shapes in this file are the
+ * fields another agent should read.
+ *
+ * Manifest `outputs` is intentionally unset. On this CLI that property is
+ * the Automation smart-value map (`outputContext` is required beside it)
+ * and it still cannot describe a step or a memory. Putting a partial map
+ * there would advertise a shape the function does not actually return.
+ * The long form of this contract lives in
+ * `prompts/conductor-tools/references/io.md` and in
+ * `docs/spike-rovo-skill-mcp.md`.
+ *
+ * Action `description` is what another model reads when it decides to call
+ * the tool. CLI 14.2.0 caps that string at 255 characters. The strings
+ * below are copied verbatim into `manifest.yml`.
+ *
+ * @module actions/contract
+ */
+
+/** CLI 14.2.0 `action.description` maxLength. @constant {number} */
+export const ACTION_DESCRIPTION_MAX = 255;
+
+/**
+ * Descriptions written for a calling agent, not for an end user.
+ * Each value must stay within {@link ACTION_DESCRIPTION_MAX}.
+ *
+ * @constant {Readonly<Record<string, string>>}
+ */
+export const TOOL_DESCRIPTIONS = Object.freeze({
+  'plan-split':
+    'Other agents call this to save a Conductor plan. Returns {ok,runId,status,steps,recalledMemories}. stepsJson is JSON text of 1-8 objects {title,workerType,input}. workerType is research, draft-spec, or check-deps. No Jira writes.',
+  'dispatch-run':
+    'Other agents call this to start a saved plan. Input runId from plan-split. Returns {ok,runId,status}. A repeat call stays running and does not enqueue the steps again. Does not write to Jira itself.',
+  'get-run-status':
+    'Other agents call this to read a Conductor run. Pass runId, or epicKey for the latest run. Returns {ok,run,steps}. run has runId, epicKey, projectKey, goal, status. Each step has idx, title, workerType, status, childIssueKey, attempt. Read-only.',
+  'recall-memory':
+    'Other agents call this before planning. Returns {ok,memories}. Each memory has memId, memType, text, sourceIssue. memType is decision, lesson, or fact. Superseded and expired rows are omitted. Read-only.',
+});
+
+/**
+ * Action keys exposed to other agents (the handoff agent and `rovo:mcp`).
+ * `record-decision` stays on the supervisor only.
+ *
+ * @constant {ReadonlyArray<string>}
+ */
+export const REUSABLE_TOOL_KEYS = Object.freeze([
+  'plan-split',
+  'dispatch-run',
+  'get-run-status',
+  'recall-memory',
+]);
+
+/**
+ * Copy one stored memory into the fields the tool contract promises.
+ * Extra store fields (score inputs, `supersededBy`, `validUntil`) stay
+ * inside the store. A caller cannot turn a tool response into a write.
+ *
+ * @param {import('../store/types.js').Memory} memory
+ * @returns {{memId: string, projectKey: string, memType: string, text: string, sourceIssue: string|null, runId: string|null}}
+ */
+export function publicMemory(memory) {
+  return {
+    memId: memory.memId,
+    projectKey: memory.projectKey,
+    memType: memory.memType,
+    text: memory.text,
+    sourceIssue: memory.sourceIssue ? String(memory.sourceIssue) : null,
+    runId: memory.runId ? String(memory.runId) : null,
+  };
+}
+
+/**
+ * One step as `plan-split` returns it, before dispatch has created a child.
+ *
+ * @param {import('../store/types.js').Step} step
+ */
+export function publicPlanStep(step) {
+  return {
+    stepId: step.stepId,
+    idx: step.idx,
+    title: step.title,
+    workerType: step.workerType,
+    input: step.input === undefined ? '' : step.input,
+    status: step.status,
+  };
+}
+
+/**
+ * One step as `get-run-status` returns it.
+ * `childIssueKey` is null until the createIssue effect has been applied.
+ * The key is always present so a caller does not have to test for a
+ * missing property.
+ *
+ * @param {import('../store/types.js').Step} step
+ */
+export function publicStatusStep(step) {
+  return {
+    idx: step.idx,
+    title: step.title,
+    workerType: step.workerType,
+    status: step.status,
+    childIssueKey: step.childIssueKey ? String(step.childIssueKey) : null,
+    attempt: step.attempt,
+  };
+}
+
+/**
+ * Run fields another agent is allowed to depend on.
+ * The entity key (`runId`) is included here because the store does not
+ * keep the key as an attribute. `summarizeQueued` is an unused storage
+ * attribute and is not part of this contract.
+ *
+ * @param {import('../store/types.js').Run} run
+ */
+export function publicRun(run) {
+  return {
+    runId: run.runId,
+    epicKey: run.epicKey,
+    projectKey: run.projectKey,
+    goal: run.goal,
+    status: run.status,
+    summary: run.summary === undefined ? null : run.summary,
+    createdAt: run.createdAt ?? null,
+    updatedAt: run.updatedAt ?? null,
+  };
+}

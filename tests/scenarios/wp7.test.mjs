@@ -32,6 +32,7 @@ const SCENARIO_FILES = [
   '04-memory-recall.md',
   '05-invalid-plan.md',
   '06-adversarial-tries.md',
+  '07-other-agent-handoff.md',
 ];
 
 // Names a judge or a later package has to see spelled the same way as
@@ -248,14 +249,28 @@ test('conductor-playbook skill is discoverable and passes stepsJson as a string'
 
   const manifest = read('prompts/router.manifest.yml');
   assert.deepEqual(yamlList(manifest, 'conversationStarters'), STARTERS);
-  assert.deepEqual(yamlList(manifest, 'actions'), ACTION_KEYS);
-  assert.deepEqual(yamlList(manifest, 'tools'), ACTION_KEYS);
+  // The router's action list is the first `actions:` block. The handoff
+  // agent lists four tools later in the file, so this helper must be
+  // pointed at the router block only.
+  const routerBlock = manifest.slice(
+    manifest.indexOf('key: conductor-router'),
+    manifest.indexOf('key: conductor-handoff'),
+  );
+  assert.deepEqual(yamlList(routerBlock, 'actions'), ACTION_KEYS);
+  const playbookBlock = manifest.slice(
+    manifest.indexOf('key: conductor-playbook'),
+    manifest.indexOf('key: conductor-tools'),
+  );
+  assert.deepEqual(yamlList(playbookBlock, 'tools'), ACTION_KEYS);
   assert.match(manifest, /key: conductor-router/);
   assert.match(manifest, /dir: prompts\/conductor-playbook/);
+  assert.match(manifest, /dir: prompts\/conductor-tools/);
+  assert.match(manifest, /key: conductor-handoff/);
+  assert.match(manifest, /^ {2}rovo:mcp:/m);
+  assert.match(manifest, /key: conductor-mcp/);
   assert.match(manifest, /stepsJson/);
-  // Comments may name modules WP9 must leave out. The snippet itself must
-  // not declare them.
-  assert.doesNotMatch(manifest, /^ {2}rovo:mcp:/m);
+  // Still excluded. A connector makes the app user unmentionable, and
+  // llm / sql are out of the MVP.
   assert.doesNotMatch(manifest, /^ {2}rovo:agentConnector:/m);
   assert.doesNotMatch(manifest, /^ {2}sql:/m);
   assert.doesNotMatch(manifest, /^ {2}llm:/m);

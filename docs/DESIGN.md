@@ -79,7 +79,7 @@ KVS keys (small counters/locks): `lock:run:<runId>` (optimistic lock), `idem:dis
 |---|---|---|
 | `rovo:agent` | `conductor-router` | prompt from `prompts/router.md`; actions listed above |
 | `action` | `plan-split`, `dispatch-run`, `get-run-status`, `recall-memory`, `record-decision` | actionVerb GET/CREATE/UPDATE |
-| `rovo:skill` | TBD | only if WP0 confirms syntax; otherwise actions are the reusable tools |
+| `rovo:skill` | `conductor-playbook`, `conductor-tools` | Preview. `conductor-tools` is the procedure other agents follow. Tools are same-app action keys. |
 | `consumer` | `step-worker` (queue `step-queue`), `effect-applier` (queue `effect-queue`) | function `timeoutSeconds: 900` |
 | `scheduledTrigger` | `watchdog` | interval `fiveMinute` |
 | `trigger` | `child-issue-updated` | `avi:jira:updated:issue`, `avi:jira:commented:issue` |
@@ -87,7 +87,9 @@ KVS keys (small counters/locks): `lock:run:<runId>` (optimistic lock), `idem:dis
 | `function` | one per handler | |
 | `entities` (storage) | run, step, effect, memory | `app.storage.entities` |
 | permissions.scopes | `read:jira-work`, `write:jira-work`, `storage:app`, `read:jira-user` | optional `read:confluence-content.all` |
-| optional | `jira:projectPage`, `rovo:mcp` | stretch |
+| `rovo:mcp` | `conductor-mcp` | Preview, one per app. Tools: plan-split, dispatch-run, get-run-status, recall-memory. External clients stay disabled until an admin enables them. |
+| `rovo:agent` | `conductor-handoff` | Second agent. Calls the same four tools and reads status back. |
+| optional | `jira:projectPage` | stretch |
 
 The existing app id `ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd` must not change.
 
@@ -111,7 +113,7 @@ The existing app id `ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48da
 |---|---|---|
 | Q1 | Can Forge functions call an Atlassian-hosted LLM (Forge LLM / Rovo) directly? (`/platform/forge/llm-api/` returned 404 when checked) | Router's Rovo model does all reasoning and passes structured JSON to actions; workers are deterministic (Jira/Confluence lookups, templated drafts). Last resort: external LLM with declared egress + secret in `forge variables set --encrypt`. |
 | Q2 | Can one Rovo agent invoke / delegate to another (assignable agents, `rovo:agentConnector`)? | Workers are async functions inside this app (default design). Specialist "agents" are worker types, shown as such in the UI. |
-| Q3 | `rovo:skill` manifest syntax and whether other agents can invoke it | Expose the same handlers as plain `action` modules (already reusable by other agents) and optionally via `rovo:mcp`. |
+| Q3 | `rovo:skill` manifest syntax and whether other agents can invoke it | Confirmed in [docs/spike-rovo-skill-mcp.md](spike-rovo-skill-mcp.md). Other agents invoke `action` keys (same app, or `rovo:mcp`). A skill is the procedure, not a cross-app call. Fallback if `rovo:mcp` is rejected at deploy: keep the actions and the handoff agent. |
 | Q4 | Forge SQL quotas / availability on dev site | Use Custom Entity Store (default above); SQL only if indexes prove insufficient. |
 
 ## 7. Milestones

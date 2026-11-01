@@ -1,13 +1,15 @@
-# Snippet for WP9. Action input types are string, integer, number, or boolean.
-# `stepsJson` is a JSON string because there is no array input type.
-# Descriptions stay under 255 characters (Forge CLI schema).
+# Snippet for the action modules. The product manifest.yml is what Forge
+# loads. Descriptions are the strings in src/actions/contract.js and must
+# stay within 255 characters (Forge CLI 14.2.0 schema). They are written
+# for a calling agent. `stepsJson` is a string because there is no array
+# input type. rovo:mcp and the handoff agent live in the root manifest.
 modules:
   action:
     - key: plan-split
       name: Plan split
       function: planSplit
       actionVerb: CREATE
-      description: Save a plan for an Epic. stepsJson is a JSON string of 1 to 8 steps. Does not write to Jira.
+      description: "Other agents call this to save a Conductor plan. Returns {ok,runId,status,steps,recalledMemories}. stepsJson is JSON text of 1-8 objects {title,workerType,input}. workerType is research, draft-spec, or check-deps. No Jira writes."
       inputs:
         epicKey:
           title: Epic key
@@ -33,7 +35,7 @@ modules:
       name: Dispatch run
       function: dispatchRun
       actionVerb: UPDATE
-      description: Start a saved plan after the user confirmed it. Rovo shows its own confirmation. Does not write to Jira itself.
+      description: "Other agents call this to start a saved plan. Input runId from plan-split. Returns {ok,runId,status}. A repeat call stays running and does not enqueue the steps again. Does not write to Jira itself."
       inputs:
         runId:
           title: Run id
@@ -44,7 +46,7 @@ modules:
       name: Get run status
       function: getRunStatus
       actionVerb: GET
-      description: Read one run and its steps. Pass runId or epicKey. Does not write to Jira.
+      description: "Other agents call this to read a Conductor run. Pass runId, or epicKey for the latest run. Returns {ok,run,steps}. run has runId, epicKey, projectKey, goal, status. Each step has idx, title, workerType, status, childIssueKey, attempt. Read-only."
       inputs:
         runId:
           title: Run id
@@ -60,7 +62,7 @@ modules:
       name: Recall memory
       function: recallMemory
       actionVerb: GET
-      description: Return project memories that overlap the query. Skips superseded and expired rows.
+      description: "Other agents call this before planning. Returns {ok,memories}. Each memory has memId, memType, text, sourceIssue. memType is decision, lesson, or fact. Superseded and expired rows are omitted. Read-only."
       inputs:
         projectKey:
           title: Project key

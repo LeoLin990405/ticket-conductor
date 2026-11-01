@@ -157,6 +157,8 @@ recordDecision({epicKey, text, type}) -> {memId}                // delegates to 
 ```
 Input validation (max 8 steps, allowed workerTypes from WP3 registry). Action input schemas delivered as `src/actions/actions.manifest.yml` for WP9.
 
+Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt}` and each step includes `workerType` and `childIssueKey` (`null` until the child exists). `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
+
 ### Acceptance criteria
 
 Handler unit tests with mocked store; manifest snippet passes `forge lint` when merged by WP9; Router can call them in dev tunnel.

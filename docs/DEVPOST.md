@@ -92,4 +92,4 @@ Do not paste this section into Devpost.
 - The five adversarial tries in `tests/scenarios/06-adversarial-tries.md` are **not yet executed live**. Do not claim in the submission that a model was scored against them.
 - `planSplit` in `docs/TASKS.md` still shows a `steps` array. The spike decision, and this package, use `stepsJson` as a string. Say that in the "how we built it" text. It is already in the paste section.
 - The memory entity field is `memType`. The `record-decision` action input is still `type`.
-- Leave Marketplace, MCP, and Teamwork Graph unchecked. The MVP has no `rovo:mcp`, no `rovo:agentConnector`, and no external egress.
+- Marketplace and Teamwork Graph stay unchecked. `rovo:mcp` (`conductor-mcp`) is in the manifest, so the Atlassian MCP bonus can be claimed once a site admin enables external tools and a client connects. Until that live check, say the module is declared and external exposure is off by default. There is no `rovo:agentConnector` and no external egress.

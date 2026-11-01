@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "ticket-conductor": {
+      "url": "https://mcp.atlassian.com/forge/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd"
+    }
+  }
+}

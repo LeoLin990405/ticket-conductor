@@ -9,6 +9,10 @@
  * tests may also pass a `steps` array, which is the same structure after
  * parsing. `record-decision` receives `type` and WP6 stores `memType`.
  *
+ * Success objects include `ok: true`. The fields another agent should read
+ * are projected in `contract.js`. `actionHandler` turns a throw into
+ * `{ ok: false, error, code }` at the Forge boundary (`src/index.js`).
+ *
  * @module actions
  */
 
@@ -23,6 +27,12 @@ import {
   listSteps,
 } from '../store/index.js';
 import { recall, record } from '../memory/index.js';
+import {
+  publicMemory,
+  publicPlanStep,
+  publicRun,
+  publicStatusStep,
+} from './contract.js';
 
 /** Plans stay small enough for one chat confirmation. @constant {number} */
 export const MAX_PLAN_STEPS = 8;
@@ -187,17 +197,16 @@ export async function planSplit(payload, context) {
   });
   const stored = await createSteps(run.runId, steps);
   const recalledMemories = await recall({ projectKey, query: goal, k: 5 });
+  // `ok` is part of the tool contract other agents branch on. The rest of
+  // the object is the plan-split shape documented in contract.js.
   return {
+    ok: true,
     runId: run.runId,
-    steps: stored.map((step) => ({
-      stepId: step.stepId,
-      idx: step.idx,
-      title: step.title,
-      workerType: step.workerType,
-      input: step.input,
-      status: step.status,
-    })),
-    recalledMemories,
+    status: run.status,
+    epicKey: run.epicKey,
+    projectKey: run.projectKey,
+    steps: stored.map(publicPlanStep),
+    recalledMemories: recalledMemories.map(publicMemory),
   };
 }
 
@@ -215,7 +224,7 @@ export async function dispatchRun(payload, _context, overrides) {
   // Confirmation is Rovo's own card for UPDATE actions. A string or boolean
   // `confirm` from older prompts is ignored, never required.
   const run = await startRun(runId, overrides);
-  return { runId: run.runId, status: run.status };
+  return { ok: true, runId: run.runId, status: run.status };
 }
 
 /**
@@ -233,19 +242,15 @@ export async function getRunStatus(payload) {
     const runs = await listRunsByEpic(epicKey, { limit: 1 });
     run = runs[0] ?? null;
   }
+  // A missing run is still a successful read. Callers branch on `run`.
   if (!run) {
-    return { run: null, steps: [] };
+    return { ok: true, run: null, steps: [] };
   }
   const steps = await listSteps(run.runId);
   return {
-    run,
-    steps: steps.map((step) => ({
-      idx: step.idx,
-      title: step.title,
-      status: step.status,
-      childIssueKey: step.childIssueKey,
-      attempt: step.attempt,
-    })),
+    ok: true,
+    run: publicRun(run),
+    steps: steps.map(publicStatusStep),
   };
 }
 
@@ -259,7 +264,7 @@ export async function recallMemory(payload) {
   });
   const query = readString(source, 'query');
   const memories = await recall({ projectKey, query, k: 5 });
-  return { memories };
+  return { ok: true, memories: memories.map(publicMemory) };
 }
 
 /**
@@ -287,7 +292,7 @@ export async function recordDecision(payload) {
     text,
     type,
   });
-  return { memId };
+  return { ok: true, memId };
 }
 
 /**

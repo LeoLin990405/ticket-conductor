@@ -25,6 +25,20 @@ modules:
         - record-decision
       skills:
         - conductor-playbook
+    - key: conductor-handoff
+      name: Conductor handoff
+      description: Another agent. Hands a Jira goal to Ticket Conductor and reads the run status. It does not write to Jira itself.
+      prompt: resource:conductor-prompts;handoff.md
+      conversationStarters:
+        - Hand this Epic's goal to Conductor
+        - Read the Conductor status for this Epic
+      actions:
+        - plan-split
+        - dispatch-run
+        - get-run-status
+        - recall-memory
+      skills:
+        - conductor-tools
   rovo:skill:
     - key: conductor-playbook
       source:
@@ -36,12 +50,29 @@ modules:
           - get-run-status
           - recall-memory
           - record-decision
+    - key: conductor-tools
+      source:
+        dir: prompts/conductor-tools
+      dependencies:
+        tools:
+          - plan-split
+          - dispatch-run
+          - get-run-status
+          - recall-memory
+  rovo:mcp:
+    - key: conductor-mcp
+      name: Conductor MCP
+      tools:
+        - plan-split
+        - dispatch-run
+        - get-run-status
+        - recall-memory
   action:
     - key: plan-split
       name: Plan split
       function: planSplit
       actionVerb: CREATE
-      description: Save a plan for an Epic. stepsJson is a JSON string of 1 to 8 steps. Does not write to Jira.
+      description: "Other agents call this to save a Conductor plan. Returns {ok,runId,status,steps,recalledMemories}. stepsJson is JSON text of 1-8 objects {title,workerType,input}. workerType is research, draft-spec, or check-deps. No Jira writes."
       inputs:
         epicKey:
           title: Epic key
@@ -67,7 +98,7 @@ modules:
       name: Dispatch run
       function: dispatchRun
       actionVerb: UPDATE
-      description: Start a saved plan after the user confirmed it. Rovo shows its own confirmation. Does not write to Jira itself.
+      description: "Other agents call this to start a saved plan. Input runId from plan-split. Returns {ok,runId,status}. A repeat call stays running and does not enqueue the steps again. Does not write to Jira itself."
       inputs:
         runId:
           title: Run id
@@ -78,7 +109,7 @@ modules:
       name: Get run status
       function: getRunStatus
       actionVerb: GET
-      description: Read one run and its steps. Pass runId or epicKey. Does not write to Jira.
+      description: "Other agents call this to read a Conductor run. Pass runId, or epicKey for the latest run. Returns {ok,run,steps}. run has runId, epicKey, projectKey, goal, status. Each step has idx, title, workerType, status, childIssueKey, attempt. Read-only."
       inputs:
         runId:
           title: Run id
@@ -94,7 +125,7 @@ modules:
       name: Recall memory
       function: recallMemory
       actionVerb: GET
-      description: Return project memories that overlap the query. Skips superseded and expired rows.
+      description: "Other agents call this before planning. Returns {ok,memories}. Each memory has memId, memType, text, sourceIssue. memType is decision, lesson, or fact. Superseded and expired rows are omitted. Read-only."
       inputs:
         projectKey:
           title: Project key
