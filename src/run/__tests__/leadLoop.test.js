@@ -368,6 +368,7 @@ test('ask a human pauses until a reply or a transition, and the report cannot un
   const continued = await childIssueUpdated({
     issue: { key: 'TC-1' },
     comment: {
+      author: { accountId: 'acct-lin' },
       body: {
         type: 'doc',
         content: [{
@@ -391,6 +392,8 @@ test('ask a human pauses until a reply or a transition, and the report cannot un
   assert.equal(humanEvents.length, 1);
   assert.equal(humanEvents[0].detail.action, 'continue');
   assert.equal(humanEvents[0].detail.via, 'comment');
+  assert.equal(humanEvents[0].detail.actor, 'acct-lin');
+  assert.equal(humanEvents[0].detail.requested, 'continue');
 
   const again = await resumeAwaitingRun({
     issueKey: 'TC-1',
