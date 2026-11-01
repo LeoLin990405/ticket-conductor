@@ -905,7 +905,16 @@ export function commandFromEvent(event) {
  * @param {string} via
  * @param {number} spawned
  */
-async function recordHumanResume(dependencies, runId, wave, action, via, spawned) {
+function humanActor(event) {
+  const e = asRecord(event);
+  const id = asRecord(asRecord(e.comment).author).accountId
+    ?? asRecord(e.user).accountId
+    ?? e.atlassianId
+    ?? asRecord(e.actor).accountId;
+  return typeof id === 'string' && id.length > 0 ? id : null;
+}
+
+async function recordHumanResume(dependencies, runId, wave, action, via, spawned, extra = {}) {
   await recordEvent(dependencies.store, {
     runId,
     kind: 'lead_decision',
@@ -918,6 +927,7 @@ async function recordHumanResume(dependencies, runId, wave, action, via, spawned
       model: null,
       via,
       spawned,
+      ...extra,
     },
   });
 }
@@ -948,6 +958,7 @@ export async function resumeAwaitingRun(input) {
   }
   const dependencies = input.dependencies;
   const via = parseHumanCommand(commentPlainText(input.event)) ? 'comment' : 'transition';
+  const extra = { actor: humanActor(input.event), requested: command.action };
   const steps = await dependencies.store.listSteps(run.runId);
   const work = workSteps(steps);
   const wave = Number.isInteger(run.reviewedThroughWave) ? run.reviewedThroughWave : currentWave(work);
@@ -976,7 +987,7 @@ export async function resumeAwaitingRun(input) {
     if (!claimed) {
       return { status: 'ignored', reason: 'already-resumed', runId: run.runId };
     }
-    await recordHumanResume(dependencies, run.runId, wave, 'stop', via, 0);
+    await recordHumanResume(dependencies, run.runId, wave, 'stop', via, 0, extra);
     await finishRun(dependencies, claimed, steps);
     return { status: 'resumed', action: 'stop', runId: run.runId };
   }
@@ -1007,6 +1018,6 @@ export async function resumeAwaitingRun(input) {
     );
     return { status: 'error', reason: 'spawn-failed', runId: run.runId };
   }
-  await recordHumanResume(dependencies, run.runId, wave, command.action, via, suggestions.length);
+  await recordHumanResume(dependencies, run.runId, wave, command.action, via, suggestions.length, extra);
   return { status: 'resumed', action: command.action, runId: run.runId };
 }
