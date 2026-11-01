@@ -163,8 +163,8 @@ export function updateRun(runId, patch, options) {
  * @param {import('./types.js').StepDraft[]} steps
  * @returns {Promise<import('./types.js').Step[]>}
  */
-export function createSteps(runId, steps) {
-  return getStore().createSteps(runId, steps);
+export function createSteps(runId, steps, options) {
+  return getStore().createSteps(runId, steps, options);
 }
 
 /**

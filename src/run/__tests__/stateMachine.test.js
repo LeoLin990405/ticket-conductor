@@ -11,6 +11,7 @@ import { StoreValidationError } from '../../store/index.js';
 import { resetLocks } from '../locks.js';
 import {
   recomputeRunStatus,
+  ensureSummarizeStep,
   reportStep,
   startRun,
 } from '../stateMachine.js';
@@ -117,4 +118,25 @@ test('reportStep validates its input and unknown ids', async () => {
     () => reportStep(step.stepId, { status: 'nonsense' }, harness.dependencies),
     StoreValidationError,
   );
+});
+
+// Regression (run b2d944c7): two steps finished in separate Forge invocations,
+// so the in-process run lock did not serialize them. Both saw a step list with
+// no summarize step and both appended one.
+test('concurrent completions append only one summarize step', async () => {
+  const harness = createHarness();
+  const run = await harness.createRun();
+  const steps = await harness.createSteps(run.runId, [
+    { title: 'One', workerType: 'research', input: {} },
+    { title: 'Two', workerType: 'draft-spec', input: {} },
+  ]);
+  const fresh = await harness.store.getRun(run.runId);
+  // Same stale snapshot in both "invocations", run concurrently without the lock.
+  const results = await Promise.all([
+    ensureSummarizeStep(harness.dependencies, fresh, steps),
+    ensureSummarizeStep(harness.dependencies, fresh, steps),
+  ]);
+  assert.equal(results.filter(Boolean).length, 1);
+  const all = await harness.store.listSteps(run.runId);
+  assert.equal(all.filter((step) => step.workerType === 'summarize').length, 1);
 });

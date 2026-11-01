@@ -145,20 +145,30 @@ async function patchRun(store, runId, patch) {
  * @param {import('../store/types.js').Step[]} steps
  * @returns {Promise<import('../store/types.js').Step|null>}
  */
-async function ensureSummarizeStep(dependencies, run, steps) {
+export async function ensureSummarizeStep(dependencies, run, steps) {
   if (steps.some((step) => step.workerType === SUMMARIZE_WORKER_TYPE)) {
     return null;
   }
 
   let summarizeStep;
   try {
-    [summarizeStep] = await dependencies.store.createSteps(run.runId, [
-      {
-        title: `Summarize run: ${run.goal}`,
-        workerType: SUMMARIZE_WORKER_TYPE,
-        input: { auto: true },
-      },
-    ]);
+    // Deterministic id + putIfAbsent: two steps finishing in separate Forge
+    // invocations (the in-process run lock does not span them) both get here,
+    // but only one write creates the summarize step.
+    [summarizeStep] = await dependencies.store.createSteps(
+      run.runId,
+      [
+        {
+          title: `Summarize run: ${run.goal}`,
+          workerType: SUMMARIZE_WORKER_TYPE,
+          input: { auto: true },
+        },
+      ],
+      { stepIds: [`${run.runId}-summarize`] },
+    );
+    if (!summarizeStep) {
+      return null;
+    }
   } catch (error) {
     dependencies.logger.error('WP3 could not create the summarize step', error);
     return null;

@@ -210,6 +210,10 @@ app:
             type: float
           summary:
             type: any
+          # Unused. Kept because Forge does not allow removing a deployed entity
+          # attribute (4.6.0 briefly used it for a CAS claim).
+          summarizeQueued:
+            type: boolean
         indexes:
           - name: by-epic
             partition:
