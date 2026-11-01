@@ -13,9 +13,12 @@
  * 4. effects are handed to WP2's idempotent queue with stable discriminators;
  * 5. `reportStep` persists the output and recomputes the run.
  *
- * Worker types are deterministic functions. The built-ins are registered on
- * import; tests may register extra types (for example a deliberately failing
- * one) through `registerWorkerType`.
+ * Built-in worker types call the Forge LLM when the runtime provides it and
+ * otherwise use a deterministic fallback (WP11, `src/worker/LLM.md`). A test
+ * can pass `overrides.llm` with a mock `{chat, list}`. Tests may also
+ * register extra types (for example a deliberately failing one) through
+ * `registerWorkerType`. The model never registers a type and never chooses
+ * the Jira effect.
  *
  * @module worker
  */
@@ -333,6 +336,9 @@ export async function stepWorkerHandler(event, overrides) {
       throw error;
     }
 
+    // `llm` and `confluence` are optional. Production leaves them unset: the
+    // worker loads `@forge/llm` and Confluence only inside a Forge invocation.
+    // Tests pass a mock `llm` or a `confluence.search` stub here.
     const ctx = {
       run: await dependencies.store.getRun(claimedStep.runId),
       store: dependencies.store,
@@ -342,6 +348,9 @@ export async function stepWorkerHandler(event, overrides) {
       attempt,
       deadlineAt: claimedStep.deadlineAt,
       childIssueKey: claimedStep.childIssueKey,
+      llm: overrides?.llm,
+      confluence: overrides?.confluence,
+      useForgeRetrieval: overrides?.useForgeRetrieval,
     };
     if (!ctx.run) {
       return failStep(
