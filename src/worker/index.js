@@ -1,0 +1,439 @@
+/**
+ * Step worker consumer and worker-type registry for Ticket Conductor (WP3).
+ *
+ * Forge invokes the `step-worker` consumer once per `{runId, stepId, attempt}`
+ * event (docs/DESIGN.md §2.3). Delivery is at-least-once, so this handler must
+ * be idempotent:
+ *
+ * 1. a missing step, a terminal step, or an event for an older/future attempt
+ *    exits without side effects;
+ * 2. a queued step is claimed (`status=running`, `deadlineAt=now+12min`) under
+ *    an in-process lock;
+ * 3. the registered worker type runs and returns `{output, effects}`;
+ * 4. effects are handed to WP2's idempotent queue with stable discriminators;
+ * 5. `reportStep` persists the output and recomputes the run.
+ *
+ * Worker types are deterministic functions. The built-ins are registered on
+ * import; tests may register extra types (for example a deliberately failing
+ * one) through `registerWorkerType`.
+ *
+ * @module worker
+ */
+
+import { EFFECT_KINDS, NotFoundError, StoreValidationError } from '../store/index.js';
+
+import {
+  deadlineFor,
+  reportStep,
+} from '../run/stateMachine.js';
+import { resolveDependencies } from '../run/dependencies.js';
+import { withLock } from '../run/locks.js';
+import {
+  checkDepsWorker,
+  draftSpecWorker,
+  researchWorker,
+  summarizeWorker,
+} from './workerTypes.js';
+
+/**
+ * @typedef {(step: import('../store/types.js').Step, ctx: object) => Promise<{output?: any, effects?: Array<object>}>} WorkerTypeHandler
+ */
+
+/** In-process registry of worker type name -> handler. @type {Map<string, WorkerTypeHandler>} */
+const workerTypes = new Map();
+
+/**
+ * Register or replace a worker type.
+ *
+ * Worker names are part of the Router plan contract (`docs/TASKS.md`, WP5), so
+ * they use lowercase letters, digits, and single hyphens only.
+ *
+ * @param {string} name Worker type name, e.g. `research`.
+ * @param {WorkerTypeHandler} handler Async `(step, ctx) => ({output, effects})`.
+ * @returns {WorkerTypeHandler|undefined} The previous handler, if this replaced one.
+ */
+export function registerWorkerType(name, handler) {
+  if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+    throw new StoreValidationError(
+      'registerWorkerType name must be lowercase letters, digits, and hyphens',
+    );
+  }
+  if (typeof handler !== 'function') {
+    throw new StoreValidationError('registerWorkerType handler must be a function');
+  }
+  const previous = workerTypes.get(name);
+  workerTypes.set(name, handler);
+  return previous;
+}
+
+/**
+ * Look up a worker type without running it.
+ *
+ * @param {string} name
+ * @returns {WorkerTypeHandler|undefined}
+ */
+export function getWorkerType(name) {
+  return workerTypes.get(name);
+}
+
+/**
+ * List the registered worker type names. WP5 validates plans against this.
+ *
+ * @returns {string[]}
+ */
+export function listWorkerTypes() {
+  return [...workerTypes.keys()].sort();
+}
+
+/**
+ * Remove one worker type. Used by tests that install a temporary type.
+ *
+ * @param {string} name
+ * @returns {boolean} True when a handler was removed.
+ */
+export function unregisterWorkerType(name) {
+  return workerTypes.delete(name);
+}
+
+/**
+ * Restore the registry to exactly the four built-in workers.
+ *
+ * @returns {void}
+ */
+export function resetWorkerTypes() {
+  workerTypes.clear();
+  registerWorkerType('research', researchWorker);
+  registerWorkerType('draft-spec', draftSpecWorker);
+  registerWorkerType('check-deps', checkDepsWorker);
+  registerWorkerType('summarize', summarizeWorker);
+}
+
+// The built-ins are always present when this module is imported. Tests can add
+// temporary types with registerWorkerType and call resetWorkerTypes afterwards.
+resetWorkerTypes();
+
+/**
+ * Accept both consumer and direct-call event shapes.
+ *
+ * A Forge async consumer receives an event whose payload is `event.body`
+ * (docs/SPIKES.md). Tests and internal callers often pass the payload
+ * directly, so both are supported.
+ *
+ * @param {any} event
+ * @returns {Record<string, any>}
+ */
+function eventPayload(event) {
+  if (event && typeof event === 'object' && event.body) {
+    return event.body;
+  }
+  return event;
+}
+
+/**
+ * Serialise an error for the step record. Stack traces are omitted because
+ * they add noise to the UI and can be large; the message and code are enough to
+ * debug a failed step.
+ *
+ * @param {unknown} error
+ * @returns {{name: string, message: string, code?: string}}
+ */
+function serializeError(error) {
+  if (error instanceof Error) {
+    /** @type {{name: string, message: string, code?: string}} */
+    const serialized = {
+      name: error.name || 'Error',
+      message: error.message || String(error),
+    };
+    if (typeof /** @type {any} */ (error).code === 'string') {
+      serialized.code = /** @type {any} */ (error).code;
+    }
+    return serialized;
+  }
+  return { name: 'Error', message: String(error) };
+}
+
+/**
+ * Validate one worker effect descriptor before it reaches WP2.
+ *
+ * @param {any} effect
+ * @param {number} index
+ * @returns {{kind: string, payload: object, discriminator?: string}}
+ */
+function normalizeEffect(effect, index) {
+  if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
+    throw new StoreValidationError(
+      `worker effect ${index} must be an object`,
+    );
+  }
+  if (!EFFECT_KINDS.includes(effect.kind)) {
+    throw new StoreValidationError(
+      `worker effect ${index} kind must be one of ${EFFECT_KINDS.join(', ')}`,
+    );
+  }
+  const payload =
+    effect.payload === undefined
+      ? {}
+      : effect.payload && typeof effect.payload === 'object'
+        ? effect.payload
+        : (() => {
+            throw new StoreValidationError(
+              `worker effect ${index} payload must be an object`,
+            );
+          })();
+  if (
+    effect.discriminator !== undefined &&
+    (typeof effect.discriminator !== 'string' ||
+      effect.discriminator.length === 0)
+  ) {
+    throw new StoreValidationError(
+      `worker effect ${index} discriminator must be a non-empty string`,
+    );
+  }
+  return {
+    kind: effect.kind,
+    payload,
+    discriminator: effect.discriminator,
+  };
+}
+
+/**
+ * Mark a claimed step failed and let the run state machine block the run.
+ *
+ * @param {object} dependencies
+ * @param {import('../store/types.js').Step} step
+ * @param {unknown} error
+ * @returns {Promise<object>}
+ */
+async function failStep(dependencies, step, error) {
+  const serialized = serializeError(error);
+  const result = await reportStep(
+    step.stepId,
+    { status: 'failed', error: serialized },
+    dependencies,
+  );
+  return {
+    status: 'failed',
+    step: result.step,
+    run: result.run,
+    error: serialized,
+  };
+}
+
+/**
+ * Consumer for the `step-queue` (docs/TASKS.md, WP3).
+ *
+ * @param {{body?: {runId: string, stepId: string, attempt: number}, runId?: string, stepId?: string, attempt?: number}} event
+ * @param {Partial<import('../run/dependencies.js').Wp3Dependencies>} [overrides]
+ * @returns {Promise<object>} A small result object used by tests/observability.
+ */
+export async function stepWorkerHandler(event, overrides) {
+  const dependencies = resolveDependencies(overrides);
+  const payload = eventPayload(event);
+  if (!payload || typeof payload !== 'object') {
+    throw new StoreValidationError('stepWorkerHandler event payload is required');
+  }
+
+  const { runId, stepId } = payload;
+  if (typeof runId !== 'string' || runId.length === 0) {
+    throw new StoreValidationError('stepWorkerHandler runId is required');
+  }
+  if (typeof stepId !== 'string' || stepId.length === 0) {
+    throw new StoreValidationError('stepWorkerHandler stepId is required');
+  }
+  if (
+    payload.attempt !== undefined &&
+    (!Number.isInteger(payload.attempt) || payload.attempt < 0)
+  ) {
+    throw new StoreValidationError(
+      'stepWorkerHandler attempt must be a non-negative integer',
+    );
+  }
+
+  const initialStep = await dependencies.store.getStep(stepId);
+  if (!initialStep) {
+    dependencies.logger.warn(
+      `WP3 ignoring step event for missing step ${stepId}`,
+    );
+    return { status: 'ignored', reason: 'missing-step' };
+  }
+  if (initialStep.runId !== runId) {
+    dependencies.logger.warn(
+      `WP3 ignoring step event: step ${stepId} belongs to run ${initialStep.runId}, not ${runId}`,
+    );
+    return { status: 'ignored', reason: 'run-mismatch' };
+  }
+
+  // If the event omits attempt, use the stored attempt. The queue contract
+  // normally supplies it, but this makes direct calls and old events forgiving.
+  const attempt = payload.attempt ?? initialStep.attempt;
+  if (attempt !== initialStep.attempt) {
+    return {
+      status: 'stale',
+      reason: 'attempt-mismatch',
+      step: initialStep,
+    };
+  }
+
+  return withLock(`step:${stepId}`, async () => {
+    // Re-read inside the lock: another delivery may have claimed the step while
+    // this one was waiting.
+    const step = await dependencies.store.getStep(stepId);
+    if (!step) {
+      return { status: 'ignored', reason: 'missing-step' };
+    }
+
+    if (attempt < step.attempt) {
+      return { status: 'stale', reason: 'older-attempt', step };
+    }
+    if (attempt > step.attempt) {
+      // A future attempt means the watchdog has not persisted its increment
+      // yet, or the event is corrupt. Running would race the real attempt.
+      return { status: 'stale', reason: 'future-attempt', step };
+    }
+
+    if (
+      step.status === 'done' ||
+      step.status === 'failed' ||
+      step.status === 'blocked'
+    ) {
+      return { status: 'duplicate', reason: 'terminal-step', step };
+    }
+    if (step.status === 'running') {
+      // At-least-once delivery of the same attempt. The first delivery owns the
+      // step; a crashed delivery is retried by WP4 with attempt+1.
+      return { status: 'duplicate', reason: 'already-running', step };
+    }
+    if (step.status !== 'queued') {
+      return { status: 'ignored', reason: `unexpected-status:${step.status}` };
+    }
+
+    const handler = workerTypes.get(step.workerType);
+    if (!handler) {
+      const unknown = new Error(
+        `Unknown workerType "${step.workerType}" for step ${step.stepId}`,
+      );
+      unknown.code = 'UNKNOWN_WORKER_TYPE';
+      return failStep(dependencies, step, unknown);
+    }
+
+    const startedAt = dependencies.now();
+    let claimedStep;
+    try {
+      claimedStep = await dependencies.store.updateStep(step.stepId, {
+        status: 'running',
+        attempt,
+        deadlineAt: deadlineFor(startedAt),
+        error: undefined,
+      });
+    } catch (error) {
+      if (error instanceof NotFoundError || error?.name === 'NotFoundError') {
+        return { status: 'ignored', reason: 'missing-step' };
+      }
+      throw error;
+    }
+
+    const ctx = {
+      run: await dependencies.store.getRun(claimedStep.runId),
+      store: dependencies.store,
+      jira: dependencies.jira,
+      logger: dependencies.logger,
+      now: dependencies.now,
+      attempt,
+      deadlineAt: claimedStep.deadlineAt,
+      childIssueKey: claimedStep.childIssueKey,
+    };
+    if (!ctx.run) {
+      return failStep(
+        dependencies,
+        claimedStep,
+        new Error(`Run ${claimedStep.runId} disappeared while starting a step`),
+      );
+    }
+
+    /** @type {{output?: any, effects?: Array<object>}} */
+    let result;
+    try {
+      result = await handler(claimedStep, ctx);
+    } catch (error) {
+      dependencies.logger.error(
+        `WP3 worker "${claimedStep.workerType}" failed for step ${step.stepId}`,
+        error,
+      );
+      return failStep(dependencies, claimedStep, error);
+    }
+
+    const output = result?.output;
+    const rawEffects = Array.isArray(result?.effects) ? result.effects : [];
+
+    try {
+      // Drop effects if the watchdog has already moved the step to a newer
+      // attempt while the handler was running. This is the "stale attempt exits
+      // without effects" rule from docs/TASKS.md.
+      const latest = await dependencies.store.getStep(step.stepId);
+      if (
+        !latest ||
+        latest.attempt !== attempt ||
+        latest.status !== 'running'
+      ) {
+        return {
+          status: 'stale',
+          reason: 'attempt-changed-before-effects',
+          step: latest,
+        };
+      }
+
+      const enqueued = [];
+      for (let index = 0; index < rawEffects.length; index += 1) {
+        const effect = normalizeEffect(rawEffects[index], index);
+        const queued = await dependencies.enqueueEffect({
+          runId: claimedStep.runId,
+          stepId: claimedStep.stepId,
+          kind: effect.kind,
+          payload: effect.payload,
+          discriminator: effect.discriminator ?? `${effect.kind}:${index}`,
+        });
+        enqueued.push(queued);
+      }
+
+      // The summarize worker owns the human-readable run summary. Store it on
+      // the run so the panel and WP6 can read it without walking steps.
+      if (
+        claimedStep.workerType === 'summarize' &&
+        output &&
+        typeof output === 'object' &&
+        typeof output.summary === 'string' &&
+        output.summary.length > 0
+      ) {
+        try {
+          await dependencies.store.updateRun(claimedStep.runId, {
+            summary: output.summary,
+          });
+        } catch (error) {
+          dependencies.logger.error(
+            `WP3 could not store the run summary for ${claimedStep.runId}`,
+            error,
+          );
+        }
+      }
+
+      const report = await reportStep(
+        claimedStep.stepId,
+        { status: 'done', output },
+        dependencies,
+      );
+      return {
+        status: 'done',
+        step: report.step,
+        run: report.run,
+        output,
+        effects: enqueued,
+      };
+    } catch (error) {
+      dependencies.logger.error(
+        `WP3 could not finish step ${claimedStep.stepId}`,
+        error,
+      );
+      return failStep(dependencies, claimedStep, error);
+    }
+  });
+}
