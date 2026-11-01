@@ -156,3 +156,16 @@ test('actionHandler returns a JSON error instead of throwing', async () => {
     assert.equal(result.error, 'boom');
   } finally { console.error = origErr; console.log = origLog; }
 });
+
+test('parsePlanSteps accepts 1 and 2 step plans and rejects an empty plan', () => {
+  const one = parsePlanSteps(JSON.stringify([
+    { title: 'Research', workerType: 'research', input: 'project TD' },
+  ]));
+  assert.equal(one.length, 1);
+  const two = parsePlanSteps(JSON.stringify([
+    { title: 'Research', workerType: 'research', input: 'project TD' },
+    { title: 'Spec', workerType: 'draft-spec', input: 'one page' },
+  ]));
+  assert.equal(two.length, 2);
+  assert.throws(() => parsePlanSteps('[]'), /1 to 8/);
+});

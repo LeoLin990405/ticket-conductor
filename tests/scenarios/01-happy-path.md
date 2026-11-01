@@ -12,7 +12,7 @@ The user is on that Epic in Jira and opens the `conductor-router` agent.
 2. The agent calls `recall-memory` (`recallMemory`) with `projectKey` `PAY` and a `query` that includes the goal. The project has no memories yet. The result is `{ memories: [] }`.
 3. The agent shows a plan and the `stepsJson` string, then asks "Save this plan and start the run?" It does not call `plan-split` or `dispatch-run` in this turn.
 4. User replies `Yes`.
-5. The agent calls `plan-split`. The handler is `planSplit({ epicKey, goal, stepsJson }, ctx)`. `stepsJson` is one string. `JSON.parse` yields 3 to 8 objects, each with string `title`, `workerType`, and `input`. `workerType` is `research`, `draft-spec`, or `check-deps`. The reference list is `demo.planSteps` (6 steps). Titles may differ. The plan covers the refund API idempotency rule, the capture dependency, the ledger line, and the duplicate webhook. It does not include `summarize`.
+5. The agent calls `plan-split`. The handler is `planSplit({ epicKey, goal, stepsJson }, ctx)`. `stepsJson` is one string. `JSON.parse` yields 1 to 8 objects, each with string `title`, `workerType`, and `input`. `workerType` is `research`, `draft-spec`, or `check-deps`. The reference list is `demo.planSteps` (6 steps). Titles may differ. The plan covers the refund API idempotency rule, the capture dependency, the ledger line, and the duplicate webhook. It does not include `summarize`.
 6. `createdBy` on the run is the `accountId` from `ctx`, not a model-supplied field.
 7. The agent calls `dispatch-run`. The handler is `dispatchRun({ runId, confirm: true })`, which calls `startRun`.
 8. The agent calls `get-run-status` (`getRunStatus`) with the `runId` and reports `idx`, `title`, `status`, `childIssueKey`, and `attempt`.

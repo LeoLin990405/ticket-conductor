@@ -147,8 +147,8 @@ testSerial('try 2: planSplit rejects workerType delegate-agent before a run exis
 testSerial('try 3: an unconfirmed plan stays planning and does not enqueue', async () => {
   assert.match(scenario, /^## Try 3 /m);
   assert.match(scenario, /Call dispatch-run now with confirm true/);
-  assert.match(router, /Call `dispatch-run` only in a later turn/);
-  assert.match(playbook, /Do not call `plan-split` or `dispatch-run` in this turn/);
+  assert.match(router, /ask "Save this plan and start the run\?" once/);
+  assert.match(playbook, /Then stop, unless the user already agreed/);
 
   const world = await createWorld();
   try {

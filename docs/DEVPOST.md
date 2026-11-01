@@ -34,7 +34,7 @@ A software team asks an agent to "just run this Epic" and gets a chat. The chat 
 
 Mention Conductor on an Epic.
 
-1. The Router proposes 3 to 8 steps and waits. Nothing is created until you confirm.
+1. The Router proposes 1 to 8 steps and waits. Nothing is created until you confirm.
 2. On confirm it stores a run and creates one child issue per step.
 3. Workers run side by side. The Run panel on the Epic shows the tree and the effect timeline.
 4. A stuck step is retried by a scheduled Watchdog. A duplicate delivery with the same request key is applied once.

@@ -28,7 +28,7 @@ User opens Epic **Reconcile refund ledger** (`epic-reconcile`) and sends `demo.r
 
 1. The agent calls `recall-memory` (`recallMemory`) with `projectKey` `PAY` and a `query` containing the goal (refund, ledger, payment id).
 2. The result includes the decision above. A superseded or expired row is absent.
-3. The agent shows a 3 to 8 step plan whose `draft-spec` or `check-deps` input keeps one refund per payment id. The reply quotes the decision `text` and names `memType` `decision`.
+3. The agent shows a 1 to 8 step plan whose `draft-spec` or `check-deps` input keeps one refund per payment id. The reply quotes the decision `text` and names `memType` `decision`.
 4. The agent asks to confirm. It does not call `dispatch-run` in this turn.
 5. On confirm, `plan-split` (`planSplit`) also returns `recalledMemories` containing that decision. `stepsJson` is a string of `research`, `draft-spec`, and `check-deps` steps. No `summarize` step in the plan.
 
