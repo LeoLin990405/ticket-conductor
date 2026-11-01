@@ -487,7 +487,13 @@ export function createStoreFromBackend(backend, options = {}) {
    * @param {import('./types.js').StepDraft[]} steps
    * @returns {Promise<import('./types.js').Step[]>}
    */
-  async function createSteps(runId, steps) {
+  async function createSteps(runId, steps, createOptions = {}) {
+    // `stepIds` gives fixed ids. A fixed id is written with putIfAbsent, so
+    // concurrent callers create it once; a step that already exists is left
+    // out of the result.
+    const fixedIds = Array.isArray(createOptions?.stepIds)
+      ? createOptions.stepIds
+      : null;
     assertString(runId, 'runId');
     if (!Array.isArray(steps)) {
       throw new StoreValidationError('createSteps steps must be an array');
@@ -532,13 +538,20 @@ export function createStoreFromBackend(backend, options = {}) {
     });
 
     const created = await Promise.all(
-      prepared.map(async (record) => {
+      prepared.map(async (record, offset) => {
+        const fixed = fixedIds?.[offset];
+        if (typeof fixed === 'string' && fixed.length > 0) {
+          const wrote = await backend.putIfAbsent(STEP_ENTITY, fixed, record);
+          return wrote
+            ? /** @type {import('./types.js').Step} */ ({ stepId: fixed, ...record })
+            : null;
+        }
         const stepId = newId();
         await backend.set(STEP_ENTITY, stepId, record);
         return /** @type {import('./types.js').Step} */ ({ stepId, ...record });
       }),
     );
-    return created;
+    return created.filter(Boolean);
   }
 
   /**

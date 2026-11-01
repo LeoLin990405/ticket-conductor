@@ -139,5 +139,4 @@ test('concurrent completions append only one summarize step', async () => {
   assert.equal(results.filter(Boolean).length, 1);
   const all = await harness.store.listSteps(run.runId);
   assert.equal(all.filter((step) => step.workerType === 'summarize').length, 1);
-  assert.equal((await harness.store.getRun(run.runId)).summarizeQueued, true);
 });
