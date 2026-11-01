@@ -5,8 +5,12 @@
 # install must be upgraded after that manifest change.
 #
 # Design notes:
-# - The entity key holds runId / stepId / requestKey / memId. Those ids are not
-#   duplicated as attributes.
+# - The entity key holds runId / stepId / requestKey / memId / the event key.
+#   Those ids are not duplicated as attributes. Writing the key field name
+#   (runId on a run, eventId on an event) is an undeclared attribute and
+#   Forge rejects it with a bare 422.
+# - `event.seq` is an integer and is the only range used to order a run.
+#   `event.at` is a float timestamp and is never a query condition.
 # - Queried timestamps use `float`, not `integer`: a Forge entity integer is
 #   signed 32-bit and epoch milliseconds do not fit.
 # - `step.input` stores the Router plan input for the worker. It is `any`
@@ -41,6 +45,12 @@ app:
             type: float
           summary:
             type: any
+          forkedFromRunId:
+            type: string
+          forkedFromStepIdx:
+            type: integer
+          forkSeq:
+            type: integer
         indexes:
           - name: by-epic
             partition:
@@ -87,6 +97,8 @@ app:
           # Workers read this from the step row. Also `any`, also append-only.
           dependencyContext:
             type: any
+          stallCount:
+            type: integer
         indexes:
           - name: by-run
             partition:
@@ -165,3 +177,34 @@ app:
               - projectKey
             range:
               - createdAt
+      - name: event
+        attributes:
+          runId:
+            type: string
+          seq:
+            type: integer
+          kind:
+            type: string
+          at:
+            type: float
+          stepId:
+            type: string
+          stepIdx:
+            type: integer
+          journalKey:
+            type: string
+          span:
+            type: any
+          detail:
+            type: any
+        indexes:
+          - name: by-run
+            partition:
+              - runId
+            range:
+              - seq
+          - name: by-journal
+            partition:
+              - journalKey
+            range:
+              - seq

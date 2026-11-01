@@ -26,6 +26,8 @@
  * @module watchdog/watchdog
  */
 
+import { recordEvent } from '../recorder/log.js';
+import { buildPartialReplan, STALL_REPLAN_THRESHOLD } from '../recorder/replan.js';
 import { STUCK_QUEUED_MS } from '../store/index.js';
 import {
   DEFAULT_CONCURRENCY,
@@ -437,6 +439,58 @@ export function createWatchdog(dependencies) {
     await noteWatchdogLesson(store, step, 'watchdog-retry', {
       message: 'watchdog retried a stuck step',
     });
+    const stallCount = (step.stallCount ?? 0) + 1;
+    try {
+      await store.updateStep(step.stepId, { stallCount });
+    } catch (error) {
+      // The retry itself succeeded. A missed stall counter must not rewind it.
+      logger.warn?.('watchdog could not store stallCount', error);
+    }
+
+    await recordEvent(store, {
+      runId: step.runId,
+      kind: 'step.retried',
+      stepId: step.stepId,
+      stepIdx: step.idx,
+      detail: {
+        title: step.title,
+        workerType: step.workerType,
+        attempt: nextAttempt,
+        stallCount,
+      },
+    });
+    await recordEvent(store, {
+      runId: step.runId,
+      kind: 'watchdog.self-heal',
+      stepId: step.stepId,
+      stepIdx: step.idx,
+      detail: {
+        title: step.title,
+        workerType: step.workerType,
+        attempt: nextAttempt,
+        stallCount,
+      },
+    });
+
+    // Magentic-One: the second stall asks for a partial re-plan. The retry
+    // above still happens so the attempt budget is unchanged. The replan
+    // event is the request; it does not write to Jira and it is logged once.
+    if (stallCount === STALL_REPLAN_THRESHOLD) {
+      try {
+        const steps = await store.listSteps(step.runId);
+        const proposal = buildPartialReplan(steps, { ...step, stallCount });
+        await recordEvent(store, {
+          runId: step.runId,
+          kind: 'replan',
+          stepId: step.stepId,
+          stepIdx: step.idx,
+          detail: proposal,
+        });
+      } catch (error) {
+        logger.warn?.('watchdog could not record a replan', error);
+      }
+    }
+
     return {
       status: 'retried',
       stepId: step.stepId,
@@ -531,6 +585,19 @@ export function createWatchdog(dependencies) {
         attempt: step.attempt,
         deadlineAt: undefined,
         error: failure,
+      });
+      await recordEvent(store, {
+        runId: step.runId,
+        kind: 'step.failed',
+        stepId: step.stepId,
+        stepIdx: step.idx,
+        detail: {
+          title: step.title,
+          workerType: step.workerType,
+          attempt: step.attempt,
+          status: 'failed',
+          error: failure,
+        },
       });
     } catch (error) {
       errors.push({

@@ -33,6 +33,9 @@ import {
   StoreValidationError,
 } from '../store/index.js';
 
+import { stepResultKey } from '../recorder/journal.js';
+import { recordEvent } from '../recorder/log.js';
+import { compactDetail } from '../recorder/stable.js';
 import { resolveDependencies, STEP_DEADLINE_MS } from './dependencies.js';
 import {
   dependenciesSatisfied,
@@ -174,6 +177,17 @@ export async function ensureSummarizeStep(dependencies, run, steps) {
     if (!summarizeStep) {
       return null;
     }
+    await recordEvent(dependencies.store, {
+      runId: run.runId,
+      kind: 'step.queued',
+      stepId: summarizeStep.stepId,
+      stepIdx: summarizeStep.idx,
+      detail: {
+        title: summarizeStep.title,
+        workerType: summarizeStep.workerType,
+        auto: true,
+      },
+    });
   } catch (error) {
     dependencies.logger.error('WP3 could not create the summarize step', error);
     return null;
@@ -296,7 +310,14 @@ export async function startRun(runId, overrides) {
     // issues while the ready step workers start. Both queues are at-least-once,
     // and every key is deterministic, so order only affects latency, not
     // correctness.
-    for (const step of steps) {
+    // A fork marks the copied prefix `done` and only the downstream steps
+    // stay `queued`. Skipping done steps keeps their child issues and their
+    // journalled effects untouched: replay and fork look those up by
+    // requestKey instead of writing them to Jira again. A normal plan has
+    // every step queued, so this changes nothing for a first dispatch.
+    const pending = steps.filter((step) => step.status !== 'done');
+
+    for (const step of pending) {
       await dependencies.enqueueEffect({
         runId,
         stepId: step.stepId,
@@ -306,10 +327,12 @@ export async function startRun(runId, overrides) {
       });
     }
 
-    // Ready steps are still `queued` from createSteps and have not been
-    // pushed yet. Push those. Steps with unmet dependsOn become `waiting`
-    // so a later report cannot confuse them with work that is already queued.
-    for (const step of steps) {
+    // Ready steps are still `queued` and have not been pushed yet. Push
+    // those. Steps with unmet dependsOn become `waiting`. Done prefix steps
+    // from a fork are skipped: their child issues and journalled effects
+    // stay as they are. dependenciesSatisfied still sees the done prefix,
+    // so a downstream step whose dependsOn indexes are done starts now.
+    for (const step of pending) {
       if (dependenciesSatisfied(step, steps)) {
         await pushStep(dependencies, runId, step);
       } else {
@@ -464,6 +487,39 @@ export async function reportStep(stepId, report, overrides) {
     if (updatedStep.status === 'done') {
       const steps = await dependencies.store.listSteps(updatedStep.runId);
       await releaseWaitingSteps(dependencies, updatedStep.runId, steps);
+    }
+    if (
+      updatedStep.status === 'done'
+      || updatedStep.status === 'failed'
+      || updatedStep.status === 'blocked'
+    ) {
+      const succeeded = updatedStep.status === 'done';
+      const outputRecord = report.output && typeof report.output === 'object'
+        ? report.output
+        : null;
+      await recordEvent(dependencies.store, {
+        runId: updatedStep.runId,
+        kind: succeeded ? 'step.succeeded' : 'step.failed',
+        stepId: updatedStep.stepId,
+        stepIdx: updatedStep.idx,
+        journalKey: succeeded
+          ? stepResultKey({
+            runId: updatedStep.runId,
+            stepId: updatedStep.stepId,
+            attempt: updatedStep.attempt,
+          })
+          : undefined,
+        detail: {
+          title: updatedStep.title,
+          workerType: updatedStep.workerType,
+          attempt: updatedStep.attempt,
+          status: updatedStep.status,
+          generator: outputRecord?.generator,
+          model: outputRecord?.generator === 'llm' ? outputRecord.model : null,
+          output: succeeded ? compactDetail(report.output) : undefined,
+          error: report.error,
+        },
+      });
     }
     const run = await recomputeRunStatusUnlocked(
       dependencies,

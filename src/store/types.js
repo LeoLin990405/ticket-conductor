@@ -79,6 +79,27 @@ export const EFFECT_KINDS = Object.freeze([
   'transition',
 ]);
 
+/**
+ * Append-only flight-recorder kinds. One row per thing that happened.
+ * `replan` is the Magentic-One stall response: after two stalls the watchdog
+ * asks for a partial re-plan and writes this event instead of only retrying.
+ *
+ * @constant {ReadonlyArray<EventKind>}
+ */
+export const EVENT_KINDS = Object.freeze([
+  'plan.created',
+  'step.queued',
+  'step.started',
+  'step.succeeded',
+  'step.failed',
+  'step.retried',
+  'watchdog.self-heal',
+  'effect.written',
+  'memory.written',
+  'replan',
+  'run.forked',
+]);
+
 /** @constant {ReadonlyArray<MemoryType>} */
 export const MEMORY_TYPES = Object.freeze(['decision', 'lesson', 'fact']);
 
@@ -144,6 +165,9 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {number} createdAt Epoch ms.
  * @property {number} updatedAt Epoch ms; used for optimistic updates.
  * @property {any} [summary] Structured or textual summary produced on completion.
+ * @property {string} [forkedFromRunId] Original run when this run is a fork.
+ * @property {number} [forkedFromStepIdx] Step the fork was taken from.
+ * @property {number} [forkSeq] Last copied event seq from the original run.
  */
 
 /**
@@ -154,6 +178,9 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {string} projectKey Jira project key.
  * @property {string} goal What the run should accomplish.
  * @property {string} createdBy Atlassian account id of the requesting user.
+ * @property {string} [forkedFromRunId] Set when the run is a fork of another run.
+ * @property {number} [forkedFromStepIdx] Zero-based step the fork starts from.
+ * @property {number} [forkSeq] Highest original event seq copied into the fork.
  */
 
 /**
@@ -177,6 +204,8 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {number} createdAt Epoch ms when the step was queued.
  * @property {any} [output] Worker output (capped at 64 KiB by the store).
  * @property {any} [error] Serialized error (capped at 64 KiB by the store).
+ * @property {number} [stallCount] How many times the watchdog has found this step stuck.
+ * @property {number[]} [dependsOn] Optional predecessor indexes. Read when present; not required.
  */
 
 /**
@@ -311,4 +340,53 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {(input: MemoryInput) => Promise<Memory>} addMemory
  * @property {(projectKey: string, options?: ListOptions) => Promise<Memory[]>} listMemoriesByProject
  * @property {(memId: string, byMemId: string) => Promise<Memory>} supersedeMemory
+ * @property {(input: EventInput) => Promise<FlightEvent>} appendEvent
+ * @property {(runId: string, options?: ListOptions) => Promise<FlightEvent[]>} listEventsByRun
+ * @property {(journalKey: string, options?: ListOptions) => Promise<FlightEvent[]>} listEventsByJournalKey
+ */
+
+/**
+ * Flight-recorder event kind. The string is also the timeline label key.
+ *
+ * @typedef {'plan.created'|'step.queued'|'step.started'|'step.succeeded'|'step.failed'|'step.retried'|'watchdog.self-heal'|'effect.written'|'memory.written'|'replan'|'run.forked'} EventKind
+ */
+
+/**
+ * One append-only flight-recorder row. `eventId` is the entity key, never an
+ * attribute. `journalKey` is the DBOS-style checkpoint id: an effect
+ * `requestKey`, or the step-result key from `stepResultKey`. Replay and fork
+ * look that key up and skip the Jira write.
+ *
+ * `span` holds OpenTelemetry GenAI semantic-convention attributes
+ * (`gen_ai.operation.name`, and so on). Those names contain dots, which Forge
+ * attribute names cannot, so they live inside the `any` value `span`.
+ *
+ * `at` is an epoch-ms float. It is stored and never used as a query condition.
+ * Ordering uses the integer `seq` (the `by-run` range).
+ *
+ * @typedef {object} FlightEvent
+ * @property {string} eventId Entity key. Not stored as an attribute.
+ * @property {string} runId Owning run. An attribute, because the key is eventId.
+ * @property {number} seq Monotonic integer per run. Index range. Not a float.
+ * @property {EventKind} kind What happened.
+ * @property {number} at Epoch ms. Stored as float. Not a query condition.
+ * @property {string} [stepId] Step this event is about. An attribute, not the key.
+ * @property {number} [stepIdx] Zero-based step index.
+ * @property {string} [journalKey] requestKey (or step-result key) for lookup.
+ * @property {Record<string, unknown>} [span] OTel GenAI attributes.
+ * @property {any} [detail] Small JSON payload for the panel. Not a second log.
+ */
+
+/**
+ * Input for {@link Store.appendEvent}. `seq` is assigned by the store.
+ *
+ * @typedef {object} EventInput
+ * @property {string} runId Owning run.
+ * @property {EventKind} kind Event kind.
+ * @property {number} [at] Epoch ms. Defaults to the store clock.
+ * @property {string} [stepId] Related step.
+ * @property {number} [stepIdx] Zero-based step index.
+ * @property {string} [journalKey] Checkpoint key. Effect requestKey or step-result key.
+ * @property {Record<string, unknown>} [span] OTel GenAI attributes.
+ * @property {any} [detail] Small JSON payload.
  */

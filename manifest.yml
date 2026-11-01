@@ -23,6 +23,8 @@ modules:
         - get-run-status
         - recall-memory
         - record-decision
+        - replay-run
+        - fork-run
       skills:
         - conductor-playbook
     - key: conductor-handoff
@@ -50,6 +52,8 @@ modules:
           - get-run-status
           - recall-memory
           - record-decision
+          - replay-run
+          - fork-run
     - key: conductor-tools
       source:
         dir: prompts/conductor-tools
@@ -163,6 +167,38 @@ modules:
           type: string
           required: false
           description: Jira project key. Defaults to the issue context.
+    - key: replay-run
+      name: Replay run
+      function: replayRun
+      actionVerb: GET
+      description: "Dry-run a saved run against today's Jira. Returns {ok,dryRun,duplicateWrites,steps,effects,lessons}. Uses lessons valid at the run createdAt. Names newer lessons in the diff. Writes nothing."
+      inputs:
+        runId:
+          title: Run id
+          type: string
+          required: true
+          description: Run to replay. Effects already applied are skipped by requestKey.
+    - key: fork-run
+      name: Fork run
+      function: forkRun
+      actionVerb: CREATE
+      description: "Fork a run from one step. Returns {ok,runId,status,forkedFromRunId,copy,rerun}. Re-runs only steps that depend on stepIdx. Optional input edits that step too. Prefix effects are not written again."
+      inputs:
+        runId:
+          title: Run id
+          type: string
+          required: true
+          description: Original run to fork.
+        stepIdx:
+          title: Step index
+          type: integer
+          required: true
+          description: Step to fork from. Zero-based.
+        input:
+          title: New input
+          type: string
+          required: false
+          description: Replacement input for that step. Omit to keep it and re-run only later steps.
   consumer:
     - key: step-worker
       queue: step-queue
@@ -208,6 +244,10 @@ modules:
       handler: index.recallMemory
     - key: recordDecision
       handler: index.recordDecision
+    - key: replayRun
+      handler: index.replayRun
+    - key: forkRun
+      handler: index.forkRun
     - key: stepWorker
       handler: index.stepWorkerHandler
       timeoutSeconds: 900
@@ -253,6 +293,12 @@ app:
           # attribute (4.6.0 briefly used it for a CAS claim).
           summarizeQueued:
             type: boolean
+          forkedFromRunId:
+            type: string
+          forkedFromStepIdx:
+            type: integer
+          forkSeq:
+            type: integer
         indexes:
           - name: by-epic
             partition:
@@ -294,6 +340,8 @@ app:
             type: any
           dependencyContext:
             type: any
+          stallCount:
+            type: integer
         indexes:
           - name: by-run
             partition:
@@ -372,6 +420,37 @@ app:
               - projectKey
             range:
               - createdAt
+      - name: event
+        attributes:
+          runId:
+            type: string
+          seq:
+            type: integer
+          kind:
+            type: string
+          at:
+            type: float
+          stepId:
+            type: string
+          stepIdx:
+            type: integer
+          journalKey:
+            type: string
+          span:
+            type: any
+          detail:
+            type: any
+        indexes:
+          - name: by-run
+            partition:
+              - runId
+            range:
+              - seq
+          - name: by-journal
+            partition:
+              - journalKey
+            range:
+              - seq
 permissions:
   scopes:
     - read:jira-work

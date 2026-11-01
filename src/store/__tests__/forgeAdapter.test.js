@@ -284,7 +284,53 @@ test('updates never write the row key as an attribute (Forge 422 regression)', a
   assert.equal('runId' in sdk.debug.get('run', run.runId), false);
   assert.equal((await store.getRun(run.runId)).status, 'running');
   for (const call of sdk.calls.set) {
-    const keyField = { run: 'runId', step: 'stepId', effect: 'requestKey', memory: 'memId' }[call.entityName];
+    const keyField = {
+      run: 'runId',
+      step: 'stepId',
+      effect: 'requestKey',
+      memory: 'memId',
+      event: 'eventId',
+    }[call.entityName];
     assert.equal(keyField in call.value, false, `${call.entityName} wrote ${keyField}`);
   }
+});
+
+test('flight-recorder append never stores the key and orders on integer seq', async () => {
+  const sdk = createFakeForgeSdk();
+  const clock = createClock();
+  const store = createForgeStore({ sdk, now: clock.now, newId: createIds() });
+  const run = await store.createRun(makeRunInput());
+  clock.advance(5);
+  const first = await store.appendEvent({
+    runId: run.runId,
+    kind: 'plan.created',
+    detail: { goal: 'Ship payment refunds' },
+    span: { 'gen_ai.operation.name': 'invoke_agent' },
+  });
+  clock.advance(5);
+  const second = await store.appendEvent({
+    runId: run.runId,
+    kind: 'effect.written',
+    journalKey: 'abc123',
+    detail: { phase: 'applied' },
+  });
+
+  assert.equal(first.seq, 0);
+  assert.equal(second.seq, 1);
+  assert.equal(first.eventId.includes('#'), true);
+  const stored = sdk.debug.get('event', first.eventId);
+  assert.equal('eventId' in stored, false);
+  assert.equal(stored.runId, run.runId);
+  assert.equal(stored.seq, 0);
+  assert.equal(typeof stored.at, 'number');
+  // The by-run query conditions on integer seq, not the float `at`.
+  const listed = await store.listEventsByRun(run.runId);
+  assert.deepEqual(listed.map((event) => event.kind), ['plan.created', 'effect.written']);
+  const byKey = await store.listEventsByJournalKey('abc123');
+  assert.equal(byKey.length, 1);
+  assert.equal(byKey[0].eventId, second.eventId);
+  const rangeFields = sdk.calls.queries
+    .filter((query) => query.entityName === 'event')
+    .map((query) => query.indexName);
+  assert.ok(rangeFields.every((name) => name === 'by-run' || name === 'by-journal'));
 });

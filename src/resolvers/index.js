@@ -15,7 +15,9 @@ import {
   updateStep,
 } from '../store/index.js';
 import { lessonOp } from '../memory/lessons.js';
-import { issueKeyFrom, loadRun, loadRunsForIssue } from './panelData.js';
+import { forkRun } from '../recorder/fork.js';
+import { replayRun } from '../recorder/replay.js';
+import { issueKeyFrom, exportRunTrace, loadRun, loadRunsForIssue } from './panelData.js';
 
 // Node's CJS interop exposes `{ default, makeResolver }` while the Forge
 // bundler exposes the class itself. Accept both so unit tests and deploy agree.
@@ -25,7 +27,7 @@ const Resolver = typeof resolverModule === 'function'
 
 const resolver = new Resolver();
 
-export { issueKeyFrom, loadRun, loadRunsForIssue } from './panelData.js';
+export { issueKeyFrom, exportRunTrace, loadRun, loadRunsForIssue } from './panelData.js';
 
 resolver.define('getRunsForIssue', async (request) => {
   return loadRunsForIssue(issueKeyFrom(request));
@@ -82,6 +84,52 @@ resolver.define('lessonOp', async (request) => {
     return { ok: false, error: 'lesson op payload is required' };
   }
   return lessonOp(payload);
+});
+
+resolver.define('replayRun', async (request) => {
+  const runId = request?.payload?.runId;
+  if (typeof runId !== 'string' || runId.length === 0) {
+    return { ok: false, error: 'runId is required' };
+  }
+  try {
+    const result = await replayRun(runId);
+    return { ok: true, ...result };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+});
+
+resolver.define('forkRun', async (request) => {
+  const runId = request?.payload?.runId;
+  const stepIdx = request?.payload?.stepIdx;
+  if (typeof runId !== 'string' || runId.length === 0) {
+    return { ok: false, error: 'runId is required' };
+  }
+  try {
+    /** @type {Record<string, unknown>} */
+    const input = { runId, stepIdx };
+    if (request?.payload && Object.prototype.hasOwnProperty.call(request.payload, 'input')) {
+      input.input = request.payload.input;
+    }
+    const result = await forkRun(input);
+    return { ok: true, ...result };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+});
+
+resolver.define('exportRunTrace', async (request) => {
+  const runId = request?.payload?.runId;
+  if (typeof runId !== 'string' || runId.length === 0) {
+    return { ok: false, error: 'runId is required' };
+  }
+  return exportRunTrace(runId);
 });
 
 export const panelResolver = resolver.getDefinitions();

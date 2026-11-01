@@ -9,9 +9,11 @@ import {
   actionHandler,
   dispatchRun as dispatchRunImpl,
   getRunStatus as getRunStatusImpl,
+  forkRun as forkRunImpl,
   planSplit as planSplitImpl,
   recallMemory as recallMemoryImpl,
   recordDecision as recordDecisionImpl,
+  replayRun as replayRunImpl,
 } from './actions/index.js';
 
 // Every Rovo action returns JSON, also on error, and logs entry and failure.
@@ -20,6 +22,8 @@ export const dispatchRun = actionHandler(dispatchRunImpl, 'dispatchRun');
 export const getRunStatus = actionHandler(getRunStatusImpl, 'getRunStatus');
 export const recallMemory = actionHandler(recallMemoryImpl, 'recallMemory');
 export const recordDecision = actionHandler(recordDecisionImpl, 'recordDecision');
+export const replayRun = actionHandler(replayRunImpl, 'replayRun');
+export const forkRun = actionHandler(forkRunImpl, 'forkRun');
 export { devDispatchWebtrigger } from './dev/devDispatch.js';
 export { effectApplierHandler } from './effects/index.js';
 export { panelResolver } from './resolvers/index.js';

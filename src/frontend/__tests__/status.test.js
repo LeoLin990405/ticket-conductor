@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { canRetry, isRunning, lozengeAppearance } from '../status.js';
+import { canRetry, eventAppearance, isRunning, lozengeAppearance } from '../status.js';
 
 test('lozenge appearance covers run, step, and effect statuses', () => {
   assert.equal(lozengeAppearance('running'), 'inprogress');
@@ -10,6 +10,13 @@ test('lozenge appearance covers run, step, and effect statuses', () => {
   assert.equal(lozengeAppearance('failed'), 'removed');
   assert.equal(lozengeAppearance('applied'), 'success');
   assert.equal(lozengeAppearance('mystery'), 'default');
+});
+
+test('flight-recorder markers use a distinct lozenge', () => {
+  assert.equal(eventAppearance('watchdog.self-heal'), 'moved');
+  assert.equal(eventAppearance('replan'), 'new');
+  assert.equal(eventAppearance('step.succeeded'), 'success');
+  assert.equal(eventAppearance('step.failed'), 'removed');
 });
 
 test('retry is offered only for failed and blocked steps', () => {

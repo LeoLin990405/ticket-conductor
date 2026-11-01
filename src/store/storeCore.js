@@ -28,6 +28,7 @@ import {
 import {
   EFFECT_KINDS,
   EFFECT_STATUSES,
+  EVENT_KINDS,
   MAX_VALUE_BYTES,
   MEMORY_SCOPES,
   MEMORY_TYPES,
@@ -40,6 +41,7 @@ const RUN_ENTITY = 'run';
 const STEP_ENTITY = 'step';
 const EFFECT_ENTITY = 'effect';
 const MEMORY_ENTITY = 'memory';
+const EVENT_ENTITY = 'event';
 
 const textEncoder = new TextEncoder();
 
@@ -215,6 +217,13 @@ function validateRunRecord(record) {
   assertString(record.createdBy, 'run.createdBy');
   assertNumber(record.createdAt, 'run.createdAt');
   assertNumber(record.updatedAt, 'run.updatedAt');
+  // Fork linkage is optional. Absent on every run that was not forked.
+  assertString(record.forkedFromRunId, 'run.forkedFromRunId', { optional: true });
+  assertInteger(record.forkedFromStepIdx, 'run.forkedFromStepIdx', {
+    optional: true,
+    min: 0,
+  });
+  assertInteger(record.forkSeq, 'run.forkSeq', { optional: true, min: 0 });
 }
 
 /**
@@ -231,6 +240,9 @@ function validateStepRecord(record) {
   assertNumber(record.createdAt, 'step.createdAt');
   assertString(record.childIssueKey, 'step.childIssueKey', { optional: true });
   assertNumber(record.deadlineAt, 'step.deadlineAt', { optional: true });
+  // Magentic-One stall counter. Integer, so a later compare-and-set would not
+  // need a condition on a float. The watchdog increments it; replay never does.
+  assertInteger(record.stallCount, 'step.stallCount', { optional: true, min: 0 });
 }
 
 /**
@@ -374,6 +386,21 @@ export function createStoreFromBackend(backend, options = {}) {
       createdBy: assertString(source.createdBy, 'run.createdBy'),
       createdAt: timestamp,
       updatedAt: timestamp,
+      // Present only on a fork. Omitted otherwise so existing rows stay unchanged.
+      forkedFromRunId: assertString(
+        source.forkedFromRunId,
+        'run.forkedFromRunId',
+        { optional: true },
+      ),
+      forkedFromStepIdx: assertInteger(
+        source.forkedFromStepIdx,
+        'run.forkedFromStepIdx',
+        { optional: true, min: 0 },
+      ),
+      forkSeq: assertInteger(source.forkSeq, 'run.forkSeq', {
+        optional: true,
+        min: 0,
+      }),
     });
     validateRunRecord(record);
     validateValueSizes(RUN_ENTITY, record);
@@ -451,7 +478,7 @@ export function createStoreFromBackend(backend, options = {}) {
     const merged = applyPatch(
       /** @type {Record<string, unknown>} */ (existing),
       patch,
-      ['runId', 'createdAt'],
+      ['runId', 'createdAt', 'forkedFromRunId', 'forkedFromStepIdx', 'forkSeq'],
       RUN_ENTITY,
     );
     merged.updatedAt = nextTimestamp(existing.updatedAt, clock);
@@ -1021,6 +1048,163 @@ export function createStoreFromBackend(backend, options = {}) {
     });
   }
 
+  /**
+   * Validate one flight-recorder row before it is written. `eventId` is the
+   * key and must not be part of the record; callers never pass it.
+   *
+   * @param {Record<string, unknown>} record
+   * @returns {void}
+   */
+  function validateEventRecord(record) {
+    assertString(record.runId, 'event.runId');
+    assertInteger(record.seq, 'event.seq', { min: 0 });
+    assertEnum(record.kind, 'event.kind', EVENT_KINDS);
+    assertNumber(record.at, 'event.at');
+    assertString(record.stepId, 'event.stepId', { optional: true });
+    assertInteger(record.stepIdx, 'event.stepIdx', { optional: true, min: 0 });
+    assertString(record.journalKey, 'event.journalKey', { optional: true });
+    if (record.span !== undefined) {
+      assertPlainObject(record.span, 'event.span');
+    }
+    if (Object.prototype.hasOwnProperty.call(record, 'eventId')) {
+      throw new StoreValidationError(
+        'event.eventId is the entity key and must not be stored as an attribute',
+      );
+    }
+  }
+
+  /**
+   * Next integer seq for a run. The range query is on `seq` (integer), never
+   * on the float timestamp `at`. A lost race retries with putIfAbsent.
+   *
+   * @param {string} runId
+   * @returns {Promise<number>}
+   */
+  async function nextEventSeq(runId) {
+    const newest = await backend.query(EVENT_ENTITY, 'by-run', {
+      partition: [runId],
+      range: { op: 'gte', value: 0 },
+      direction: 'DESC',
+      limit: 1,
+    });
+    if (newest.length === 0) {
+      return 0;
+    }
+    return Number(newest[0].record.seq) + 1;
+  }
+
+  /**
+   * Append one flight-recorder event. The row is never updated afterwards.
+   *
+   * The entity key is `${runId}#${seq}`. That string is not an attribute.
+   * `runId` is stored as an attribute because the by-run index partitions on
+   * it; it is not the key. Writing the key field name (`eventId`) would be an
+   * undeclared attribute and Forge would reject the write with a bare 422.
+   *
+   * @param {import('./types.js').EventInput} input
+   * @returns {Promise<import('./types.js').FlightEvent>}
+   */
+  async function appendEvent(input) {
+    const source = assertPlainObject(input, 'appendEvent input');
+    const runId = assertString(source.runId, 'event.runId');
+    const kind = assertEnum(source.kind, 'event.kind', EVENT_KINDS);
+    const at =
+      source.at === undefined
+        ? clock()
+        : assertNumber(source.at, 'event.at');
+
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const seq = (await nextEventSeq(runId)) + attempt;
+      const record = cleanRecord({
+        runId,
+        seq,
+        kind,
+        at,
+        stepId: assertString(source.stepId, 'event.stepId', { optional: true }),
+        stepIdx: assertInteger(source.stepIdx, 'event.stepIdx', {
+          optional: true,
+          min: 0,
+        }),
+        journalKey: assertString(source.journalKey, 'event.journalKey', {
+          optional: true,
+        }),
+        span: source.span,
+        detail: source.detail,
+      });
+      validateEventRecord(record);
+      validateValueSizes(EVENT_ENTITY, record);
+      // Pad seq so the key sorts the same way the integer index does. The
+      // key regex allows `#`. putIfAbsent makes a duplicate seq a retry,
+      // not a second row.
+      const eventId = `${runId}#${String(seq).padStart(8, '0')}`;
+      const wrote = await backend.putIfAbsent(EVENT_ENTITY, eventId, record);
+      if (wrote) {
+        return /** @type {import('./types.js').FlightEvent} */ ({
+          eventId,
+          ...record,
+        });
+      }
+    }
+    throw new StoreError(
+      `Could not append an event for run ${runId}`,
+      'EVENT_APPEND_CONFLICT',
+    );
+  }
+
+  /**
+   * Events for one run, oldest seq first. The panel scrubs this list.
+   *
+   * @param {string} runId
+   * @param {import('./types.js').ListOptions} [listOptions]
+   * @returns {Promise<import('./types.js').FlightEvent[]>}
+   */
+  async function listEventsByRun(runId, listOptions) {
+    assertString(runId, 'runId');
+    const limit = readLimit(listOptions, 'listEventsByRun');
+    if (limit === 0) {
+      return [];
+    }
+    const rows = await backend.query(EVENT_ENTITY, 'by-run', {
+      partition: [runId],
+      range: { op: 'gte', value: 0 },
+      direction: 'ASC',
+      limit,
+    });
+    return rows.map(
+      (row) => /** @type {import('./types.js').FlightEvent} */ (
+        withId('eventId', row)
+      ),
+    );
+  }
+
+  /**
+   * Journal lookup by requestKey (or step-result key). Replay and fork use
+   * this instead of writing the same Jira effect again. The range is `seq`
+   * (integer), not the float `at`.
+   *
+   * @param {string} journalKey
+   * @param {import('./types.js').ListOptions} [listOptions]
+   * @returns {Promise<import('./types.js').FlightEvent[]>}
+   */
+  async function listEventsByJournalKey(journalKey, listOptions) {
+    assertString(journalKey, 'journalKey');
+    const limit = readLimit(listOptions, 'listEventsByJournalKey');
+    if (limit === 0) {
+      return [];
+    }
+    const rows = await backend.query(EVENT_ENTITY, 'by-journal', {
+      partition: [journalKey],
+      range: { op: 'gte', value: 0 },
+      direction: 'ASC',
+      limit,
+    });
+    return rows.map(
+      (row) => /** @type {import('./types.js').FlightEvent} */ (
+        withId('eventId', row)
+      ),
+    );
+  }
+
   return {
     createRun,
     getRun,
@@ -1040,5 +1224,8 @@ export function createStoreFromBackend(backend, options = {}) {
     addMemory,
     listMemoriesByProject,
     supersedeMemory,
+    appendEvent,
+    listEventsByRun,
+    listEventsByJournalKey,
   };
 }

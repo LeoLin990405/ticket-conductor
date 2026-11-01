@@ -21,6 +21,7 @@
  * @module effects/applier
  */
 
+import { recordEvent } from '../recorder/log.js';
 import { getStore } from '../store/index.js';
 import { EffectValidationError } from './errors.js';
 import { applyJiraEffect } from './jira.js';
@@ -525,6 +526,29 @@ export function createEffectApplier(deps = {}) {
           throw error;
         }
         await recordChildIssueKey(store, applied, result, logger);
+        if (typeof applied.runId === 'string' && applied.runId.length > 0) {
+          let stepIdx;
+          if (typeof applied.stepId === 'string' && typeof store.getStep === 'function') {
+            const owner = await store.getStep(applied.stepId);
+            if (Number.isInteger(owner?.idx)) {
+              stepIdx = owner.idx;
+            }
+          }
+          await recordEvent(store, {
+            runId: applied.runId,
+            kind: 'effect.written',
+            stepId: applied.stepId,
+            stepIdx,
+            journalKey: applied.requestKey,
+            detail: {
+              phase: 'applied',
+              kind: applied.kind,
+              requestKey: applied.requestKey,
+              status: 'applied',
+              result: applied.result,
+            },
+          });
+        }
         return applied;
       } catch (error) {
         const queue = await resolveQueue(deps);

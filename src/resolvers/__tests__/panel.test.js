@@ -45,6 +45,8 @@ test('loadRunsForIssue and loadRun return the epic run, steps, and effects', asy
 
     const detail = await loadRun(run.runId);
     assert.equal(detail.steps.length, 1);
+    assert.deepEqual(detail.events, []);
+    assert.deepEqual(detail.timeline, []);
     assert.equal(detail.effects.length, 1);
     assert.equal(detail.effects[0].kind, 'comment');
     assert.equal(detail.memories[0].memType, 'decision');

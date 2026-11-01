@@ -54,4 +54,8 @@ If the live titles differ from [demo/seed.json](../demo/seed.json) `planSteps`, 
 
 The five design goals, in order: the ask, a confirmed plan that then creates children, parallel steps on the panel, one stuck step retried and one duplicate `requestKey` applied once, then the Epic memory and a recall on the related Epic.
 
-The Best Agents beat is on screen when the reply stays inside the five actions and the workers show up as step rows, not as other agents.
+The Best Agents beat is on screen when the reply stays inside the allowlisted actions and the workers show up as step rows, not as other agents.
+
+## Flight recorder beat
+
+The narration above is the 3-minute plan-and-run cut. A second cut, still under 5 minutes, scrubs the flight recorder, replays the run against today's Jira, and forks from a step. The script and the LangGraph / Temporal / DBOS credit are in [flight-recorder.md](flight-recorder.md). Replay writes nothing. Fork re-runs only the downstream steps.

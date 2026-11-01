@@ -25,6 +25,7 @@
  * @module effects
  */
 
+import { recordEvent } from '../recorder/log.js';
 import { getStore as getDefaultStore } from '../store/index.js';
 import { EFFECT_KINDS } from '../store/types.js';
 import { createEffectApplier } from './applier.js';
@@ -279,6 +280,31 @@ export async function enqueueEffect(input, options = {}) {
     // Only the insert pushes. A duplicate enqueue therefore cannot create a
     // second delivery, and an applied effect is already terminal.
     await pushEffectEvent(queue, buildEffectEvent(requestKey));
+    // Journal the effect under its requestKey as soon as the row exists.
+    // Replay looks this key up and will not write it to Jira again once the
+    // applier has recorded phase `applied`.
+    if (typeof input.runId === 'string' && input.runId.length > 0) {
+      let stepIdx;
+      if (typeof input.stepId === 'string' && input.stepId.length > 0 && typeof store.getStep === 'function') {
+        const owner = await store.getStep(input.stepId);
+        if (Number.isInteger(owner?.idx)) {
+          stepIdx = owner.idx;
+        }
+      }
+      await recordEvent(store, {
+        runId: input.runId,
+        kind: 'effect.written',
+        stepId: typeof input.stepId === 'string' ? input.stepId : undefined,
+        stepIdx,
+        journalKey: requestKey,
+        detail: {
+          phase: 'stored',
+          kind,
+          requestKey,
+          status: 'pending',
+        },
+      });
+    }
   }
 
   return { requestKey, created };

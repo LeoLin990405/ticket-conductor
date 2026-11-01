@@ -37,10 +37,11 @@ function entityBlocks() {
   return blocks;
 }
 
-test('entities.manifest.yml declares exactly the four WP1 entities', () => {
+test('entities.manifest.yml declares the WP1 entities plus the flight recorder', () => {
   const blocks = entityBlocks();
   assert.deepEqual(Object.keys(blocks).sort(), [
     'effect',
+    'event',
     'memory',
     'run',
     'step',
@@ -81,6 +82,22 @@ test('effect entity uses its key for requestKey and has status/run indexes', () 
   assert.match(block, /^ {10}- name: by-run$/m);
   assert.doesNotMatch(block, /^ {10}requestKey:/m);
   assert.match(block, /^ {10}payload:\n {12}type: any$/m);
+});
+
+test('event entity orders on integer seq and does not store its key', () => {
+  const block = entityBlocks().event;
+  assert.match(block, /^ {10}seq:\n {12}type: integer$/m);
+  assert.match(block, /^ {10}at:\n {12}type: float$/m);
+  assert.doesNotMatch(block, /^ {10}eventId:/m);
+  assert.match(
+    block,
+    /name: by-run\n {12}partition:\n {14}- runId\n {12}range:\n {14}- seq/,
+  );
+  assert.match(
+    block,
+    /name: by-journal\n {12}partition:\n {14}- journalKey\n {12}range:\n {14}- seq/,
+  );
+  assert.doesNotMatch(block, /range:\n {14}- at/);
 });
 
 test('memory entity stores the category as memType, not type', () => {

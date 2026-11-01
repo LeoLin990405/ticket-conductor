@@ -84,6 +84,9 @@ const KEY_FIELDS = {
   step: 'stepId',
   effect: 'requestKey',
   memory: 'memId',
+  // The event key is `${runId}#${seq}`, not a field named eventId. Stripping
+  // `eventId` means a caller cannot sneak the key into the value (Forge 422).
+  event: 'eventId',
 };
 
 function toStoredRecord(record, entityName) {

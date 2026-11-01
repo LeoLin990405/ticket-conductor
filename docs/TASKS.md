@@ -293,3 +293,21 @@ The Run panel adds **Recall** (citations for this plan) and **Lessons** (accept,
 ### Acceptance criteria
 
 `npm test` covers: run 1 failure records a proposed lesson; run 2 is unchanged until accept; after accept the plan starts with check-deps, later steps depend on it, and the plan card cites the lesson id; reject stops that; edit/downvote keep the old row; `lessonsAt` / `recall({asOf})` return the version that held then; global lessons are recalled and rank under a project lesson; recall honours the byte budget; a summarize lesson is proposed once. The Run panel keeps the dependency graph on the Run tab beside Recall and Lessons.
+
+## Flight recorder (replay / fork)
+
+Added after the WP1–WP9 split. It extends the store and the supervisor's Rovo actions. It does not add tools to `rovo:mcp` or `conductor-tools`. The write-up is [docs/flight-recorder.md](flight-recorder.md).
+
+```js
+appendEvent({runId, kind, stepId?, stepIdx?, journalKey?, span?, detail?, at?}) -> Event
+listEventsByRun(runId) -> Event[]                  // seq ascending; range is integer seq, not float `at`
+listEventsByJournalKey(journalKey) -> Event[]      // effect requestKey or step-result key
+replayRun(runId) -> {ok, dryRun: true, duplicateWrites: 0, steps, effects, lessons, summary}
+forkRun({runId, stepIdx, input?}) -> {ok, runId, forkedFromRunId, copy, rerun, edited}
+```
+
+`stepResultKey({runId, stepId, attempt})` is sha256 of `runId|stepId|step-result|attempt`. Effect rows keep `requestKeyFor`. Replay and fork treat an applied effect, or a journal event with `detail.phase === 'applied'`, as a skip. The event entity key is `${runId}#${seq}` and is not stored as an attribute. `step.stallCount` reaches 2 and the watchdog appends kind `replan` without a Jira write. Rovo actions: `replay-run` (GET), `fork-run` (CREATE). Descriptions stay within 255 characters and success payloads include `ok: true`.
+
+Replay calls `lessonsAt({projectKey, asOf: run.createdAt, query: goal})` and the same read at now. Lessons whose `validFrom`/`validTo` window contains the run's `createdAt` are the ones that held then. The diff lists newer accepted lessons and the plan change they would make (a leading `check-deps`, or a citation on the existing one). Replay does not call the model and does not write.
+
+Fork's rerun set is the transitive `dependsOn` dependents of step N (WP10). An empty `dependsOn` means the step starts with the run, not "every later index".

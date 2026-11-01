@@ -51,6 +51,8 @@ modules:
         - get-run-status
         - recall-memory
         - record-decision
+        - replay-run
+        - fork-run
       skills:
         - conductor-playbook
     - key: conductor-handoff
@@ -78,6 +80,8 @@ modules:
           - get-run-status
           - recall-memory
           - record-decision
+          - replay-run
+          - fork-run
     - key: conductor-tools
       source:
         dir: prompts/conductor-tools

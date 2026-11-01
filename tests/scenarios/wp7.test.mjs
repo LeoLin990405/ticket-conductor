@@ -21,6 +21,8 @@ const ACTION_KEYS = [
   'get-run-status',
   'recall-memory',
   'record-decision',
+  'replay-run',
+  'fork-run',
 ];
 
 const PLAN_WORKER_TYPES = ['research', 'draft-spec', 'check-deps'];
@@ -218,7 +220,7 @@ test('demo/seed.json parses and describes the Payments demo', () => {
   }
 });
 
-test('router prompt stays inside the five actions and does not name the skill', () => {
+test('router prompt stays inside the allowlisted actions and does not name the skill', () => {
   const prompt = read('prompts/router.md');
   for (const key of ACTION_KEYS) {
     assert.ok(prompt.includes(key), key);
