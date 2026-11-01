@@ -50,6 +50,14 @@ export async function devDispatchWebtrigger(request) {
       const { listLessons } = await import('../memory/lessons.js');
       return reply(200, { lessons: await listLessons(body.listLessons) });
     }
+    if (typeof body.replayRun === 'string') {
+      const { replayRun } = await import('../recorder/replay.js');
+      return reply(200, await replayRun(body.replayRun));
+    }
+    if (body.forkRun && typeof body.forkRun === 'object') {
+      const { forkRun } = await import('../recorder/fork.js');
+      return reply(200, await forkRun(body.forkRun));
+    }
     if (body.kvsProbe === true) {
       const { runKvsProbe } = await import('./kvsProbe.js');
       return reply(200, await runKvsProbe());
