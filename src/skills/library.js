@@ -38,6 +38,7 @@ import { fileURLToPath } from 'node:url';
 
 import { SkillContractError, SkillLibraryError } from './errors.js';
 import { splitFrontmatter } from './frontmatter.js';
+import { EMBEDDED_SKILL_FILES } from './packs.generated.js';
 
 /** Skill names match worker type names: lowercase, digits, single hyphens. */
 const SKILL_NAME = /^[a-z0-9][a-z0-9-]*$/;
@@ -189,16 +190,19 @@ export function parseSkillFile(fileName, text) {
  * @returns {import('./types.js').SkillPack[]}
  */
 export function loadAllSkills(root = skillRoot()) {
-  if (!existsSync(root)) {
+  // The Forge bundle does not ship skills/. Fall back to the packs embedded at
+  // build time when the default root is missing (an explicit root stays strict).
+  const embedded = !existsSync(root) && root === defaultSkillRoot();
+  if (!existsSync(root) && !embedded) {
     return [];
   }
-  const fileNames = readdirSync(root)
+  const fileNames = (embedded ? Object.keys(EMBEDDED_SKILL_FILES) : readdirSync(root))
     .filter((name) => name.endsWith('.md') && !name.startsWith('.') && !name.startsWith('_'))
     .sort();
   /** @type {Map<string, import('./types.js').SkillPack>} */
   const byName = new Map();
   for (const fileName of fileNames) {
-    const text = readFileSync(join(root, fileName), 'utf8');
+    const text = embedded ? EMBEDDED_SKILL_FILES[fileName] : readFileSync(join(root, fileName), 'utf8');
     const pack = parseSkillFile(fileName, text);
     if (byName.has(pack.name)) {
       throw new SkillLibraryError(
