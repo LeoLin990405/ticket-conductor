@@ -1,0 +1,62 @@
+# Snippet for WP9. This file is not the app manifest, and Forge does not load it.
+# Merge these keys into the root manifest.yml. Do not paste this file raw
+# under an existing `modules:` or `resources:` key.
+#
+# Retire the hello-codegeist agent (`hello-codegeist-hello-world-agent` and
+# its fetch-comments / add-comment actions) in that same integration.
+# Keep the app id:
+#   ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd
+#
+# Action modules stay in WP5's src/actions/actions.manifest.yml.
+# plan-split's plan input is `stepsJson` (string). There is no `steps` array
+# input: action input types are boolean, integer, number, and string only.
+# The handler is planSplit. It JSON.parses stepsJson into
+# steps[{title, workerType, input}].
+#
+# get-run-status and recall-memory use actionVerb GET.
+# dispatch-run and record-decision use UPDATE or CREATE.
+# plan-split creates a run, so CREATE fits a chat agent. An automation rule
+# will not invoke CREATE or UPDATE.
+#
+# The prompt file must not tell the agent to call the skill by name.
+# The skill description is what makes the procedure available.
+# Conversation starters stay on the agent. They are copied from prompts/router.md.
+#
+# Do not add llm, permissions.external, a dynamic web trigger, rovo:mcp,
+# rovo:agentConnector, or a sql module. Workers are the step-worker and
+# effect-applier consumers, each with timeoutSeconds 900. That wiring is WP9's.
+
+resources:
+  - key: conductor-prompts
+    path: prompts
+
+modules:
+  rovo:agent:
+    - key: conductor-router
+      name: Ticket Conductor
+      description: Plans a Jira Epic into steps, then runs the plan you confirm.
+      prompt: resource:conductor-prompts;router.md
+      conversationStarters:
+        - Plan and run this Epic
+        - Show the status of this run
+        - What did we decide last time?
+        - Remember this decision for the project
+      actions:
+        - plan-split
+        - dispatch-run
+        - get-run-status
+        - recall-memory
+        - record-decision
+      skills:
+        - conductor-playbook
+  rovo:skill:
+    - key: conductor-playbook
+      source:
+        dir: prompts/conductor-playbook
+      dependencies:
+        tools:
+          - plan-split
+          - dispatch-run
+          - get-run-status
+          - recall-memory
+          - record-decision
