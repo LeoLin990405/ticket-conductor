@@ -1,0 +1,703 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test from 'node:test';
+
+import { createMemoryStore, resetStore, setStore } from '../../store/index.js';
+import {
+  buildEffectEvent,
+  configureEffects,
+  createForgeQueue,
+  effectApplierHandler,
+  enqueueEffect,
+  requestKeyFor,
+  resetEffectDependencies,
+  retryDelaySeconds,
+  MAX_EFFECT_TRIES,
+} from '../index.js';
+
+/**
+ * Deterministic clock and ids so applied timestamps and child keys are easy to
+ * assert without depending on wall time.
+ *
+ * @param {number} [start]
+ */
+function createClock(start = 1_700_000_000_000) {
+  let current = start;
+  return {
+    now: () => current,
+    advance(ms) {
+      current += ms;
+      return current;
+    },
+    get current() {
+      return current;
+    },
+  };
+}
+
+/** @param {string} [prefix] */
+function createIds(prefix = 'id') {
+  let sequence = 0;
+  return () => `${prefix}-${++sequence}`;
+}
+
+/**
+ * A queue fake matching the Forge `Queue.push(event)` surface.
+ */
+function createFakeQueue() {
+  /** @type {Array<{body: {requestKey: string}, delayInSeconds?: number}>} */
+  const events = [];
+  return {
+    events,
+    async push(event) {
+      events.push(JSON.parse(JSON.stringify(event)));
+      return { jobId: `job-${events.length}` };
+    },
+  };
+}
+
+/**
+ * Build a Jira request fake. `handler(path, init, callNumber)` returns either a
+ * fetch Response or a plain object (treated as a successful JSON body).
+ *
+ * @param {(path: string, init: object, callNumber: number) => any} handler
+ */
+function createFakeJira(handler) {
+  /** @type {Array<{path: string, method: string, body: any}>} */
+  const calls = [];
+  return {
+    calls,
+    requestJira: async (path, init = {}) => {
+      const call = {
+        path,
+        method: init.method ?? 'GET',
+        body: init.body ? JSON.parse(init.body) : undefined,
+      };
+      calls.push(call);
+      return handler(path, init, calls.length);
+    },
+  };
+}
+
+/** @param {any} body @param {number} [status] */
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+/**
+ * Install a fresh memory store plus fake queue/Jira for one test.
+ *
+ * @param {{requestJira?: Function, queue?: object}} [deps]
+ */
+function setup(deps = {}) {
+  const clock = createClock();
+  const store = createMemoryStore({ now: clock.now, newId: createIds() });
+  setStore(store);
+  configureEffects({
+    requestJira: deps.requestJira,
+    queue: deps.queue,
+    logger: null,
+  });
+  return { clock, store };
+}
+
+function teardown() {
+  resetEffectDependencies();
+  resetStore();
+}
+
+/**
+ * @param {any} store
+ * @returns {Promise<{runId: string, stepId: string}>}
+ */
+async function seedStep(store) {
+  const run = await store.createRun({
+    epicKey: 'TC-1',
+    projectKey: 'TC',
+    goal: 'Ship payment refunds',
+    createdBy: 'account-1',
+  });
+  const [step] = await store.createSteps(run.runId, [
+    { title: 'Create child issue', workerType: 'research' },
+  ]);
+  return { runId: run.runId, stepId: step.stepId };
+}
+
+test('requestKeyFor matches the documented sha256 pipe format', () => {
+  const expected = createHash('sha256')
+    .update('run-1|step-1|createIssue|child-issue', 'utf8')
+    .digest('hex');
+  assert.equal(
+    requestKeyFor({
+      runId: 'run-1',
+      stepId: 'step-1',
+      kind: 'createIssue',
+      discriminator: 'child-issue',
+    }),
+    expected,
+  );
+  assert.match(expected, /^[0-9a-f]{64}$/);
+});
+
+test('requestKeyFor is stable across field order and object discriminator order', () => {
+  const first = requestKeyFor({
+    runId: 'run-1',
+    stepId: 'step-1',
+    kind: 'comment',
+    discriminator: { b: 2, a: 1 },
+  });
+  const second = requestKeyFor({
+    runId: 'run-1',
+    stepId: 'step-1',
+    kind: 'comment',
+    discriminator: { a: 1, b: 2 },
+  });
+  assert.equal(first, second);
+
+  const changed = requestKeyFor({
+    runId: 'run-1',
+    stepId: 'step-2',
+    kind: 'comment',
+    discriminator: { a: 1, b: 2 },
+  });
+  assert.notEqual(first, changed);
+});
+
+test('requestKeyFor omits an absent step id with an empty segment', () => {
+  const expected = createHash('sha256')
+    .update('run-1||comment|memory', 'utf8')
+    .digest('hex');
+  assert.equal(
+    requestKeyFor({
+      runId: 'run-1',
+      kind: 'comment',
+      discriminator: 'memory',
+    }),
+    expected,
+  );
+});
+
+test('requestKeyFor rejects missing fields and unknown kinds', () => {
+  assert.throws(() => requestKeyFor({ stepId: 's', kind: 'comment' }), {
+    name: 'EffectValidationError',
+  });
+  assert.throws(
+    () => requestKeyFor({ runId: 'r', stepId: 's', kind: 'deleteIssue' }),
+    { name: 'EffectValidationError' },
+  );
+});
+
+test('duplicate enqueue creates one effect, one queue message, and one Jira mutation', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ key: 'TC-2' }));
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    const input = {
+      runId,
+      stepId,
+      kind: 'createIssue',
+      payload: {
+        projectKey: 'TC',
+        parentKey: 'TC-1',
+        summary: 'Child issue',
+        description: 'Created by Ticket Conductor',
+        issueType: 'Sub-task',
+      },
+      discriminator: 'child-issue',
+    };
+
+    const results = await Promise.all([
+      enqueueEffect(input),
+      enqueueEffect(input),
+    ]);
+    assert.deepEqual(
+      results.map((result) => result.created).sort(),
+      [false, true],
+    );
+    assert.equal(results[0].requestKey, results[1].requestKey);
+    assert.equal(queue.events.length, 1);
+    assert.equal(queue.events[0].body.requestKey, results[0].requestKey);
+
+    // At-least-once delivery: the same queue message is processed twice.
+    const first = await effectApplierHandler(queue.events[0]);
+    const duplicate = await effectApplierHandler(queue.events[0]);
+
+    assert.equal(jira.calls.length, 1);
+    assert.equal(first.status, 'applied');
+    assert.equal(duplicate.status, 'applied');
+    assert.deepEqual(first.result, { issueKey: 'TC-2' });
+    assert.equal(first.tries, 1);
+
+    const storedStep = await store.getStep(stepId);
+    assert.equal(storedStep.childIssueKey, 'TC-2');
+    assert.equal(storedStep.status, 'queued');
+  } finally {
+    teardown();
+  }
+});
+
+test('duplicate enqueue with a changed payload keeps the original effect', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ key: 'TC-2' }));
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    const base = {
+      runId,
+      stepId,
+      kind: 'createIssue',
+      discriminator: 'child-issue',
+    };
+    const first = await enqueueEffect({
+      ...base,
+      payload: {
+        projectKey: 'TC',
+        parentKey: 'TC-1',
+        summary: 'Original summary',
+        issueType: 'Sub-task',
+      },
+    });
+    const second = await enqueueEffect({
+      ...base,
+      payload: {
+        projectKey: 'TC',
+        parentKey: 'TC-1',
+        summary: 'Changed summary must not win',
+        issueType: 'Sub-task',
+      },
+    });
+
+    assert.equal(first.created, true);
+    assert.equal(second.created, false);
+    assert.equal(queue.events.length, 1);
+
+    await effectApplierHandler(queue.events[0]);
+    assert.equal(jira.calls.length, 1);
+    assert.equal(jira.calls[0].body.fields.summary, 'Original summary');
+  } finally {
+    teardown();
+  }
+});
+
+test('createIssue sends project, parent, ADF description, and issue type', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ key: 'TC-7' }));
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'createIssue',
+      payload: {
+        projectKey: 'TC',
+        parentKey: 'TC-1',
+        summary: 'Draft the refund spec',
+        description: 'Plain text description',
+        issueType: 'Sub-task',
+      },
+      discriminator: 'child-issue',
+    });
+
+    await effectApplierHandler(queue.events[0]);
+
+    assert.equal(jira.calls.length, 1);
+    assert.equal(jira.calls[0].method, 'POST');
+    assert.equal(jira.calls[0].path, '/rest/api/3/issue');
+    assert.deepEqual(jira.calls[0].body.fields.project, { key: 'TC' });
+    assert.deepEqual(jira.calls[0].body.fields.parent, { key: 'TC-1' });
+    assert.deepEqual(jira.calls[0].body.fields.issuetype, {
+      name: 'Sub-task',
+    });
+    assert.equal(jira.calls[0].body.fields.summary, 'Draft the refund spec');
+    assert.equal(
+      jira.calls[0].body.fields.description.content[0].content[0].text,
+      'Plain text description',
+    );
+  } finally {
+    teardown();
+  }
+});
+
+test('comment applies bodyText as ADF and stores the comment id', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ id: 10001 }));
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    const { requestKey } = await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'comment',
+      payload: { issueKey: 'TC-2', bodyText: 'Research finished.' },
+      discriminator: 'result-comment',
+    });
+
+    const effect = await effectApplierHandler(queue.events[0]);
+
+    assert.equal(jira.calls.length, 1);
+    assert.equal(
+      jira.calls[0].path,
+      '/rest/api/3/issue/TC-2/comment',
+    );
+    assert.equal(
+      jira.calls[0].body.body.content[0].content[0].text,
+      'Research finished.',
+    );
+    assert.equal(effect.status, 'applied');
+    assert.deepEqual(effect.result, { commentId: '10001' });
+    assert.equal(effect.appliedAt, effect.updatedAt);
+    assert.equal((await store.getEffect(requestKey)).status, 'applied');
+  } finally {
+    teardown();
+  }
+});
+
+test('comment accepts a complete ADF body', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ id: 10002 }));
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    const bodyAdf = {
+      type: 'doc',
+      version: 1,
+      content: [
+        {
+          type: 'paragraph',
+          content: [{ type: 'text', text: 'hello', marks: [{ type: 'strong' }] }],
+        },
+      ],
+    };
+    await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'comment',
+      payload: { issueKey: 'TC-2', bodyAdf },
+      discriminator: 'adf-comment',
+    });
+
+    await effectApplierHandler(queue.events[0]);
+    assert.deepEqual(jira.calls[0].body.body, bodyAdf);
+  } finally {
+    teardown();
+  }
+});
+
+test('transition resolves the workflow id by destination status name', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira((path, init) => {
+    if (init.method === 'GET') {
+      return jsonResponse({
+        transitions: [
+          { id: '11', name: 'Start progress', to: { name: 'In Progress' } },
+          { id: '31', name: 'Done', to: { name: 'Done' } },
+        ],
+      });
+    }
+    return new Response(null, { status: 204 });
+  });
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'transition',
+      payload: { issueKey: 'TC-2', toStatusName: 'done' },
+      discriminator: 'transition-done',
+    });
+
+    const effect = await effectApplierHandler(queue.events[0]);
+
+    assert.equal(jira.calls.length, 2);
+    assert.equal(jira.calls[0].method, 'GET');
+    assert.equal(
+      jira.calls[0].path,
+      '/rest/api/3/issue/TC-2/transitions',
+    );
+    assert.equal(jira.calls[1].method, 'POST');
+    assert.deepEqual(jira.calls[1].body, { transition: { id: '31' } });
+    assert.deepEqual(effect.result, { transitionId: '31' });
+    assert.equal(effect.status, 'applied');
+  } finally {
+    teardown();
+  }
+});
+
+test('a retryable Jira failure re-pushes with delay and then succeeds', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira((path, init, callNumber) =>
+    callNumber === 1
+      ? jsonResponse({ errorMessages: ['boom'] }, 500)
+      : jsonResponse({ id: 10003 }),
+  );
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    const { requestKey } = await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'comment',
+      payload: { issueKey: 'TC-2', bodyText: 'retryable' },
+      discriminator: 'retry-comment',
+    });
+
+    const retrying = await effectApplierHandler(queue.events[0]);
+    assert.equal(retrying.status, 'retrying');
+    assert.equal(retrying.tries, 1);
+    assert.equal(queue.events.length, 2);
+    assert.deepEqual(queue.events[1], {
+      body: { requestKey },
+      delayInSeconds: 5,
+    });
+
+    const applied = await effectApplierHandler(queue.events[1]);
+    assert.equal(applied.status, 'applied');
+    assert.equal(applied.tries, 2);
+    assert.deepEqual(applied.result, { commentId: '10003' });
+    assert.equal(jira.calls.length, 2);
+    assert.equal((await store.getStep(stepId)).status, 'queued');
+    // No third push: the retry succeeded.
+    assert.equal(queue.events.length, 2);
+  } finally {
+    teardown();
+  }
+});
+
+test('five failed tries mark the effect failed, block its step, and stop retrying', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() =>
+    jsonResponse({ errorMessages: ['permanent boom'] }, 500),
+  );
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    const { requestKey } = await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'comment',
+      payload: { issueKey: 'TC-2', bodyText: 'always fails' },
+      discriminator: 'terminal-comment',
+    });
+    assert.equal(queue.events.length, 1);
+
+    let effect;
+    for (let attempt = 1; attempt <= MAX_EFFECT_TRIES; attempt += 1) {
+      // Use the latest delivered message. For attempts 1–4 the handler pushes
+      // exactly one new message with the retry.
+      effect = await effectApplierHandler(queue.events[queue.events.length - 1]);
+      assert.equal(effect.tries, attempt);
+      if (attempt < MAX_EFFECT_TRIES) {
+        assert.equal(effect.status, 'retrying');
+        assert.equal(
+          queue.events[queue.events.length - 1].delayInSeconds,
+          retryDelaySeconds(attempt),
+        );
+      }
+    }
+
+    assert.equal(effect.status, 'failed');
+    assert.equal(effect.tries, MAX_EFFECT_TRIES);
+    // Initial message + four retry messages; the fifth failure is terminal.
+    assert.equal(queue.events.length, MAX_EFFECT_TRIES);
+    assert.equal(jira.calls.length, MAX_EFFECT_TRIES);
+
+    const step = await store.getStep(stepId);
+    assert.equal(step.status, 'blocked');
+    assert.equal(step.error.name, 'EffectApplyError');
+    assert.equal(step.error.status, 500);
+    assert.match(step.error.message, /status 500/);
+
+    // A late duplicate delivery is a no-op.
+    const late = await effectApplierHandler(queue.events[0]);
+    assert.equal(late.status, 'failed');
+    assert.equal(jira.calls.length, MAX_EFFECT_TRIES);
+    assert.equal((await store.getEffect(requestKey)).status, 'failed');
+  } finally {
+    teardown();
+  }
+});
+
+test('an applied effect is never re-applied after a duplicate queue event', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ key: 'TC-3' }));
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'createIssue',
+      payload: {
+        projectKey: 'TC',
+        parentKey: 'TC-1',
+        summary: 'Once only',
+        issueType: 'Sub-task',
+      },
+      discriminator: 'child-issue',
+    });
+
+    await effectApplierHandler(queue.events[0]);
+    await effectApplierHandler(queue.events[0]);
+    await effectApplierHandler(queue.events[0]);
+
+    assert.equal(jira.calls.length, 1);
+  } finally {
+    teardown();
+  }
+});
+
+test('concurrent duplicate deliveries invoke Jira once', async () => {
+  const queue = createFakeQueue();
+  let jiraCalls = 0;
+  const jira = createFakeJira(() => {
+    jiraCalls += 1;
+    return jsonResponse({ id: 10004 });
+  });
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'comment',
+      payload: { issueKey: 'TC-2', bodyText: 'concurrent duplicate' },
+      discriminator: 'concurrent-comment',
+    });
+
+    const results = await Promise.all([
+      effectApplierHandler(queue.events[0]),
+      effectApplierHandler(queue.events[0]),
+      effectApplierHandler({ body: queue.events[0].body }),
+    ]);
+    assert.equal(jiraCalls, 1);
+    for (const result of results) {
+      assert.equal(result.status, 'applied');
+    }
+  } finally {
+    teardown();
+  }
+});
+
+test('a missing effect is ignored instead of failing the consumer', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ id: 1 }));
+  setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const result = await effectApplierHandler({
+      body: { requestKey: 'does-not-exist' },
+    });
+    assert.equal(result, null);
+    assert.equal(jira.calls.length, 0);
+  } finally {
+    teardown();
+  }
+});
+
+test('malformed events and payloads fail before writing anything', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ id: 1 }));
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    await assert.rejects(effectApplierHandler({ body: {} }), {
+      name: 'EffectValidationError',
+    });
+    await assert.rejects(effectApplierHandler(null), {
+      name: 'EffectValidationError',
+    });
+
+    const { runId, stepId } = await seedStep(store);
+    await assert.rejects(
+      enqueueEffect({
+        runId,
+        stepId,
+        kind: 'comment',
+        payload: { issueKey: 'TC-2' },
+        discriminator: 'missing-body',
+      }),
+      { name: 'EffectValidationError' },
+    );
+    assert.equal(queue.events.length, 0);
+    assert.deepEqual(await store.listEffectsByStatus('pending'), []);
+  } finally {
+    teardown();
+  }
+});
+
+test('effects can be injected per call without configureEffects', async () => {
+  const store = createMemoryStore();
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ id: 20001 }));
+  const { runId, stepId } = await seedStep(store);
+
+  const { requestKey } = await enqueueEffect(
+    {
+      runId,
+      stepId,
+      kind: 'comment',
+      payload: { issueKey: 'TC-2', bodyText: 'per-call deps' },
+      discriminator: 'per-call',
+    },
+    { store, queue },
+  );
+  const effect = await effectApplierHandler(
+    { body: { requestKey } },
+    { store, queue, requestJira: jira.requestJira, logger: null },
+  );
+  assert.equal(effect.status, 'applied');
+  assert.equal(jira.calls.length, 1);
+});
+
+test('retryDelaySeconds uses bounded exponential backoff', () => {
+  assert.equal(retryDelaySeconds(1), 5);
+  assert.equal(retryDelaySeconds(2), 10);
+  assert.equal(retryDelaySeconds(3), 20);
+  assert.equal(retryDelaySeconds(4), 40);
+  assert.equal(retryDelaySeconds(100), 900);
+});
+
+test('createForgeQueue lazily builds the effect queue and pushes the event', async () => {
+  /** @type {Array<{key: string}>} */
+  const constructorOptions = [];
+  /** @type {Array<object>} */
+  const pushed = [];
+  const queue = createForgeQueue({
+    sdkLoader: async () => ({
+      Queue: class FakeQueue {
+        constructor(options) {
+          constructorOptions.push(options);
+        }
+
+        async push(event) {
+          pushed.push(event);
+          return { jobId: 'job-1' };
+        }
+      },
+    }),
+  });
+
+  const event = buildEffectEvent('request-1', 10);
+  await queue.push(event);
+
+  assert.deepEqual(constructorOptions, [{ key: 'effect-queue' }]);
+  assert.deepEqual(pushed, [
+    { body: { requestKey: 'request-1' }, delayInSeconds: 10 },
+  ]);
+});

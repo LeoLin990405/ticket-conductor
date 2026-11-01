@@ -1,0 +1,448 @@
+/**
+ * Effect applier: the consumer behind `effect-queue` (WP2).
+ *
+ * Reliability model
+ * -----------------
+ * - The store's `putEffectIfAbsent` makes enqueueing idempotent by requestKey.
+ * - The consumer re-reads the effect before applying it. An `applied` or
+ *   `failed` effect is never sent to Jira again.
+ * - Queue delivery is at-least-once, so duplicate events are expected. A small
+ *   in-process per-key lock serialises concurrent deliveries of the same key
+ *   inside one function instance.
+ * - Failures increment `tries`, move the effect to `retrying`, and re-push the
+ *   same `{ requestKey }` message with a platform `delayInSeconds`. After five
+ *   attempts the effect becomes `failed` and its step becomes `blocked`.
+ *
+ * Cross-instance races are bounded by the store's single effect row and by
+ * Jira's own behaviour; the platform does not provide a compare-and-set method
+ * on effects in the WP1 interface, so this package cannot claim a distributed
+ * lock. The in-process lock covers duplicate deliveries handled by one warm
+ * function instance, which is the normal demo path.
+ *
+ * @module effects/applier
+ */
+
+import { getStore } from '../store/index.js';
+import { EffectValidationError } from './errors.js';
+import { applyJiraEffect } from './jira.js';
+import { buildEffectEvent, pushEffectEvent } from './queue.js';
+
+/**
+ * Total attempts, including the first one. The fifth failure is terminal.
+ * @constant {number}
+ */
+export const MAX_EFFECT_TRIES = 5;
+
+/** First retry delay. Later retries double it. @constant {number} */
+export const RETRY_BASE_SECONDS = 5;
+
+/** Platform maximum for `delayInSeconds`. @constant {number} */
+export const MAX_RETRY_DELAY_SECONDS = 900;
+
+/**
+ * Exponential backoff for the queue's `delayInSeconds`.
+ *
+ * Failed attempt 1 waits 5 s, attempt 2 waits 10 s, attempt 3 waits 20 s, and
+ * attempt 4 waits 40 s. The fifth failure is terminal and is not re-pushed.
+ *
+ * @param {number} failedAttempt 1-based number of the attempt that failed.
+ * @returns {number} Delay in whole seconds.
+ */
+export function retryDelaySeconds(failedAttempt) {
+  const attempt = Math.max(1, Math.floor(failedAttempt));
+  return Math.min(
+    MAX_RETRY_DELAY_SECONDS,
+    RETRY_BASE_SECONDS * 2 ** (attempt - 1),
+  );
+}
+
+/**
+ * Reduce an unknown thrown value to a small JSON-safe object for step.error.
+ *
+ * @param {unknown} error
+ * @returns {{name: string, message: string, code?: string, status?: number}}
+ */
+export function serializeError(error) {
+  if (error && typeof error === 'object') {
+    const source = /** @type {Record<string, unknown>} */ (error);
+    /** @type {{name: string, message: string, code?: string, status?: number}} */
+    const serialized = {
+      name: typeof source.name === 'string' ? source.name : 'Error',
+      message:
+        typeof source.message === 'string'
+          ? source.message
+          : String(error),
+    };
+    if (typeof source.code === 'string') {
+      serialized.code = source.code;
+    }
+    if (typeof source.status === 'number') {
+      serialized.status = source.status;
+    }
+    return serialized;
+  }
+  return { name: 'Error', message: String(error) };
+}
+
+/**
+ * Pull the request key out of a Forge consumer event.
+ *
+ * Forge delivers `{ body: { requestKey } }`. Accepting a direct
+ * `{ requestKey }` as well keeps local tests and manual re-pushes simple.
+ *
+ * @param {{body?: any, requestKey?: string}|null|undefined} event
+ * @returns {string}
+ */
+export function extractRequestKey(event) {
+  if (!event || typeof event !== 'object') {
+    throw new EffectValidationError('effect applier event is required');
+  }
+  let body = event.body;
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      throw new EffectValidationError(
+        'effect applier event.body must be JSON or an object',
+      );
+    }
+  }
+  const requestKey =
+    body && typeof body === 'object'
+      ? body.requestKey
+      : /** @type {any} */ (event).requestKey;
+  if (typeof requestKey !== 'string' || requestKey.length === 0) {
+    throw new EffectValidationError(
+      'effect applier event must contain body.requestKey',
+    );
+  }
+  return requestKey;
+}
+
+/**
+ * @param {object|null|undefined} logger
+ * @param {'info'|'warn'|'error'} level
+ * @param {string} message
+ * @param {Record<string, unknown>} [data]
+ * @returns {void}
+ */
+function log(logger, level, message, data) {
+  const method = logger && logger[level];
+  if (typeof method === 'function') {
+    if (data === undefined) {
+      method.call(logger, message);
+    } else {
+      method.call(logger, message, data);
+    }
+  }
+}
+
+/**
+ * Resolve a dependency that may be supplied directly or through a getter.
+ *
+ * @param {Record<string, any>} deps
+ * @param {string} name
+ * @returns {any}
+ */
+function resolveSyncDependency(deps, name) {
+  const getter = deps[`get${name[0].toUpperCase()}${name.slice(1)}`];
+  if (typeof getter === 'function') {
+    return getter();
+  }
+  return deps[name];
+}
+
+/**
+ * @param {Record<string, any>} deps
+ * @returns {any}
+ */
+function resolveStore(deps) {
+  const store = resolveSyncDependency(deps, 'store');
+  if (!store || typeof store.putEffectIfAbsent !== 'function') {
+    throw new EffectValidationError('effect applier needs a store');
+  }
+  return store;
+}
+
+/**
+ * @param {Record<string, any>} deps
+ * @returns {Promise<Function>}
+ */
+async function resolveRequestJira(deps) {
+  const requestJira = await resolveSyncDependency(deps, 'requestJira');
+  if (typeof requestJira !== 'function') {
+    throw new EffectValidationError('effect applier needs requestJira');
+  }
+  return requestJira;
+}
+
+/**
+ * @param {Record<string, any>} deps
+ * @returns {Promise<object|Function>}
+ */
+async function resolveQueue(deps) {
+  const queue = await resolveSyncDependency(deps, 'queue');
+  if (!queue) {
+    throw new EffectValidationError('effect applier needs an effect queue');
+  }
+  return queue;
+}
+
+/**
+ * Build a per-requestKey promise chain. Only one delivery for a key runs at a
+ * time inside this applier instance; different keys still run concurrently.
+ *
+ * @param {Map<string, Promise<void>>} locks
+ * @param {string} key
+ * @param {() => Promise<any>} task
+ * @returns {Promise<any>}
+ */
+async function withKeyLock(locks, key, task) {
+  const previous = locks.get(key) ?? Promise.resolve();
+  /** @type {() => void} */
+  let release = () => {};
+  const gate = new Promise((resolve) => {
+    release = () => resolve(undefined);
+  });
+  const tail = previous.then(
+    () => gate,
+    () => gate,
+  );
+  locks.set(key, tail);
+
+  await previous.catch(() => {});
+  try {
+    return await task();
+  } finally {
+    release();
+    if (locks.get(key) === tail) {
+      locks.delete(key);
+    }
+  }
+}
+
+/**
+ * Mark the owning step blocked after a terminal effect failure.
+ *
+ * A completed step is left alone: a late duplicate failure must not rewrite a
+ * step that has already finished. Missing steps are ignored so one bad effect
+ * cannot fail the whole consumer event.
+ *
+ * @param {any} store
+ * @param {import('../store/types.js').Effect} effect
+ * @param {unknown} error
+ * @param {object|null|undefined} logger
+ * @returns {Promise<any>}
+ */
+async function blockStep(store, effect, error, logger) {
+  if (!effect.stepId) {
+    return null;
+  }
+  try {
+    const step = await store.getStep(effect.stepId);
+    if (!step) {
+      return null;
+    }
+    if (step.status === 'done') {
+      return step;
+    }
+    return await store.updateStep(effect.stepId, {
+      status: 'blocked',
+      error: serializeError(error),
+    });
+  } catch (stepError) {
+    log(logger, 'error', 'Failed to block step after effect failure', {
+      stepId: effect.stepId,
+      requestKey: effect.requestKey,
+      error: serializeError(stepError),
+    });
+    return null;
+  }
+}
+
+/**
+ * Copy a created child issue key onto its step. This runs after the effect is
+ * marked applied, so a failure here cannot cause a duplicate Jira issue.
+ *
+ * @param {any} store
+ * @param {import('../store/types.js').Effect} effect
+ * @param {Record<string, unknown>} result
+ * @param {object|null|undefined} logger
+ * @returns {Promise<void>}
+ */
+async function recordChildIssueKey(store, effect, result, logger) {
+  if (effect.kind !== 'createIssue' || !effect.stepId) {
+    return;
+  }
+  const issueKey = result.issueKey;
+  if (typeof issueKey !== 'string' || issueKey.length === 0) {
+    return;
+  }
+  try {
+    const step = await store.getStep(effect.stepId);
+    if (!step || step.childIssueKey === issueKey) {
+      return;
+    }
+    await store.updateStep(effect.stepId, { childIssueKey: issueKey });
+  } catch (error) {
+    log(logger, 'error', 'Failed to record childIssueKey on step', {
+      stepId: effect.stepId,
+      requestKey: effect.requestKey,
+      issueKey,
+      error: serializeError(error),
+    });
+  }
+}
+
+/**
+ * Record a failed attempt and either schedule the retry or fail terminally.
+ *
+ * @param {{
+ *   store: any,
+ *   queue: object|Function,
+ *   logger?: object|null,
+ *   effect: import('../store/types.js').Effect,
+ *   attempt: number,
+ *   error: unknown,
+ * }} input
+ * @returns {Promise<import('../store/types.js').Effect>}
+ */
+async function handleFailure(input) {
+  const { store, queue, logger, effect, attempt, error } = input;
+  const terminal = attempt >= MAX_EFFECT_TRIES;
+  const status = terminal ? 'failed' : 'retrying';
+  const serialized = serializeError(error);
+
+  let updated;
+  try {
+    updated = await store.updateEffect(effect.requestKey, {
+      status,
+      tries: attempt,
+    });
+  } catch (storeError) {
+    log(logger, 'error', 'Failed to record effect failure', {
+      requestKey: effect.requestKey,
+      attempt,
+      error: serializeError(storeError),
+    });
+    // Surface the original Jira failure; the queue may redeliver the event.
+    throw error;
+  }
+
+  log(logger, terminal ? 'error' : 'warn', 'Effect apply failed', {
+    requestKey: effect.requestKey,
+    kind: effect.kind,
+    attempt,
+    status,
+    error: serialized,
+  });
+
+  if (terminal) {
+    await blockStep(store, updated, error, logger);
+    return updated;
+  }
+
+  const delayInSeconds = retryDelaySeconds(attempt);
+  try {
+    await pushEffectEvent(
+      queue,
+      buildEffectEvent(effect.requestKey, delayInSeconds),
+    );
+  } catch (queueError) {
+    // The effect stays `retrying`; WP4's watchdog re-pushes stuck effects.
+    log(logger, 'error', 'Failed to re-push effect retry', {
+      requestKey: effect.requestKey,
+      delayInSeconds,
+      error: serializeError(queueError),
+    });
+  }
+  return updated;
+}
+
+/**
+ * Create an effect consumer with injected dependencies.
+ *
+ * Each applier owns its per-key lock map. Production should create one applier
+ * per warm function instance (see `index.js`); tests can create one per test.
+ *
+ * Dependencies may be passed directly (`store`, `requestJira`, `queue`) or as
+ * getters (`getStore`, `getRequestJira`, `getQueue`). Getters let the default
+ * singleton follow WP1's `setStore()` and lazy Forge module loading.
+ *
+ * @param {{
+ *   store?: any,
+ *   getStore?: () => any,
+ *   requestJira?: Function,
+ *   getRequestJira?: () => Function|Promise<Function>,
+ *   queue?: object|Function,
+ *   getQueue?: () => object|Function|Promise<object|Function>,
+ *   logger?: object|null,
+ * }} [deps]
+ * @returns {(event: {body?: {requestKey?: string}}|{requestKey?: string}) => Promise<any>}
+ */
+export function createEffectApplier(deps = {}) {
+  /** @type {Map<string, Promise<void>>} */
+  const locks = new Map();
+  const logger = deps.logger === undefined ? console : deps.logger;
+
+  /**
+   * @param {{body?: any, requestKey?: string}} event
+   * @returns {Promise<import('../store/types.js').Effect|null>}
+   */
+  return async function effectApplier(event) {
+    const requestKey = extractRequestKey(event);
+    const store = resolveStore(deps);
+
+    return withKeyLock(locks, requestKey, async () => {
+      // Re-read inside the lock: another delivery may have applied it while
+      // this one was waiting.
+      const effect = await store.getEffect(requestKey);
+      if (!effect) {
+        log(logger, 'warn', 'Effect message references a missing effect', {
+          requestKey,
+        });
+        return null;
+      }
+      if (effect.status === 'applied' || effect.status === 'failed') {
+        return effect;
+      }
+
+      const requestJira = await resolveRequestJira(deps);
+      const attempt = (effect.tries ?? 0) + 1;
+
+      try {
+        const result = await applyJiraEffect(effect, { requestJira });
+        const applied = await store.updateEffect(requestKey, {
+          status: 'applied',
+          tries: attempt,
+          result,
+        });
+        await recordChildIssueKey(store, applied, result, logger);
+        return applied;
+      } catch (error) {
+        const queue = await resolveQueue(deps);
+        return handleFailure({
+          store,
+          queue,
+          logger,
+          effect,
+          attempt,
+          error,
+        });
+      }
+    });
+  };
+}
+
+/**
+ * Apply one effect by request key using the supplied dependencies. Mostly a
+ * convenience for tests and admin tooling; production uses `effectApplierHandler`.
+ *
+ * @param {string} requestKey
+ * @param {Parameters<typeof createEffectApplier>[0]} [deps]
+ * @returns {Promise<import('../store/types.js').Effect|null>}
+ */
+export function applyEffect(requestKey, deps = {}) {
+  const applier = createEffectApplier({ store: getStore(), ...deps });
+  return applier({ body: { requestKey } });
+}
