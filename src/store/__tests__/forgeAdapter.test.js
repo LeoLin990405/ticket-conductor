@@ -270,3 +270,55 @@ test('Forge adapter updateEffect writes only the changed fields and appliedAt', 
   assert.equal(stored.result.commentId, '10001');
   assert.equal(stored.appliedAt, clock.current);
 });
+
+test('updateRun falls back to a direct write when the conditional transaction returns 422', async () => {
+  const sdk = createFakeForgeSdk();
+  const clock = createClock();
+  const store = createForgeStore({ sdk, now: clock.now, newId: createIds() });
+  const run = await store.createRun(makeRunInput());
+  const realTransact = sdk.kvs.transact;
+  sdk.kvs.transact = () => ({
+    set() { return this; },
+    async execute() {
+      const error = new Error('Request cannot be processed due to one or more semantic errors');
+      error.code = 'UNPROCESSABLE_ENTITY';
+      throw error;
+    },
+  });
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    clock.advance(10);
+    const updated = await store.updateRun(
+      run.runId,
+      { status: 'running' },
+      { expectedUpdatedAt: run.updatedAt },
+    );
+    assert.equal(updated.status, 'running');
+    assert.equal(sdk.debug.get('run', run.runId).status, 'running');
+  } finally {
+    sdk.kvs.transact = realTransact;
+    console.warn = origWarn;
+  }
+});
+
+test('updateRun still reports a lost race when the 422 row no longer matches', async () => {
+  const sdk = createFakeForgeSdk();
+  const clock = createClock();
+  const store = createForgeStore({ sdk, now: clock.now, newId: createIds() });
+  const run = await store.createRun(makeRunInput());
+  clock.advance(5);
+  await store.updateRun(run.runId, { goal: 'Moved on' }, { expectedUpdatedAt: run.updatedAt });
+  sdk.kvs.transact = () => ({
+    set() { return this; },
+    async execute() {
+      const error = new Error('422');
+      error.code = 'UNPROCESSABLE_ENTITY';
+      throw error;
+    },
+  });
+  await assert.rejects(
+    store.updateRun(run.runId, { status: 'running' }, { expectedUpdatedAt: run.updatedAt }),
+    (error) => error.name === 'ConflictError',
+  );
+});

@@ -218,6 +218,20 @@ export function createForgeBackend(sdkOrLoader) {
       if (!current || current.record[field] !== expected) {
         return false;
       }
+      if (error?.code === 'UNPROCESSABLE_ENTITY') {
+        // Forge KVS answers 422 for a conditional transaction it cannot
+        // evaluate (seen live for an equalTo condition on a `float`
+        // attribute such as updatedAt). The row still matches what the caller
+        // read, so fall back to a direct entity write. Callers that need
+        // mutual exclusion (startRun) already hold a run lock. A real payload
+        // type problem now surfaces as a precise INCORRECT_PROPERTY_TYPE error
+        // instead of a bare 422.
+        console.warn(
+          `[store] conditional write on ${entityName}.${field} returned 422; using a direct write`,
+        );
+        await sdk.kvs.entity(entityName).set(key, toStoredRecord(record));
+        return true;
+      }
       throw error;
     }
   }
