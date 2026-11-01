@@ -8,7 +8,9 @@ export const ENTITY_ATTRIBUTES = Object.freeze({
     "forkedFromRunId",
     "forkedFromStepIdx",
     "goal",
+    "ledger",
     "projectKey",
+    "reviewedThroughWave",
     "status",
     "summarizeQueued",
     "summary",
@@ -31,6 +33,7 @@ export const ENTITY_ATTRIBUTES = Object.freeze({
     "stallCount",
     "status",
     "title",
+    "wave",
     "workerType"
   ],
   "effect": [
