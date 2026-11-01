@@ -33,6 +33,10 @@ import { resolveDependencies } from '../run/dependencies.js';
 import { withLock } from '../run/locks.js';
 import { recordEvent } from '../recorder/log.js';
 import { demoHangDelayMs, shouldDemoHang } from '../watchdog/demo.js';
+import { briefForStep } from '../skills/brief.js';
+import { SkillContractError } from '../skills/errors.js';
+import { tryLoadSkill } from '../skills/library.js';
+import { runSubAgent } from '../skills/runSubAgent.js';
 import {
   checkDepsWorker,
   draftSpecWorker,
@@ -143,14 +147,17 @@ function eventPayload(event) {
  * @returns {{name: string, message: string, code?: string}}
  */
 function serializeError(error) {
-  if (error instanceof Error) {
-    /** @type {{name: string, message: string, code?: string}} */
+    if (error instanceof Error) {
+    /** @type {{name: string, message: string, code?: string, details?: string[]}} */
     const serialized = {
       name: error.name || 'Error',
       message: error.message || String(error),
     };
     if (typeof /** @type {any} */ (error).code === 'string') {
       serialized.code = /** @type {any} */ (error).code;
+    }
+    if (Array.isArray(/** @type {any} */ (error).details)) {
+      serialized.details = /** @type {any} */ (error).details;
     }
     return serialized;
   }
@@ -211,13 +218,18 @@ function normalizeEffect(effect, index) {
  */
 async function failStep(dependencies, step, error) {
   const serialized = serializeError(error);
+  // Skill-contract failures (unknown schema after the one repair, a tool
+  // outside the brief, a blown tool budget) block the step. A thrown worker
+  // bug still fails it. Both block the run; the status tells them apart.
+  const blocked = error instanceof SkillContractError || error?.status === 'blocked';
+  const status = blocked ? 'blocked' : 'failed';
   const result = await reportStep(
     step.stepId,
-    { status: 'failed', error: serialized },
+    { status, error: serialized },
     dependencies,
   );
   return {
-    status: 'failed',
+    status,
     step: result.step,
     run: result.run,
     error: serialized,
@@ -313,7 +325,11 @@ export async function stepWorkerHandler(event, overrides) {
     }
 
     const handler = workerTypes.get(step.workerType);
-    if (!handler) {
+    // A pack with no JavaScript worker (test-plan, risk-review, or a file
+    // dropped in later) still runs. A name that is neither a worker nor a
+    // pack is the old unknown-worker failure.
+    const pack = tryLoadSkill(step.skill || step.workerType);
+    if (!handler && !pack) {
       const unknown = new Error(
         `Unknown workerType "${step.workerType}" for step ${step.stepId}`,
       );
@@ -322,14 +338,24 @@ export async function stepWorkerHandler(event, overrides) {
     }
 
     const startedAt = dependencies.now();
+    const runForBrief = await dependencies.store.getRun(step.runId);
+    const prepared = briefForStep(step, runForBrief);
+    /** @type {Record<string, any>} */
+    const claim = {
+      status: 'running',
+      attempt,
+      deadlineAt: deadlineFor(startedAt),
+      error: undefined,
+      brief: prepared.brief,
+    };
+    // Omit skill when there is no pack. An empty string is not a valid
+    // Forge string attribute, and `undefined` in a patch drops the field.
+    if (prepared.skill) {
+      claim.skill = prepared.skill;
+    }
     let claimedStep;
     try {
-      claimedStep = await dependencies.store.updateStep(step.stepId, {
-        status: 'running',
-        attempt,
-        deadlineAt: deadlineFor(startedAt),
-        error: undefined,
-      });
+      claimedStep = await dependencies.store.updateStep(step.stepId, claim);
     } catch (error) {
       if (error instanceof NotFoundError || error?.name === 'NotFoundError') {
         return { status: 'ignored', reason: 'missing-step' };
@@ -345,6 +371,7 @@ export async function stepWorkerHandler(event, overrides) {
       detail: {
         title: claimedStep.title,
         workerType: claimedStep.workerType,
+        skill: claimedStep.skill || null,
         attempt,
       },
     });
@@ -394,7 +421,18 @@ export async function stepWorkerHandler(event, overrides) {
     /** @type {{output?: any, effects?: Array<object>}} */
     let result;
     try {
-      result = await handler(claimedStep, ctx);
+      if (pack) {
+        // Load the body here, at run time. The Router only saw the name.
+        result = await runSubAgent({
+          step: claimedStep,
+          ctx,
+          skill: pack,
+          handler,
+          brief: prepared.brief,
+        });
+      } else {
+        result = await handler(claimedStep, ctx);
+      }
     } catch (error) {
       dependencies.logger.error(
         `WP3 worker "${claimedStep.workerType}" failed for step ${step.stepId}`,

@@ -28,7 +28,7 @@ Stop if any result has `ok` set to false. Quote `error` and `code`. Do not call 
 
 Inputs: `projectKey` (string, required), `query` (string, required).
 
-Result: `{ ok, memories }`. Each memory has `memId`, `memType`, `text`, `sourceIssue`. `memType` is `decision`, `lesson`, or `fact`. Follow a `decision` that matches this Epic and mention its `text`. An empty `memories` array means nothing stored applies. Superseded and expired rows are already omitted.
+Result: `{ ok, memories, skillIndex }`. `memories` stay inside a 1536-byte budget. `skillIndex` is `{name, description}` only and is not part of that budget. Pick `workerType` from those names. Each memory has `memId`, `memType`, `text`, `sourceIssue`. `memType` is `decision`, `lesson`, or `fact`. Follow a `decision` that matches this Epic and mention its `text`. An empty `memories` array means nothing stored applies. Superseded and expired rows are already omitted.
 
 ## plan-split
 

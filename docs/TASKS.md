@@ -17,6 +17,7 @@ Shared conventions: ESM JavaScript (Node 22 local, `nodejs24.x` runtime), JSDoc 
 | WP8 | UI Kit Run panel (jira:issuePanel) | cursor | WP1 interface |
 | WP9 | Integration: manifest, handler exports, Jira trigger, CI | cursor | all others (incremental; can start with skeleton exports) |
 | WP10 | Step dependency graph (`dependsOn`) | cursor | WP3, WP5, WP8 |
+| WP15 | Skill library and sub-agent briefs | cursor | WP3, WP5, WP10, WP11, the recall tool from #33 |
 
 ## WP0 — Week-1 capability spikes: LLM access, agent delegation, rovo:skill, Forge SQL
 
@@ -217,6 +218,39 @@ Prompt keeps the agent inside the 5 actions in 5 adversarial tries (documented);
 ### Acceptance criteria
 
 Panel renders on Epic in dev env with seeded data; empty state; blocked/failed visuals; no write operations from UI except 'Retry step' (calls a resolver that re-enqueues, optional).
+
+## WP15 — Skill library and sub-agent briefs
+
+- **Suggested owner:** cursor
+- **Files owned:** `src/skills/`, `skills/`, `docs/wp15-demo.md`
+- **Dependencies:** WP3, WP5, WP10 (`dependsOn` / `dependencyContext`), WP11 (`@forge/llm`), and the recall tool from #33.
+
+The architecture doc's "WP13" is this package. It is numbered WP15 here so it does not collide with the Flight Recorder package or the callable-skill package.
+
+### Inputs / outputs / interface
+
+```js
+listSkillIndex() -> [{name, description}]          // no body, tools, or schema
+loadSkill(name) -> SkillPack                       // body included; throws UNKNOWN_SKILL
+prepareStepDraft(step, {goal}) -> step draft       // adds skill + brief when a pack exists
+buildBrief({skill, step, run}) -> {objective, allowedTools, doneWhen, budget}
+runSubAgent({step, ctx, skill, handler, brief}) -> {output, effects, fullOutput}
+registerSkillModel(fn|null)                        // default is @forge/llm; null restores it; a null result keeps the checklist
+```
+
+`recall-memory` returns `{ok, memories, skillIndex}`. `memories` stays inside the 1536-byte lesson budget. `skillIndex` is `{name, description}` only and is not part of that budget. The same object is what `rovo:mcp` returns, because MCP calls this action.
+`plan-split` accepts a `workerType` that is a registered worker or a skill name, and stores `step.skill` and `step.brief`.
+`step.brief` is `{objective, allowedTools, doneWhen, budget}`. `budget.maxRepairAttempts` is 1. `budget.maxOutputBytes` is at most 2048.
+`step.output` for a skill step is the short result. The full output is the child-issue comment.
+A schema failure after the one repair, a tool outside the brief, or a blown tool budget reports the step as `blocked`.
+
+New step attributes (do not remove once deployed): `skill` (string), `brief` (any). `stepId` stays the entity key and is not an attribute.
+
+Skill files: `skills/*.md`. A new file is discovered by scanning the directory. `procedure: checklist` (the default) needs no JavaScript. `procedure: builtin` calls the existing worker.
+
+### Acceptance criteria
+
+Unknown skill is rejected. A schema violation is repaired once, then the step is `blocked` if it is still invalid. `npm test` passes. No production deploy. Demo script in `docs/wp15-demo.md`.
 
 ## WP9 — Integration: manifest, handler exports, Jira trigger, CI
 

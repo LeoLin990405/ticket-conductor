@@ -33,7 +33,7 @@ import { invoke, router, view } from '@forge/bridge';
 
 import { scrubTo } from '../recorder/timeline.js';
 import { dependencyIndent, layoutDependencyGraph } from './graph.js';
-import { canRetry, eventAppearance, isRunning, lozengeAppearance } from './status.js';
+import { canRetry, eventAppearance, isRunning, lozengeAppearance, subAgentLines } from './status.js';
 
 /**
  * @param {string} issueKey
@@ -678,6 +678,18 @@ function App() {
               />
             </Inline>
             {detail ? <StepTable run={detail} onRetry={retry} retrying={retrying} /> : <Spinner />}
+            {(detail?.steps || []).some((step) => subAgentLines(step).length > 0) ? (
+              <Stack space="space.100">
+                <Heading size="xsmall">Sub-agents</Heading>
+                {(detail.steps || []).filter((step) => subAgentLines(step).length > 0).map((step) => (
+                  <Stack key={step.stepId || step.idx} space="space.050">
+                    {subAgentLines(step).map((line, index) => (
+                      <Text key={`${step.stepId || step.idx}-${index}`}>{line}</Text>
+                    ))}
+                  </Stack>
+                ))}
+              </Stack>
+            ) : null}
             <Heading size="xsmall">Replay and fork</Heading>
             <Text>
               Replay diffs this run against today&apos;s Jira, using lessons that were valid when the run was created. Fork follows dependsOn and does not rewrite the prefix.

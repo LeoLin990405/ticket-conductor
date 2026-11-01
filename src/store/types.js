@@ -196,6 +196,9 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  *   Missing or `[]` means the step can start with the run.
  * @property {any} [dependencyContext] Outputs of `dependsOn` steps, written
  *   when this step is released. Workers read it from the step object.
+ * @property {string} [skill] Skill pack name. Omitted when the step has no pack.
+ *   Not the entity key. `stepId` stays the key and is never stored as an attribute.
+ * @property {object} [brief] Sub-agent brief (WP15). One `any` attribute.
  * @property {any} [input] Worker input supplied by the Router plan.
  * @property {string} [childIssueKey] Jira child issue created for this step.
  * @property {StepStatus} status Step status.
@@ -215,6 +218,8 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {string} title Human-readable step title.
  * @property {string} workerType Registered worker type.
  * @property {number[]} [dependsOn] Indexes of earlier steps this one waits on.
+ * @property {string} [skill] Skill pack name, when the plan resolved one.
+ * @property {object} [brief] Sub-agent brief. See {@link Step}.
  * @property {any} [input] Worker input.
  */
 

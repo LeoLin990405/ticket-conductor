@@ -62,7 +62,7 @@ modules:
       name: Recall memory
       function: recallMemory
       actionVerb: GET
-      description: "Other agents call this before planning. Returns {ok,memories} within a 1536-byte budget. Each has memId, memType, text, sourceIssue, scope. Planner lessons are accepted and scoped. Superseded and expired rows are omitted. Read-only."
+      description: "Other agents call this before planning. Returns {ok,memories,skillIndex}. memories stay inside a 1536-byte budget. skillIndex is {name,description} only and is not part of that budget. Read-only."
       inputs:
         projectKey:
           title: Project key

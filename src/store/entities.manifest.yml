@@ -45,6 +45,10 @@ app:
             type: float
           summary:
             type: any
+          # Unused. Kept because Forge does not allow removing a deployed entity
+          # attribute. Do not delete this field.
+          summarizeQueued:
+            type: boolean
           forkedFromRunId:
             type: string
           forkedFromStepIdx:
@@ -99,6 +103,12 @@ app:
             type: any
           stallCount:
             type: integer
+          # WP15. Do not remove these once deployed. `stepId` is the key, not
+          # an attribute. `brief` is one any value.
+          skill:
+            type: string
+          brief:
+            type: any
         indexes:
           - name: by-run
             partition:

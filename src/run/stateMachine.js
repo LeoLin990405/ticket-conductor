@@ -43,6 +43,7 @@ import {
   normalizePlanGraph,
 } from './graph.js';
 import { withLock } from './locks.js';
+import { briefForStep } from '../skills/brief.js';
 
 /**
  * Statuses after which a run must not change again in WP3.
@@ -67,6 +68,35 @@ function asRecord(value) {
 }
 
 /**
+ * Append the sub-agent brief to the child issue description when the step
+ * has one. Steps created before WP15 have no brief, and the description
+ * stays the goal plus the title.
+ *
+ * @param {string} description
+ * @param {import('../store/types.js').Step} step
+ * @returns {string}
+ */
+function appendBrief(description, step) {
+  const brief = step.brief;
+  if (!brief || typeof brief !== 'object') {
+    return description;
+  }
+  const tools = Array.isArray(brief.allowedTools) && brief.allowedTools.length > 0
+    ? brief.allowedTools.join(', ')
+    : 'none';
+  const budget = brief.budget || {};
+  return [
+    description,
+    '',
+    'Sub-agent brief',
+    `Objective: ${brief.objective || ''}`,
+    `Allowed tools: ${tools}`,
+    `Done when: ${brief.doneWhen || ''}`,
+    `Budget: ${budget.maxToolCalls ?? 0} tool calls, ${budget.maxOutputBytes ?? 0} output bytes, ${budget.maxRepairAttempts ?? 1} repair`,
+  ].join('\n');
+}
+
+/**
  * Build the WP2 `createIssue` payload for one step.
  *
  * `parentKey` is the Epic. The default issue type is `Sub-task`; a plan may
@@ -79,10 +109,12 @@ function asRecord(value) {
  */
 export function buildCreateIssuePayload(run, step) {
   const input = asRecord(step.input);
-  const description =
+  const description = appendBrief(
     typeof input.description === 'string' && input.description.length > 0
       ? input.description
-      : `Goal: ${run.goal}\n\nStep: ${step.title}`;
+      : `Goal: ${run.goal}\n\nStep: ${step.title}`,
+    step,
+  );
   return {
     projectKey: run.projectKey,
     parentKey: run.epicKey,
@@ -306,16 +338,32 @@ export async function startRun(runId, overrides) {
       status: 'running',
     });
 
+    // Every sub-agent step gets a brief before its child issue is created,
+    // so the issue description can show objective, tools, done-when, and
+    // budget. A step that already has a brief (plan-split wrote one) is
+    // left as it is.
+    const briefed = [];
+    for (const step of steps) {
+      if (step.brief) {
+        briefed.push(step);
+        continue;
+      }
+      const prepared = briefForStep(step, runningRun);
+      /** @type {Record<string, any>} */
+      const patch = { brief: prepared.brief };
+      if (prepared.skill) patch.skill = prepared.skill;
+      briefed.push(await dependencies.store.updateStep(step.stepId, patch));
+    }
+
     // Effects first, then step events. WP2's applier can create the child
     // issues while the ready step workers start. Both queues are at-least-once,
     // and every key is deterministic, so order only affects latency, not
     // correctness.
     // A fork marks the copied prefix `done` and only the downstream steps
     // stay `queued`. Skipping done steps keeps their child issues and their
-    // journalled effects untouched: replay and fork look those up by
-    // requestKey instead of writing them to Jira again. A normal plan has
-    // every step queued, so this changes nothing for a first dispatch.
-    const pending = steps.filter((step) => step.status !== 'done');
+    // journalled effects untouched. The briefed rows carry the same
+    // dependsOn plus the sub-agent brief.
+    const pending = briefed.filter((step) => step.status !== 'done');
 
     for (const step of pending) {
       await dependencies.enqueueEffect({
@@ -329,11 +377,11 @@ export async function startRun(runId, overrides) {
 
     // Ready steps are still `queued` and have not been pushed yet. Push
     // those. Steps with unmet dependsOn become `waiting`. Done prefix steps
-    // from a fork are skipped: their child issues and journalled effects
-    // stay as they are. dependenciesSatisfied still sees the done prefix,
-    // so a downstream step whose dependsOn indexes are done starts now.
+    // from a fork are skipped. dependenciesSatisfied still sees that prefix
+    // on `briefed`, so a downstream step whose dependsOn indexes are done
+    // starts now.
     for (const step of pending) {
-      if (dependenciesSatisfied(step, steps)) {
+      if (dependenciesSatisfied(step, briefed)) {
         await pushStep(dependencies, runId, step);
       } else {
         await dependencies.store.updateStep(
@@ -512,6 +560,7 @@ export async function reportStep(stepId, report, overrides) {
         detail: {
           title: updatedStep.title,
           workerType: updatedStep.workerType,
+          skill: updatedStep.skill || null,
           attempt: updatedStep.attempt,
           status: updatedStep.status,
           generator: outputRecord?.generator,

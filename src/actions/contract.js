@@ -40,7 +40,7 @@ export const TOOL_DESCRIPTIONS = Object.freeze({
   'get-run-status':
     'Other agents call this to read a Conductor run. Pass runId, or epicKey for the latest run. Returns {ok,run,steps}. Each step has idx, title, workerType, status, dependsOn, childIssueKey, attempt. waiting means a dependency is not done. Read-only.',
   'recall-memory':
-    'Other agents call this before planning. Returns {ok,memories} within a 1536-byte budget. Each has memId, memType, text, sourceIssue, scope. Planner lessons are accepted and scoped. Superseded and expired rows are omitted. Read-only.',
+    'Other agents call this before planning. Returns {ok,memories,skillIndex}. memories stay inside a 1536-byte budget. skillIndex is {name,description} only and is not part of that budget. Read-only.',
 });
 
 /**
@@ -104,6 +104,8 @@ export function publicPlanStep(step) {
     workerType: step.workerType,
     input: step.input === undefined ? '' : step.input,
     dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn : [],
+    skill: step.skill || null,
+    brief: step.brief || null,
     status: step.status,
   };
 }
@@ -125,6 +127,8 @@ export function publicStatusStep(step) {
     dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn : [],
     childIssueKey: step.childIssueKey ? String(step.childIssueKey) : null,
     attempt: step.attempt,
+    skill: step.skill || null,
+    brief: step.brief || null,
   };
 }
 
