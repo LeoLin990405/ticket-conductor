@@ -798,7 +798,8 @@ test('a deferred comment whose child issue never appears fails cleanly instead o
     clock.advance(25 * 60 * 1000);
     const result = await effectApplierHandler(queue.events[0]);
     assert.equal(result.status, 'failed');
-    assert.equal(result.error.name, 'ChildIssueMissing');
+    assert.equal(result.result.name, 'ChildIssueMissing');
+    assert.equal(result.error, undefined);
     assert.equal(queue.events.length, pushesBefore);
     assert.equal(jira.calls.length, 0);
   } finally {

@@ -494,7 +494,8 @@ export function createEffectApplier(deps = {}) {
                 requestKey,
                 {
                   status: 'failed',
-                  error: { name: 'ChildIssueMissing', message: `step ${effect.payload.childOfStepId} has no child issue key after ${Math.round(waitedMs / 1000)}s` },
+                  // The deployed effect entity has no `error` attribute; `result` is `any`.
+                  result: { name: 'ChildIssueMissing', message: `step ${effect.payload.childOfStepId} has no child issue key after ${Math.round(waitedMs / 1000)}s` },
                 },
                 { expectedStatus: effect.status },
               );
