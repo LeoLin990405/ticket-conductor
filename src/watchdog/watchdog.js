@@ -654,6 +654,18 @@ export function createWatchdog(dependencies) {
         reason: 'no-longer-stuck',
       };
     }
+    // The lead asked a person. A queued row in that run is waiting on the
+    // reply, not on the watchdog. Retrying it, or failing it after three
+    // passes, would unblock work the human has not approved.
+    const pausedRun = await store.getRun(step.runId);
+    if (pausedRun?.status === 'awaiting-review') {
+      return {
+        status: 'skipped',
+        stepId: step.stepId,
+        runId: step.runId,
+        reason: 'awaiting-review',
+      };
+    }
     if (step.attempt >= MAX_STEP_ATTEMPTS) {
       return failStep(step, nowMs);
     }

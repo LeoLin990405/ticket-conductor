@@ -132,8 +132,14 @@ testSerial('happy path: a seeded plan drains to done with one child issue per st
     const epicComments = world.jira
       .mutationsOf('comment')
       .filter((comment) => comment.issueKey === DEMO_KEYS.refundsEpic);
-    assert.equal(epicComments.length, 1);
-    assert.ok(epicComments[0].bodyText.startsWith(MEMORY_COMMENT_HEADER));
+    const memoryComments = epicComments.filter((comment) =>
+      comment.bodyText.startsWith(MEMORY_COMMENT_HEADER),
+    );
+    const waveComments = epicComments.filter((comment) =>
+      comment.bodyText.startsWith('[Conductor wave]'),
+    );
+    assert.equal(memoryComments.length, 1);
+    assert.ok(waveComments.length >= 1);
   } finally {
     await world.close();
   }
@@ -469,9 +475,12 @@ testSerial('memory write-back from summarize is stored once and recalled once', 
     const epicComments = world.jira
       .mutationsOf('comment')
       .filter((comment) => comment.issueKey === DEMO_KEYS.refundsEpic);
-    assert.equal(epicComments.length, 1);
-    assert.ok(epicComments[0].bodyText.startsWith(MEMORY_COMMENT_HEADER));
-    assert.ok(epicComments[0].bodyText.includes(decisionText));
+    const memoryComments = epicComments.filter((comment) =>
+      comment.bodyText.startsWith(MEMORY_COMMENT_HEADER),
+    );
+    assert.equal(memoryComments.length, 1);
+    assert.ok(memoryComments[0].bodyText.includes(decisionText));
+    assert.ok(epicComments.some((comment) => comment.bodyText.startsWith('[Conductor wave]')));
 
     // At-least-once summarize: the step event arrives again, and writeBack
     // is called again. Same memory row, same Epic comment.
@@ -500,8 +509,10 @@ testSerial('memory write-back from summarize is stored once and recalled once', 
     const afterReplay = await world.store.listMemoriesByProject(DEMO_KEYS.projectKey);
     assert.equal(afterReplay.filter((memory) => memory.text === decisionText).length, 1);
     assert.equal(
-      world.jira.mutationsOf('comment').filter((comment) => comment.issueKey === DEMO_KEYS.refundsEpic)
-        .length,
+      world.jira.mutationsOf('comment').filter((comment) =>
+        comment.issueKey === DEMO_KEYS.refundsEpic
+        && comment.bodyText.startsWith(MEMORY_COMMENT_HEADER),
+      ).length,
       1,
     );
 

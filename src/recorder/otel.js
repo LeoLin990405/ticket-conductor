@@ -45,7 +45,13 @@ export function requestModel(detail) {
  * @returns {string}
  */
 function operationName(kind) {
-  if (kind === 'plan.created' || kind === 'replan' || kind === 'run.forked') {
+  if (
+    kind === 'plan.created'
+    || kind === 'replan'
+    || kind === 'run.forked'
+    || kind === 'wave_started'
+    || kind === 'lead_decision'
+  ) {
     return 'invoke_agent';
   }
   return 'execute_tool';

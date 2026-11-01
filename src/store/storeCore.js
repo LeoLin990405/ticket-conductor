@@ -224,6 +224,15 @@ function validateRunRecord(record) {
     min: 0,
   });
   assertInteger(record.forkSeq, 'run.forkSeq', { optional: true, min: 0 });
+  // Integer claim for the lead loop. Optional so a row written before the
+  // field existed still loads. Never a float, and never the entity key.
+  assertInteger(record.reviewedThroughWave, 'run.reviewedThroughWave', {
+    optional: true,
+    min: 0,
+  });
+  if (record.ledger !== undefined) {
+    assertPlainObject(record.ledger, 'run.ledger');
+  }
 }
 
 /**
@@ -243,6 +252,9 @@ function validateStepRecord(record) {
   // Magentic-One stall counter. Integer, so a later compare-and-set would not
   // need a condition on a float. The watchdog increments it; replay never does.
   assertInteger(record.stallCount, 'step.stallCount', { optional: true, min: 0 });
+  // Wave number. Optional on rows created before the lead loop. New rows
+  // always store it. It is not the entity key (`stepId`).
+  assertInteger(record.wave, 'step.wave', { optional: true, min: 1 });
   // WP15. Both are optional so rows written before the brief existed still
   // load. `skill` is never the entity key (`stepId`); do not add stepId here.
   assertString(record.skill, 'step.skill', { optional: true });
@@ -474,6 +486,9 @@ export function createStoreFromBackend(backend, options = {}) {
         optional: true,
         min: 0,
       }),
+      // 0 until the lead reviews wave 1. An integer so the review can
+      // compare-and-swap without a float condition.
+      reviewedThroughWave: 0,
     });
     validateRunRecord(record);
     validateValueSizes(RUN_ENTITY, record);
@@ -523,14 +538,32 @@ export function createStoreFromBackend(backend, options = {}) {
    */
   async function updateRun(runId, patch, updateOptions) {
     assertString(runId, 'runId');
-    const expectedUpdatedAt =
-      updateOptions === undefined || updateOptions === null
-        ? undefined
-        : assertNumber(
-            updateOptions.expectedUpdatedAt,
-            'updateRun expectedUpdatedAt',
-            { optional: true },
-          );
+    const options = updateOptions === undefined || updateOptions === null
+      ? {}
+      : assertPlainObject(updateOptions, 'updateRun options');
+    const expectedUpdatedAt = assertNumber(
+      options.expectedUpdatedAt,
+      'updateRun expectedUpdatedAt',
+      { optional: true },
+    );
+    // Integer claim. `0` is a real value (no wave reviewed yet), so a missing
+    // option stays `undefined` and is not coerced to 0.
+    const expectedReviewedWave = assertInteger(
+      options.expectedReviewedWave,
+      'updateRun expectedReviewedWave',
+      { optional: true, min: 0 },
+    );
+    const expectedStatus = options.expectedStatus === undefined
+      ? undefined
+      : assertEnum(options.expectedStatus, 'updateRun expectedStatus', RUN_STATUSES);
+    const claimCount = [expectedUpdatedAt, expectedReviewedWave, expectedStatus]
+      .filter((value) => value !== undefined)
+      .length;
+    if (claimCount > 1) {
+      throw new StoreValidationError(
+        'updateRun compare-and-swap accepts one field: updatedAt, reviewedThroughWave, or status',
+      );
+    }
 
     const existing = await getRun(runId);
     if (!existing) {
@@ -547,6 +580,17 @@ export function createStoreFromBackend(backend, options = {}) {
         existing.updatedAt,
       );
     }
+    // A lost integer or string claim returns null. Callers retry or stop.
+    // The condition is not `updatedAt`: Forge has rejected float equality.
+    if (
+      expectedReviewedWave !== undefined &&
+      existing.reviewedThroughWave !== expectedReviewedWave
+    ) {
+      return null;
+    }
+    if (expectedStatus !== undefined && existing.status !== expectedStatus) {
+      return null;
+    }
 
     const merged = applyPatch(
       /** @type {Record<string, unknown>} */ (existing),
@@ -557,6 +601,27 @@ export function createStoreFromBackend(backend, options = {}) {
     merged.updatedAt = nextTimestamp(existing.updatedAt, clock);
     validateRunRecord(merged);
     validateValueSizes(RUN_ENTITY, merged);
+
+    if (expectedReviewedWave !== undefined) {
+      const updated = await backend.updateIfMatch(
+        RUN_ENTITY,
+        runId,
+        merged,
+        'reviewedThroughWave',
+        expectedReviewedWave,
+      );
+      return updated ? /** @type {import('./types.js').Run} */ (merged) : null;
+    }
+    if (expectedStatus !== undefined) {
+      const updated = await backend.updateIfMatch(
+        RUN_ENTITY,
+        runId,
+        merged,
+        'status',
+        expectedStatus,
+      );
+      return updated ? /** @type {import('./types.js').Run} */ (merged) : null;
+    }
 
     if (expectedUpdatedAt === undefined) {
       await backend.set(RUN_ENTITY, runId, merged);
@@ -632,6 +697,9 @@ export function createStoreFromBackend(backend, options = {}) {
         // "no dependencies" from a row written before this field existed.
         // Old rows simply omit it; readers treat that as `[]`.
         dependsOn: readDependsOn(source.dependsOn, `steps[${offset}]`),
+        // Always store the wave. A draft that omits it is wave 1 (the plan).
+        // The lead passes 2 or 3 when it spawns the next wave.
+        wave: readWave(source.wave, `steps[${offset}].wave`),
         skill: source.skill === undefined
           ? undefined
           : assertString(source.skill, `steps[${offset}].skill`),
@@ -704,6 +772,20 @@ export function createStoreFromBackend(backend, options = {}) {
    * @param {string} field
    * @returns {number[]}
    */
+  /**
+   * Wave number for a new step. Omitted means wave 1.
+   *
+   * @param {unknown} value
+   * @param {string} field
+   * @returns {number}
+   */
+  function readWave(value, field) {
+    if (value === undefined || value === null) {
+      return 1;
+    }
+    return assertInteger(value, field, { min: 1 });
+  }
+
   function readDependsOn(value, field) {
     if (value === undefined || value === null) {
       return [];

@@ -141,6 +141,11 @@ export function resolveDependencies(overrides = {}) {
         setTimeout(resolve, ms);
       })),
     env: overrides.env ?? process.env,
+    // Optional Forge LLM client (`{chat, list}`). Absent in unit tests, so
+    // the lead uses its deterministic rules. `allowLeadLlm: false` is the
+    // issue trigger: that invocation is too short for a model call.
+    llm: overrides.llm,
+    allowLeadLlm: overrides.allowLeadLlm !== false,
   };
 
   if (!dependencies.store || typeof dependencies.store !== 'object') {

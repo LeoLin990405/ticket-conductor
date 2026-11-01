@@ -515,7 +515,12 @@ export async function stepWorkerHandler(event, overrides) {
       const report = await reportStep(
         claimedStep.stepId,
         { status: 'done', output },
-        dependencies,
+        {
+          ...dependencies,
+          // The same client the worker just used, when a test or the runtime
+          // passed one. The lead falls back to rules when this is missing.
+          llm: overrides?.llm ?? dependencies.llm,
+        },
       );
       return {
         status: 'done',

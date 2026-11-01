@@ -25,7 +25,7 @@ Entity `event`. The key is `${runId}#${seq}` and is **not** stored as an attribu
 |---|---|---|
 | `runId` | string | Partition of `by-run`. An attribute, because it is not the key. |
 | `seq` | integer | Order. Range of `by-run` and `by-journal`. |
-| `kind` | string | `plan.created`, `step.queued`, `step.started`, `step.succeeded`, `step.failed`, `step.retried`, `watchdog.self-heal`, `effect.written`, `memory.written`, `replan`, `run.forked`. |
+| `kind` | string | `plan.created`, `step.queued`, `step.started`, `step.succeeded`, `step.failed`, `step.retried`, `watchdog.self-heal`, `effect.written`, `memory.written`, `replan`, `run.forked`, `wave_started`, `lead_decision`, `digest_written`. The last three are the SuperAgent lead loop (see [docs/wp14-demo.md](wp14-demo.md)). |
 | `at` | float | Epoch milliseconds. Stored for durations. Never a query condition. |
 | `journalKey` | string | Effect `requestKey`, or the step-result key. Partition of `by-journal`. |
 | `span` | any | OTel GenAI attributes. |

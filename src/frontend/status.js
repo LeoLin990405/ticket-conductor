@@ -11,6 +11,7 @@ const APPEARANCE = {
   queued: 'default',
   waiting: 'new',
   running: 'inprogress',
+  'awaiting-review': 'moved',
   done: 'success',
   blocked: 'removed',
   failed: 'removed',
@@ -33,7 +34,9 @@ export function lozengeAppearance(status) {
  * @returns {boolean}
  */
 export function isRunning(status) {
-  return status === 'running';
+  // `awaiting-review` is paused, but the panel keeps polling so a reply
+  // shows up without a manual refresh.
+  return status === 'running' || status === 'awaiting-review';
 }
 
 /**
@@ -63,7 +66,13 @@ export function eventAppearance(kind) {
   if (kind === 'step.succeeded' || kind === 'effect.written' || kind === 'memory.written') {
     return 'success';
   }
-  if (kind === 'step.started') {
+  if (kind === 'step.started' || kind === 'wave_started') {
+    return 'inprogress';
+  }
+  if (kind === 'lead_decision' || kind === 'lead') {
+    return 'new';
+  }
+  if (kind === 'digest_written' || kind === 'digest' || kind === 'wave') {
     return 'inprogress';
   }
   return 'default';

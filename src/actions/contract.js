@@ -129,6 +129,7 @@ export function publicStatusStep(step) {
     attempt: step.attempt,
     skill: step.skill || null,
     brief: step.brief || null,
+    wave: Number.isInteger(step.wave) && step.wave > 0 ? step.wave : 1,
   };
 }
 
@@ -150,5 +151,9 @@ export function publicRun(run) {
     summary: run.summary === undefined ? null : run.summary,
     createdAt: run.createdAt ?? null,
     updatedAt: run.updatedAt ?? null,
+    reviewedThroughWave: Number.isInteger(run.reviewedThroughWave)
+      ? run.reviewedThroughWave
+      : 0,
+    leadAction: run.ledger?.lastDecision?.action || null,
   };
 }
