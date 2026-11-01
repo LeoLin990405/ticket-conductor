@@ -1,0 +1,400 @@
+/**
+ * Run state machine for Ticket Conductor (WP3).
+ *
+ * Responsibilities (docs/TASKS.md, WP3):
+ * - `startRun` moves a run from `planning` to `running`, enqueues every step on
+ *   `step-queue`, and emits one deterministic `createIssue` effect per step so
+ *   each step gets a Jira child issue.
+ * - `reportStep` records a worker/trigger result and recomputes the run status.
+ * - `recomputeRunStatus` derives the run status from its steps: any failed or
+ *   blocked step blocks the run; all steps done completes the run and appends a
+ *   `summarize` step that writes the run summary/decisions for WP6.
+ *
+ * Status ownership:
+ * - WP3 only changes a run while it is `planning` or `running`.
+ * - `done`, `blocked`, and `failed` are terminal here. A late or duplicate
+ *   report cannot reopen a finished run.
+ *
+ * Jira writes are never performed here. The `createIssue` effect is handed to
+ * WP2's `enqueueEffect`; WP2's applier performs the REST call and stores the
+ * child issue key on the step.
+ *
+ * All functions accept an optional dependency object as their last argument.
+ * Production calls `startRun(runId)` and uses the lazy defaults from
+ * `dependencies.js`; tests pass a memory store plus a stub effects queue.
+ *
+ * @module run/stateMachine
+ */
+
+import {
+  ConflictError,
+  NotFoundError,
+  STEP_STATUSES,
+  StoreValidationError,
+} from '../store/index.js';
+
+import { resolveDependencies, STEP_DEADLINE_MS } from './dependencies.js';
+import { withLock } from './locks.js';
+
+/**
+ * Statuses after which a run must not change again in WP3.
+ * @constant {ReadonlyArray<import('../store/types.js').RunStatus>}
+ */
+const TERMINAL_RUN_STATUSES = Object.freeze(['done', 'blocked', 'failed']);
+
+/**
+ * Worker type of the automatic closing step.
+ * @constant {string}
+ */
+export const SUMMARIZE_WORKER_TYPE = 'summarize';
+
+/**
+ * @param {unknown} value
+ * @returns {Record<string, any>}
+ */
+function asRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? /** @type {Record<string, any>} */ (value)
+    : {};
+}
+
+/**
+ * Build the WP2 `createIssue` payload for one step.
+ *
+ * `parentKey` is the Epic. The default issue type is `Sub-task`; a plan may
+ * override it through `step.input.issueType` for projects that use a custom
+ * child issue type.
+ *
+ * @param {import('../store/types.js').Run} run
+ * @param {import('../store/types.js').Step} step
+ * @returns {{projectKey: string, parentKey: string, summary: string, description: string, issueType: string}}
+ */
+export function buildCreateIssuePayload(run, step) {
+  const input = asRecord(step.input);
+  const description =
+    typeof input.description === 'string' && input.description.length > 0
+      ? input.description
+      : `Goal: ${run.goal}\n\nStep: ${step.title}`;
+  return {
+    projectKey: run.projectKey,
+    parentKey: run.epicKey,
+    summary: step.title,
+    description,
+    issueType:
+      typeof input.issueType === 'string' && input.issueType.length > 0
+        ? input.issueType
+        : 'Sub-task',
+  };
+}
+
+/**
+ * Read a run or throw the shared store `NotFoundError`.
+ *
+ * @param {import('../store/types.js').Store} store
+ * @param {string} runId
+ * @returns {Promise<import('../store/types.js').Run>}
+ */
+async function requireRun(store, runId) {
+  const run = await store.getRun(runId);
+  if (!run) {
+    throw new NotFoundError('run', runId);
+  }
+  return run;
+}
+
+/**
+ * Patch a run with optimistic concurrency and a small retry loop.
+ *
+ * The in-process run lock already serialises WP3 work for one run, but a trigger
+ * or the UI can update the same run from another function instance. Retrying a
+ * `ConflictError` against the freshly read `updatedAt` keeps the state machine
+ * usable under that normal Forge concurrency.
+ *
+ * @param {import('../store/types.js').Store} store
+ * @param {string} runId
+ * @param {Partial<import('../store/types.js').Run>} patch
+ * @returns {Promise<import('../store/types.js').Run>}
+ */
+async function patchRun(store, runId, patch) {
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const current = await requireRun(store, runId);
+    try {
+      return await store.updateRun(runId, patch, {
+        expectedUpdatedAt: current.updatedAt,
+      });
+    } catch (error) {
+      lastError = error;
+      if (!(error instanceof ConflictError) && error?.name !== 'ConflictError') {
+        throw error;
+      }
+    }
+  }
+  throw lastError;
+}
+
+/**
+ * Append the automatic `summarize` step exactly once.
+ *
+ * The step is generated after the run reaches `done`. It has no child issue:
+ * its job is to concatenate the completed step outputs and emit the
+ * `[Conductor memory]` Epic comment that WP6 later turns into memory records.
+ *
+ * @param {object} dependencies Resolved WP3 dependencies.
+ * @param {import('../store/types.js').Run} run
+ * @param {import('../store/types.js').Step[]} steps
+ * @returns {Promise<import('../store/types.js').Step|null>}
+ */
+async function ensureSummarizeStep(dependencies, run, steps) {
+  if (steps.some((step) => step.workerType === SUMMARIZE_WORKER_TYPE)) {
+    return null;
+  }
+
+  let summarizeStep;
+  try {
+    [summarizeStep] = await dependencies.store.createSteps(run.runId, [
+      {
+        title: `Summarize run: ${run.goal}`,
+        workerType: SUMMARIZE_WORKER_TYPE,
+        input: { auto: true },
+      },
+    ]);
+  } catch (error) {
+    dependencies.logger.error('WP3 could not create the summarize step', error);
+    return null;
+  }
+
+  try {
+    await dependencies.enqueueStep({
+      runId: run.runId,
+      stepId: summarizeStep.stepId,
+      attempt: summarizeStep.attempt,
+    });
+  } catch (error) {
+    // The step is queued in storage; WP4's watchdog will retry it after the
+    // queued-age threshold even if this immediate enqueue fails.
+    dependencies.logger.error('WP3 could not enqueue the summarize step', error);
+  }
+
+  return summarizeStep;
+}
+
+/**
+ * Recompute a run status without taking the run lock.
+ *
+ * Called from `reportStep` while it already holds `run:<runId>`.
+ *
+ * @param {object} dependencies Resolved WP3 dependencies.
+ * @param {string} runId
+ * @returns {Promise<import('../store/types.js').Run>}
+ */
+async function recomputeRunStatusUnlocked(dependencies, runId) {
+  const run = await requireRun(dependencies.store, runId);
+
+  // Terminal runs stay terminal. The automatic summarize step may still run
+  // after the run is done, but it cannot change the run back to running.
+  if (TERMINAL_RUN_STATUSES.includes(run.status)) {
+    return run;
+  }
+
+  const steps = await dependencies.store.listSteps(runId);
+  const blocked = steps.some(
+    (step) => step.status === 'failed' || step.status === 'blocked',
+  );
+
+  if (blocked) {
+    if (run.status === 'blocked') {
+      return run;
+    }
+    const blockedRun = await patchRun(dependencies.store, runId, {
+      status: 'blocked',
+    });
+    return blockedRun;
+  }
+
+  const allDone =
+    steps.length > 0 && steps.every((step) => step.status === 'done');
+
+  if (allDone) {
+    const doneRun = await patchRun(dependencies.store, runId, {
+      status: 'done',
+    });
+    await ensureSummarizeStep(dependencies, doneRun, steps);
+    return doneRun;
+  }
+
+  if (run.status === 'planning') {
+    // startRun normally performs this transition. Reaching planning here means
+    // the run was created but never dispatched; leave it for startRun.
+    return run;
+  }
+
+  if (run.status !== 'running') {
+    return patchRun(dependencies.store, runId, { status: 'running' });
+  }
+  return run;
+}
+
+/**
+ * Start a planned run (docs/TASKS.md, WP3).
+ *
+ * Behaviour:
+ * 1. `planning -> running` with an optimistic run update.
+ * 2. For each step, enqueue one `createIssue` effect. The discriminator is
+ *    fixed (`child-issue`), so a retried `startRun` cannot create a second Jira
+ *    issue for the same step.
+ * 3. Push `{runId, stepId, attempt}` to `step-queue` for each step.
+ *
+ * Calling `startRun` on a run that is already running or terminal is a no-op:
+ * dispatch is idempotent and returns the current record. This also protects
+ * `dispatch-run` retries from double-queueing every step.
+ *
+ * @param {string} runId
+ * @param {Partial<import('./dependencies.js').Wp3Dependencies>} [overrides]
+ * @returns {Promise<import('../store/types.js').Run>}
+ */
+export async function startRun(runId, overrides) {
+  const dependencies = resolveDependencies(overrides);
+  if (typeof runId !== 'string' || runId.length === 0) {
+    throw new StoreValidationError('startRun runId is required');
+  }
+
+  return withLock(`run:${runId}`, async () => {
+    const run = await requireRun(dependencies.store, runId);
+    if (run.status !== 'planning') {
+      return run;
+    }
+
+    const steps = await dependencies.store.listSteps(runId);
+    const runningRun = await patchRun(dependencies.store, runId, {
+      status: 'running',
+    });
+
+    // Effects first, then step events. WP2's applier can create the child
+    // issues while the step workers start. Both queues are at-least-once, and
+    // every key is deterministic, so order only affects latency, not
+    // correctness.
+    for (const step of steps) {
+      await dependencies.enqueueEffect({
+        runId,
+        stepId: step.stepId,
+        kind: 'createIssue',
+        payload: buildCreateIssuePayload(runningRun, step),
+        discriminator: 'child-issue',
+      });
+    }
+
+    for (const step of steps) {
+      await dependencies.enqueueStep({
+        runId,
+        stepId: step.stepId,
+        attempt: step.attempt,
+      });
+    }
+
+    return runningRun;
+  });
+}
+
+/**
+ * Record a step result and recompute the run (docs/TASKS.md, WP3).
+ *
+ * `status` is normally one of `done`, `failed`, or `blocked`; the other step
+ * statuses are accepted so a trigger can report an in-progress state without a
+ * separate API. Once a step is terminal, later reports are ignored (terminal
+ * wins) so an at-least-once Jira trigger cannot flip a finished step.
+ *
+ * @param {string} stepId
+ * @param {{status: import('../store/types.js').StepStatus, output?: any, error?: any}} report
+ * @param {Partial<import('./dependencies.js').Wp3Dependencies>} [overrides]
+ * @returns {Promise<{step: import('../store/types.js').Step, run: import('../store/types.js').Run}>}
+ */
+export async function reportStep(stepId, report, overrides) {
+  const dependencies = resolveDependencies(overrides);
+  if (typeof stepId !== 'string' || stepId.length === 0) {
+    throw new StoreValidationError('reportStep stepId is required');
+  }
+  if (!report || typeof report !== 'object' || Array.isArray(report)) {
+    throw new StoreValidationError('reportStep report must be an object');
+  }
+  if (!STEP_STATUSES.includes(report.status)) {
+    throw new StoreValidationError(
+      `reportStep status must be one of ${STEP_STATUSES.join(', ')}`,
+    );
+  }
+
+  const initialStep = await dependencies.store.getStep(stepId);
+  if (!initialStep) {
+    throw new NotFoundError('step', stepId);
+  }
+
+  return withLock(`run:${initialStep.runId}`, async () => {
+    const step = await dependencies.store.getStep(stepId);
+    if (!step) {
+      throw new NotFoundError('step', stepId);
+    }
+
+    // Terminal steps are immutable. A duplicate trigger is a no-op.
+    if (
+      step.status === 'done' ||
+      step.status === 'failed' ||
+      step.status === 'blocked'
+    ) {
+      const run = await recomputeRunStatusUnlocked(
+        dependencies,
+        step.runId,
+      );
+      return { step, run };
+    }
+
+    /** @type {Record<string, any>} */
+    const patch = { status: report.status };
+    if (Object.prototype.hasOwnProperty.call(report, 'output')) {
+      patch.output = report.output;
+    }
+    if (Object.prototype.hasOwnProperty.call(report, 'error')) {
+      patch.error = report.error;
+    } else if (report.status === 'done') {
+      // Clear an error left by an earlier running report.
+      patch.error = undefined;
+    }
+
+    const updatedStep = await dependencies.store.updateStep(stepId, patch);
+    const run = await recomputeRunStatusUnlocked(
+      dependencies,
+      updatedStep.runId,
+    );
+    return { step: updatedStep, run };
+  });
+}
+
+/**
+ * Recompute a run from its current steps (docs/TASKS.md, WP3).
+ *
+ * - any `failed`/`blocked` step -> run `blocked`;
+ * - all steps `done` -> run `done` and append one `summarize` step;
+ * - otherwise the run remains/stays `running`.
+ *
+ * @param {string} runId
+ * @param {Partial<import('./dependencies.js').Wp3Dependencies>} [overrides]
+ * @returns {Promise<import('../store/types.js').Run>}
+ */
+export async function recomputeRunStatus(runId, overrides) {
+  const dependencies = resolveDependencies(overrides);
+  if (typeof runId !== 'string' || runId.length === 0) {
+    throw new StoreValidationError('recomputeRunStatus runId is required');
+  }
+  return withLock(`run:${runId}`, () =>
+    recomputeRunStatusUnlocked(dependencies, runId),
+  );
+}
+
+/**
+ * Deadline used when a worker claims a step. Exported for WP4 and for tests.
+ *
+ * @param {number} startedAt
+ * @returns {number}
+ */
+export function deadlineFor(startedAt) {
+  return startedAt + STEP_DEADLINE_MS;
+}

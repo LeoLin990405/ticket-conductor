@@ -1,0 +1,212 @@
+/**
+ * Acceptance scenario tests for WP3 (docs/TASKS.md).
+ *
+ * These use the real state machine, real worker registry, and the WP1 memory
+ * adapter. WP2 is represented by the harness stub because `src/effects/` is
+ * built on a parallel branch.
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { resetLocks } from '../locks.js';
+import { startRun } from '../stateMachine.js';
+import {
+  registerWorkerType,
+  resetWorkerTypes,
+  stepWorkerHandler,
+} from '../../worker/index.js';
+
+import { createHarness } from './harness.js';
+
+test.afterEach(() => {
+  resetWorkerTypes();
+  resetLocks();
+});
+
+test('scenario: a four-step run reaches done and produces the Epic summary', async () => {
+  const harness = createHarness();
+  const run = await harness.createRun();
+  await harness.createSteps(run.runId, [
+    { title: 'Research refunds', workerType: 'research', input: {} },
+    {
+      title: 'Draft refund spec',
+      workerType: 'draft-spec',
+      input: { description: 'Add refund API.', acceptanceCriteria: ['Refunds work'] },
+    },
+    { title: 'Check dependencies', workerType: 'check-deps', input: {} },
+    { title: 'Research competitors', workerType: 'research', input: {} },
+  ]);
+
+  const startedRun = await startRun(run.runId, harness.dependencies);
+  assert.equal(startedRun.status, 'running');
+  assert.equal(harness.stepEvents.length, 4);
+
+  // Exactly one deterministic createIssue effect per step, with the contract's
+  // payload fields (WP2 applies these to Jira).
+  const createEffects = harness.enqueuedEffects.filter(
+    (effect) => effect.kind === 'createIssue',
+  );
+  assert.equal(createEffects.length, 4);
+  assert.deepEqual(createEffects[0], {
+    runId: run.runId,
+    stepId: (await harness.store.listSteps(run.runId))[0].stepId,
+    kind: 'createIssue',
+    payload: {
+      projectKey: 'TC',
+      parentKey: 'TC-1',
+      summary: 'Research refunds',
+      description: `Goal: Ship payment refunds\n\nStep: Research refunds`,
+      issueType: 'Sub-task',
+    },
+    discriminator: 'child-issue',
+  });
+
+  // Dispatch is idempotent: a second startRun must not queue the steps twice.
+  const secondStart = await startRun(run.runId, harness.dependencies);
+  assert.equal(secondStart.status, 'running');
+  assert.equal(harness.stepEvents.length, 4);
+
+  const results = await harness.processAll();
+  assert.equal(results.filter((result) => result.status === 'done').length, 5);
+
+  const finalRun = await harness.store.getRun(run.runId);
+  assert.equal(finalRun.status, 'done');
+  assert.match(String(finalRun.summary), /completed 4 step\(s\)/);
+
+  const steps = await harness.store.listSteps(run.runId);
+  assert.equal(steps.length, 5, 'four planned steps plus the automatic summary');
+  assert.ok(steps.every((step) => step.status === 'done'));
+  assert.ok(
+    steps.every((step) => typeof step.deadlineAt === 'number'),
+    'each worker sets deadlineAt when it claims the step',
+  );
+  assert.ok(
+    steps.every((step) => step.deadlineAt === harness.now + 12 * 60 * 1000),
+  );
+
+  const summarizeStep = steps.find((step) => step.workerType === 'summarize');
+  assert.ok(summarizeStep);
+  assert.equal(summarizeStep.input.auto, true);
+
+  // The summarize worker emits the WP6 marker comment on the Epic.
+  const memoryEffect = harness.enqueuedEffects.find(
+    (effect) =>
+      effect.kind === 'comment' &&
+      effect.payload.issueKey === 'TC-1' &&
+      effect.discriminator === 'run-memory-summary',
+  );
+  assert.ok(memoryEffect);
+  assert.match(memoryEffect.payload.bodyText, /^\[Conductor memory\]/);
+  assert.match(memoryEffect.payload.bodyText, /Draft refund spec|completed 4/);
+});
+
+test('scenario: a failed step blocks the run and the failing worker is recorded', async () => {
+  const harness = createHarness();
+  const run = await harness.createRun();
+  await harness.createSteps(run.runId, [
+    { title: 'Draft the plan', workerType: 'draft-spec', input: {} },
+    { title: 'Explode', workerType: 'boom', input: {} },
+  ]);
+
+  registerWorkerType('boom', async () => {
+    throw new Error('worker exploded');
+  });
+
+  await startRun(run.runId, harness.dependencies);
+  const results = await harness.processAll();
+
+  const failed = results.find((result) => result.status === 'failed');
+  assert.ok(failed);
+  assert.equal(failed.error.message, 'worker exploded');
+
+  const finalRun = await harness.store.getRun(run.runId);
+  assert.equal(finalRun.status, 'blocked');
+
+  const steps = await harness.store.listSteps(run.runId);
+  assert.equal(steps.length, 2, 'no summarize step is added to a blocked run');
+  const boomStep = steps.find((step) => step.workerType === 'boom');
+  assert.equal(boomStep.status, 'failed');
+  assert.equal(boomStep.error.message, 'worker exploded');
+});
+
+test('scenario: a duplicate step event is a no-op', async () => {
+  const harness = createHarness();
+  let calls = 0;
+  registerWorkerType('counted', async () => {
+    calls += 1;
+    return {
+      output: { summary: 'counted once' },
+      effects: [
+        {
+          kind: 'comment',
+          payload: { issueKey: 'TC-1', bodyText: 'only once' },
+          discriminator: 'counted-comment',
+        },
+      ],
+    };
+  });
+
+  const run = await harness.createRun();
+  await harness.createSteps(run.runId, [
+    { title: 'Count me', workerType: 'counted', input: {} },
+  ]);
+  await startRun(run.runId, harness.dependencies);
+
+  const [event] = harness.stepEvents;
+  const first = await stepWorkerHandler({ body: event }, harness.dependencies);
+  assert.equal(first.status, 'done');
+  assert.equal(calls, 1);
+
+  const effectsAfterFirst = harness.enqueuedEffects.length;
+  const second = await stepWorkerHandler(event, harness.dependencies);
+  assert.equal(second.status, 'duplicate');
+  assert.equal(calls, 1, 'the worker handler must not run twice');
+  assert.equal(
+    harness.enqueuedEffects.length,
+    effectsAfterFirst,
+    'duplicate delivery must not emit effects',
+  );
+
+  const steps = await harness.store.listSteps(run.runId);
+  assert.equal(steps[0].status, 'done');
+  assert.equal(steps[0].output.summary, 'counted once');
+});
+
+test('stale attempt exits before running the worker or emitting effects', async () => {
+  const harness = createHarness();
+  let calls = 0;
+  registerWorkerType('counted', async () => {
+    calls += 1;
+    return { output: {} };
+  });
+
+  const run = await harness.createRun();
+  const [step] = await harness.createSteps(run.runId, [
+    { title: 'Count me', workerType: 'counted', input: {} },
+  ]);
+  await startRun(run.runId, harness.dependencies);
+
+  // Simulate the watchdog incrementing the attempt before this older event is
+  // delivered. The event still says attempt 0.
+  await harness.store.updateStep(step.stepId, { attempt: 1 });
+
+  const result = await harness.processNext();
+  assert.equal(result.status, 'stale');
+  assert.equal(calls, 0);
+  assert.equal(harness.enqueuedEffects.filter((e) => e.kind === 'comment').length, 0);
+});
+
+test('an unknown worker type fails the step and blocks the run', async () => {
+  const harness = createHarness();
+  const run = await harness.createRun();
+  await harness.createSteps(run.runId, [
+    { title: 'Mystery', workerType: 'not-installed', input: {} },
+  ]);
+
+  await startRun(run.runId, harness.dependencies);
+  const [result] = await harness.processAll();
+  assert.equal(result.status, 'failed');
+  assert.equal(result.error.code, 'UNKNOWN_WORKER_TYPE');
+  assert.equal((await harness.store.getRun(run.runId)).status, 'blocked');
+});
