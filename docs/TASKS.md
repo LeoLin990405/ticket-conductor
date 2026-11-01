@@ -1,0 +1,234 @@
+# Ticket Conductor — Work Packages
+
+Owners are **suggestions** (cursor = Forge/manifest/UI Kit/integration, dsh = backend queue/storage/watchdog, grok = prompts/demo/scenarios/video). The coordinator may reassign. File ownership is exclusive: only the owning package edits those paths; anything else goes through the coordinator. Interfaces below are contracts — change them only via a PR that also updates this file.
+
+Shared conventions: ESM JavaScript (Node 22 local, `nodejs24.x` runtime), JSDoc types, tests with `node --test` (`npm test`), queues `step-queue` and `effect-queue`, all timestamps epoch ms, IDs uuid v4.
+
+| ID | Title | Suggested owner | Depends on |
+|---|---|---|---|
+| WP0 | Week-1 capability spikes: LLM access, agent delegation, rovo:skill, Forge SQL | cursor | none (blocks final decisions for WP3/WP5/WP7, but those start on the default design) |
+| WP1 | Data model and storage layer | dsh | WP0 Q4 (can start immediately on Entity Store) |
+| WP2 | Idempotent effects queue + applier | dsh | WP1 interface (code against it; use memory adapter) |
+| WP3 | Step workers + run state machine | dsh | WP1, WP2 |
+| WP4 | Watchdog (scheduled retry of stuck steps) | dsh | WP1, WP2, WP3 interfaces |
+| WP5 | Rovo action handlers (accept + enqueue only) | cursor | WP1, WP3 (startRun), WP6 (recall/record) |
+| WP6 | Run memory: write-back and recall | dsh | WP1, WP2 |
+| WP7 | Router/agent prompts, demo data, test scenarios, video script | grok | WP5 interface (prompt); WP0 Q2/Q3 may change wording |
+| WP8 | UI Kit Run panel (jira:issuePanel) | cursor | WP1 interface |
+| WP9 | Integration: manifest, handler exports, Jira trigger, CI | cursor | all others (incremental; can start with skeleton exports) |
+
+## WP0 — Week-1 capability spikes: LLM access, agent delegation, rovo:skill, Forge SQL
+
+- **Suggested owner:** cursor
+- **Files owned:** `spikes/`, `docs/spikes/`
+- **Dependencies:** none (blocks final decisions for WP3/WP5/WP7, but those start on the default design)
+
+### Inputs / outputs / interface
+
+Inputs: current hello-codegeist app (dev env, zhongyuelin990405.atlassian.net).
+Outputs: `docs/spikes/WP0-REPORT.md` answering Q1–Q4 from docs/DESIGN.md §6 with yes/no, evidence (doc URL, `forge logs` excerpt, screenshot) and the chosen fallback. Throwaway spike code lives only under `spikes/` (separate manifests or branches, never merged into root manifest.yml).
+Spikes:
+1. Q1: can a Forge function call an Atlassian-hosted LLM? Try documented Forge LLM API if it exists; record the exact API.
+2. Q2: can rovo:agent A invoke agent B (agentConnector / assignable agents)?
+3. Q3: rovo:skill manifest syntax; does `forge lint` accept it; is it invocable by other agents?
+4. Q4: Forge SQL availability + quotas; Entity Store index query patterns needed by WP1.
+5. Confirm consumer `timeoutSeconds: 900` works and queue push from an action works within 55 s.
+
+### Acceptance criteria
+
+Report merged; each question has a decision + fallback; coordinator updates DESIGN.md §6 accordingly. No production deploy.
+
+## WP1 — Data model and storage layer
+
+- **Suggested owner:** dsh
+- **Files owned:** `src/store/ (and tests under src/store/__tests__/)`
+- **Dependencies:** WP0 Q4 (can start immediately on Entity Store)
+
+### Inputs / outputs / interface
+
+Implements DESIGN.md §3 on Custom Entity Store (`@forge/kvs` / `@forge/api` storage). Entity/index definitions are delivered as a YAML snippet `src/store/entities.manifest.yml` that WP9 pastes into manifest.yml.
+Interface (ESM, `src/store/index.js`):
+```js
+createRun({epicKey, projectKey, goal, createdBy}) -> Run            // status 'planning'
+getRun(runId) -> Run|null
+listRunsByEpic(epicKey, {limit}) -> Run[]
+updateRun(runId, patch, {expectedUpdatedAt}) -> Run                 // optimistic, throws ConflictError
+createSteps(runId, steps[{title, workerType, input}]) -> Step[]     // idx 0..n-1, status 'queued', attempt 0
+getStep(stepId) -> Step|null
+listSteps(runId) -> Step[]
+updateStep(stepId, patch) -> Step
+findStuckSteps(nowMs) -> Step[]                                     // running & deadlineAt<now, or queued >10min
+putEffectIfAbsent(effect) -> {effect, created:boolean}               // keyed by requestKey
+getEffect(requestKey) / updateEffect(requestKey, patch) / listEffectsByStatus(status)
+addMemory(mem) / listMemoriesByProject(projectKey, {limit}) / supersedeMemory(memId, byMemId)
+```
+Types documented in `src/store/types.js` (JSDoc).
+
+### Acceptance criteria
+
+Unit tests with an in-memory adapter (`src/store/memoryAdapter.js`) pass via `npm test`; Forge adapter used in prod; all functions JSDoc-typed; values >64 KiB rejected with clear error.
+
+## WP2 — Idempotent effects queue + applier
+
+- **Suggested owner:** dsh
+- **Files owned:** `src/effects/`
+- **Dependencies:** WP1 interface (code against it; use memory adapter)
+
+### Inputs / outputs / interface
+
+Interface:
+```js
+requestKeyFor({runId, stepId, kind, discriminator}) -> string        // sha256 hex
+enqueueEffect({runId, stepId, kind, payload, discriminator}) -> {requestKey, created}
+// pushes {requestKey} to queue 'effect-queue'
+effectApplierHandler(event)                                         // consumer for effect-queue
+```
+Kinds and payloads:
+- `createIssue` `{projectKey, parentKey, summary, description, issueType}` -> result `{issueKey}`; also sets step.childIssueKey
+- `comment` `{issueKey, bodyAdf|bodyText}` -> `{commentId}`
+- `transition` `{issueKey, toStatusName}` -> `{transitionId}`
+Retries: up to 5 tries with re-push (delay via queue `delayInSeconds`), then status `failed` and step -> `blocked`.
+
+### Acceptance criteria
+
+Duplicate enqueue with same key creates exactly one Jira mutation (test with mocked `requestJira`); applied effects are never re-applied; unit tests pass.
+
+## WP3 — Step workers + run state machine
+
+- **Suggested owner:** dsh
+- **Files owned:** `src/worker/`, `src/run/`
+- **Dependencies:** WP1, WP2
+
+### Inputs / outputs / interface
+
+Interface:
+```js
+// src/run/stateMachine.js
+startRun(runId) -> Run              // planning->running, enqueue all steps, emits createIssue effects per step
+reportStep(stepId, {status, output, error}) -> {step, run}   // recompute run status
+recomputeRunStatus(runId) -> Run    // all done->done (+ enqueue summarize step); any failed->blocked
+// src/worker/index.js
+stepWorkerHandler(event)            // consumer for 'step-queue', payload {runId, stepId, attempt}
+registerWorkerType(name, async (step, ctx) => ({output, effects:[...]}))
+```
+Built-in worker types (deterministic unless WP0 Q1 enables LLM): `research` (JQL search for related issues), `draft-spec` (templated description from step input), `check-deps` (linked issues), `summarize` (aggregate step outputs -> summary + decisions for WP6).
+Stale attempts (event.attempt < step.attempt) exit without effects. Set `deadlineAt = now + 12min` on start.
+
+### Acceptance criteria
+
+Scenario test with memory adapter: 4-step run reaches `done`; a failed step makes run `blocked`; duplicate event is a no-op.
+
+## WP4 — Watchdog (scheduled retry of stuck steps)
+
+- **Suggested owner:** dsh
+- **Files owned:** `src/watchdog/`
+- **Dependencies:** WP1, WP2, WP3 interfaces
+
+### Inputs / outputs / interface
+
+Interface:
+```js
+watchdogHandler()                   // scheduledTrigger fiveMinute
+// uses store.findStuckSteps, re-pushes {runId, stepId, attempt+1} to 'step-queue'
+// attempt >= 3 -> step failed, run blocked, enqueueEffect comment on Epic
+// also re-pushes effects in pending/retrying older than 5 min
+```
+Env flag `CONDUCTOR_DEMO_STUCK_STEP` (forge variable) lets the demo force one step to hang once.
+
+### Acceptance criteria
+
+Tests: stuck step retried with attempt+1; 3rd failure blocks run and posts one (deduped) Epic comment; runs in <25 s for 200 steps.
+
+## WP5 — Rovo action handlers (accept + enqueue only)
+
+- **Suggested owner:** cursor
+- **Files owned:** `src/actions/`
+- **Dependencies:** WP1, WP3 (startRun), WP6 (recall/record)
+
+### Inputs / outputs / interface
+
+Handlers (each returns in <55 s, never calls Jira mutations directly):
+```js
+planSplit({epicKey, goal, steps:[{title, workerType, input}]}, ctx) -> {runId, steps, recalledMemories}
+dispatchRun({runId, confirm:true}) -> {runId, status}           // calls stateMachine.startRun; dedupe via idem:dispatch key
+getRunStatus({runId?|epicKey}) -> {run, steps:[{idx,title,status,childIssueKey,attempt}]}
+recallMemory({projectKey, query}) -> {memories:[...]}           // delegates to WP6
+recordDecision({epicKey, text, type}) -> {memId}                // delegates to WP6
+```
+Input validation (max 8 steps, allowed workerTypes from WP3 registry). Action input schemas delivered as `src/actions/actions.manifest.yml` for WP9.
+
+### Acceptance criteria
+
+Handler unit tests with mocked store; manifest snippet passes `forge lint` when merged by WP9; Router can call them in dev tunnel.
+
+## WP6 — Run memory: write-back and recall
+
+- **Suggested owner:** dsh
+- **Files owned:** `src/memory/`
+- **Dependencies:** WP1, WP2
+
+### Inputs / outputs / interface
+
+Interface:
+```js
+writeBack(runId, {summary, decisions:[{text,type}]}) -> {memIds}   // memory records + enqueueEffect comment on Epic with header "[Conductor memory]"
+recall({projectKey, query, k=5}) -> Memory[]                       // keyword/label overlap scoring, skips superseded/expired
+record({projectKey, epicKey, text, type}) -> {memId}
+```
+Called by WP3 `summarize` worker on run done, and by WP5 actions.
+
+### Acceptance criteria
+
+Tests: decisions from run 1 are returned for a related goal in run 2; superseded memory excluded; Epic comment deduped by requestKey.
+
+## WP7 — Router/agent prompts, demo data, test scenarios, video script
+
+- **Suggested owner:** grok
+- **Files owned:** `prompts/`, `demo/`, `tests/scenarios/`, `docs/VIDEO.md`, `docs/DEVPOST.md`
+- **Dependencies:** WP5 interface (prompt); WP0 Q2/Q3 may change wording
+
+### Inputs / outputs / interface
+
+Deliverables:
+- `prompts/router.md`: restricted supervisor prompt for `conductor-router` (only the 5 actions; emits plan as JSON matching WP5 `planSplit` input; always asks for confirm before `dispatch-run`; reports status from `get-run-status`; uses recalled memories). Plus `conversationStarters`.
+- `demo/seed.md` + `demo/seed.json`: demo Jira project content (Epic "Ship payment refunds", related second Epic, issues/labels) and a script or step-by-step to create them on the dev site.
+- `tests/scenarios/*.md`: end-to-end scenarios (happy path, stuck step + watchdog, duplicate request, memory recall, invalid plan) with expected UI/Jira state.
+- `docs/VIDEO.md`: 3-minute English script + shot list (follow DESIGN.md goals); `docs/DEVPOST.md`: submission copy draft.
+
+### Acceptance criteria
+
+Prompt keeps the agent inside the 5 actions in 5 adversarial tries (documented); scenarios reference real action/field names from TASKS.md; video script ≤3:00 at 150 wpm.
+
+## WP8 — UI Kit Run panel (jira:issuePanel)
+
+- **Suggested owner:** cursor
+- **Files owned:** `src/frontend/`, `src/resolvers/`
+- **Dependencies:** WP1 interface
+
+### Inputs / outputs / interface
+
+- `src/resolvers/index.js`: `panelResolver` with defs `getRunsForIssue({issueKey})`, `getRun({runId})` (read-only, uses WP1 store; <25 s).
+- `src/frontend/index.jsx`: UI Kit panel: latest run header (goal, status lozenge), step tree (idx, title, workerType, status, attempt, child issue link), timeline of effects, memory section, refresh button / polling every 5 s while running.
+- Module snippet `src/frontend/panel.manifest.yml` for WP9.
+
+### Acceptance criteria
+
+Panel renders on Epic in dev env with seeded data; empty state; blocked/failed visuals; no write operations from UI except 'Retry step' (calls a resolver that re-enqueues, optional).
+
+## WP9 — Integration: manifest, handler exports, Jira trigger, CI
+
+- **Suggested owner:** cursor
+- **Files owned:** `manifest.yml`, `src/index.js`, `src/triggers/`, `package.json`, `.github/workflows/`
+- **Dependencies:** all others (incremental; can start with skeleton exports)
+
+### Inputs / outputs / interface
+
+- Merge module snippets from WP1/WP5/WP8 into manifest.yml per DESIGN.md §4 (agent `conductor-router`, actions, consumers `step-worker`/`effect-applier` with `timeoutSeconds: 900`, scheduledTrigger `watchdog`, trigger `child-issue-updated`, issuePanel, entities, scopes). Keep app id unchanged; keep or retire hello actions.
+- `src/index.js`: export all handlers.
+- `src/triggers/childIssueUpdated.js`: on child issue Done/commented -> `reportStep`.
+- CI workflow: `npm ci`, `npm test`, `forge lint` (lint may need FORGE creds — skip if not available, never store secrets in repo; use GitHub secrets only if coordinator adds them).
+- Owns final `forge deploy -e development` only after coordinator approval.
+
+### Acceptance criteria
+
+`forge lint` clean; dev deploy shows all modules; end-to-end happy path scenario from WP7 passes on dev site.

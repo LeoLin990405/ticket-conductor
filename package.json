@@ -1,0 +1,15 @@
+{
+  "name": "ticket-conductor",
+  "version": "2.0.36-next.1",
+  "description": "Ticket Conductor - Codegeist 2026 Forge app",
+  "main": "index.js",
+  "license": "MIT",
+  "private": true,
+  "dependencies": {
+    "@forge/api": "^8.4.0-next.4"
+  },
+  "scripts": {
+    "lint": "forge lint",
+    "test": "node --test"
+  }
+}
