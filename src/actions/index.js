@@ -212,9 +212,8 @@ export async function planSplit(payload, context) {
 export async function dispatchRun(payload, _context, overrides) {
   const source = payload && typeof payload === 'object' ? payload : {};
   const runId = readString(source, 'runId');
-  if (source.confirm !== true) {
-    throw new StoreValidationError('dispatchRun requires confirm: true');
-  }
+  // Confirmation is Rovo's own card for UPDATE actions. A string or boolean
+  // `confirm` from older prompts is ignored, never required.
   const run = await startRun(runId, overrides);
   return { runId: run.runId, status: run.status };
 }
@@ -298,13 +297,19 @@ export async function recordDecision(payload) {
  * @param {Function} handler
  * @returns {Function}
  */
-export function actionHandler(handler) {
+export function actionHandler(handler, name = handler.name) {
   return async function wrapped(payload, context) {
+    const keys = payload && typeof payload === 'object' ? Object.keys(payload) : [];
+    console.log(`[action] ${name} start keys=${keys.join(',')}`);
     try {
-      return await handler(payload, context);
+      const result = await handler(payload, context);
+      console.log(`[action] ${name} ok`);
+      return result;
     } catch (error) {
       const normalized = asError(error);
+      console.error(`[action] ${name} failed`, error);
       return {
+        ok: false,
         error: normalized.message,
         code: /** @type {any} */ (normalized).code ?? 'ERROR',
       };

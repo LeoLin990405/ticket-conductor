@@ -270,3 +270,21 @@ test('Forge adapter updateEffect writes only the changed fields and appliedAt', 
   assert.equal(stored.result.commentId, '10001');
   assert.equal(stored.appliedAt, clock.current);
 });
+
+test('updates never write the row key as an attribute (Forge 422 regression)', async () => {
+  const sdk = createFakeForgeSdk();
+  const clock = createClock();
+  const store = createForgeStore({ sdk, now: clock.now, newId: createIds() });
+  const run = await store.createRun(makeRunInput());
+  clock.advance(10);
+  const updated = await store.updateRun(run.runId, { status: 'running' }, { expectedUpdatedAt: run.updatedAt });
+  assert.equal(updated.runId, run.runId);
+  const [operation] = sdk.calls.transactions.at(-1).ops;
+  assert.equal('runId' in operation.value, false);
+  assert.equal('runId' in sdk.debug.get('run', run.runId), false);
+  assert.equal((await store.getRun(run.runId)).status, 'running');
+  for (const call of sdk.calls.set) {
+    const keyField = { run: 'runId', step: 'stepId', effect: 'requestKey', memory: 'memId' }[call.entityName];
+    assert.equal(keyField in call.value, false, `${call.entityName} wrote ${keyField}`);
+  }
+});
