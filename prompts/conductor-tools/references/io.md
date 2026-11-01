@@ -84,6 +84,6 @@ Success:
 
 ## recall-memory
 
-Success: `{ "ok": true, "memories": [ /* same memory object as recalledMemories */ ] }`.
+Success: `{ "ok": true, "memories": [ /* same memory object as recalledMemories */ ], "skillIndex": [ { "name": "research", "description": "one line" } ] }`.
 
-At most five memories, and at most 1536 bytes of text. Each memory includes `scope`. A planner lesson is included only when it is accepted, has a vote, and has a scope; its `text` is the lesson summary. Rows with `supersededBy` set, and rows whose expiry is in the past, are not included.
+`memories` is at most five rows and at most 1536 bytes of text. `skillIndex` is names and descriptions only. It is not part of that budget, and it does not include the skill body. Each memory includes `scope`. A planner lesson is included only when it is accepted, has a vote, and has a scope; its `text` is the lesson summary. Rows with `supersededBy` set, and rows whose expiry is in the past, are not included. `rovo:mcp` returns this same object because it calls the action.

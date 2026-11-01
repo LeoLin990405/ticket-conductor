@@ -22,6 +22,9 @@ import { replayRun as replayRunImpl } from '../recorder/replay.js';
 import { listWorkerTypes } from '../worker/index.js';
 import { normalizePlanGraph } from '../run/graph.js';
 import { startRun } from '../run/stateMachine.js';
+import { listSkillNames } from '../skills/library.js';
+import { prepareStepDraft } from '../skills/brief.js';
+import { listSkillIndex } from '../skills/index.js';
 import {
   StoreValidationError,
   createRun,
@@ -162,7 +165,7 @@ export function parsePlanSteps(raw) {
       `a plan must contain 1 to ${MAX_PLAN_STEPS} steps`,
     );
   }
-  const allowed = new Set(listWorkerTypes());
+  const allowed = new Set([...listWorkerTypes(), ...listSkillNames()]);
   const parsed = steps.map((step, index) => {
     if (!step || typeof step !== 'object' || Array.isArray(step)) {
       throw new StoreValidationError(`steps[${index}] must be an object`);
@@ -209,26 +212,28 @@ export async function planSplit(payload, context) {
   });
   const goal = readString(source, 'goal');
   const projectKey = projectKeyFrom({ ...source, epicKey });
-  const steps = parsePlanSteps(
+  const parsed = parsePlanSteps(
     source.steps !== undefined ? source.steps : source.stepsJson,
   );
   // Accepted lessons (and matching memories) change the steps before they
   // are stored. Rejected and proposed lessons are recalled later but do not
-  // change the plan. The plan names every id it used.
+  // change the plan. The plan names every id it used. Briefs are built
+  // after that, so they see the real dependsOn indexes.
   const plan = await applyMemoriesToPlan({
     projectKey,
     epicKey,
     goal,
-    steps,
+    steps: parsed,
     maxSteps: MAX_PLAN_STEPS,
   });
+  const drafted = plan.steps.map((step) => prepareStepDraft(step, { goal }));
   const run = await createRun({
     epicKey,
     projectKey,
     goal,
     createdBy: accountId(source, context),
   });
-  const stored = await createSteps(run.runId, plan.steps);
+  const stored = await createSteps(run.runId, drafted);
   const recalledMemories = await recall({
     projectKey,
     epicKey,
@@ -347,6 +352,8 @@ export async function recallMemory(payload) {
   const query = readString(source, 'query');
   // Planner lessons are included only when a person has accepted them and
   // they carry a scope. The byte budget is the same cap plan-split uses.
+  // skillIndex is a separate field. Its descriptions are not memories and
+  // do not consume RECALL_BUDGET_BYTES.
   const memories = await recall({
     projectKey,
     query,
@@ -354,7 +361,8 @@ export async function recallMemory(payload) {
     budgetBytes: RECALL_BUDGET_BYTES,
     acceptedLessonsOnly: true,
   });
-  return { ok: true, memories: memories.map(publicMemory) };
+  const skillIndex = listSkillIndex();
+  return { ok: true, memories: memories.map(publicMemory), skillIndex };
 }
 
 /**

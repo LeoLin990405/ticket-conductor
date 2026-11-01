@@ -21,7 +21,7 @@ Call `recall-memory` before you draft.
 - `projectKey`: the Epic's project.
 - `query`: the user's goal plus the Epic summary. Keep the words that matter, including labels such as `refunds` or `ledger` when the Epic uses them.
 
-The result is `{ memories }`. Each memory has `text` and `memType` (`decision`, `lesson`, or `fact`). Follow a `decision` that matches this Epic. Mention it in the reply, with its `memType`. If `memories` is empty, say that nothing stored applies, and draft from the Epic.
+The result is `{ memories, skillIndex }`. `memories` stay inside the 1536-byte budget. `skillIndex` is a separate list of `{name, description}` and does not use that budget. Each memory has `text` and `memType` (`decision`, `lesson`, or `fact`). Follow a `decision` that matches this Epic. Mention it in the reply, with its `memType`. If `memories` is empty, say that nothing stored applies, and draft from the Epic.
 
 You cannot clear `supersededBy`. A new fact is a new `record-decision` call, not an edit of the old row.
 
@@ -31,11 +31,13 @@ Build an ordered list. Each step is work one worker can finish. Cover the outcom
 
 | `workerType` | What the step does |
 |---|---|
-| `research` | Find related issues. `input` is a JQL-sized hint, such as a project key and a label. |
+| `research` | Find related issues. `input` is a short hint, such as a label or the words to search for. |
 | `draft-spec` | Write a templated spec. `input` is the rule the spec must state. |
 | `check-deps` | Name the linked or blocking work. `input` says what dependency to check. |
+| `test-plan` | Turn the goal into test cases. `input` names the behaviour to cover. |
+| `risk-review` | List delivery risks. `input` names the area to review. |
 
-Do not put `summarize` in the plan. When every planned step is `done`, the run enqueues that worker itself. It writes the Epic comment and the memory rows.
+`workerType` must be a `name` from `recall-memory`'s `skillIndex`. That list is names and descriptions only. Do not paste a skill body into `input` or into the reply. A name that appears in `skillIndex` is valid even when it is not in the table above. That is how a new skill file is used without a code change. Do not put `summarize` in the plan. When every planned step is `done`, the run enqueues that worker itself. It writes the Epic comment and the memory rows.
 
 Each `title` is a short issue summary, under 120 characters. Each `input` is one string. Do not put an object or an array in `input`.
 

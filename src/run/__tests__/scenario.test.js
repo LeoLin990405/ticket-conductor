@@ -48,19 +48,21 @@ test('scenario: a four-step run reaches done and produces the Epic summary', asy
     (effect) => effect.kind === 'createIssue',
   );
   assert.equal(createEffects.length, 4);
-  assert.deepEqual(createEffects[0], {
-    runId: run.runId,
-    stepId: (await harness.store.listSteps(run.runId))[0].stepId,
-    kind: 'createIssue',
-    payload: {
-      projectKey: 'TC',
-      parentKey: 'TC-1',
-      summary: 'Research refunds',
-      description: `Goal: Ship payment refunds\n\nStep: Research refunds`,
-      issueType: 'Sub-task',
-    },
-    discriminator: 'child-issue',
-  });
+  const planned = await harness.store.listSteps(run.runId);
+  assert.equal(createEffects[0].stepId, planned[0].stepId);
+  assert.equal(createEffects[0].runId, run.runId);
+  assert.equal(createEffects[0].kind, 'createIssue');
+  assert.equal(createEffects[0].discriminator, 'child-issue');
+  assert.equal(createEffects[0].payload.projectKey, 'TC');
+  assert.equal(createEffects[0].payload.parentKey, 'TC-1');
+  assert.equal(createEffects[0].payload.summary, 'Research refunds');
+  assert.equal(createEffects[0].payload.issueType, 'Sub-task');
+  assert.match(
+    createEffects[0].payload.description,
+    /^Goal: Ship payment refunds\n\nStep: Research refunds/,
+  );
+  assert.match(createEffects[0].payload.description, /Done when:/);
+  assert.match(createEffects[0].payload.description, /Allowed tools: searchIssues/);
 
   // Dispatch is idempotent: a second startRun must not queue the steps twice.
   const secondStart = await startRun(run.runId, harness.dependencies);

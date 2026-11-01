@@ -68,3 +68,33 @@ export function eventAppearance(kind) {
   }
   return 'default';
 }
+
+/**
+ * Lines for one sub-agent card. Empty when the step has no brief yet.
+ * The panel prints these with UI Kit `Text`. There is no HTML in here.
+ *
+ * @param {{idx?: number, skill?: string, workerType?: string, brief?: {objective?: string, allowedTools?: string[], doneWhen?: string, budget?: {maxToolCalls?: number, maxOutputBytes?: number, maxRepairAttempts?: number, dependsOn?: number[], upstream?: string}}}} step
+ * @returns {string[]}
+ */
+export function subAgentLines(step) {
+  const brief = step?.brief;
+  if (!brief || typeof brief !== 'object') return [];
+  const tools = Array.isArray(brief.allowedTools) && brief.allowedTools.length > 0
+    ? brief.allowedTools.join(', ')
+    : 'none';
+  const budget = brief.budget || {};
+  const label = step.skill || step.workerType || 'step';
+  const lines = [
+    `${step.idx ?? ''}. ${label}: ${brief.objective || ''}`,
+    `Tools: ${tools}`,
+    `Done when: ${brief.doneWhen || ''}`,
+    `Budget: ${budget.maxToolCalls ?? 0} tool calls, ${budget.maxOutputBytes ?? 0} output bytes, ${budget.maxRepairAttempts ?? 1} repair`,
+  ];
+  if (Array.isArray(brief.dependsOn) && brief.dependsOn.length > 0) {
+    lines.push(`Depends on: ${brief.dependsOn.join(', ')}`);
+  }
+  if (typeof brief.upstream === 'string' && brief.upstream.length > 0) {
+    lines.push(`Upstream: ${brief.upstream}`);
+  }
+  return lines;
+}

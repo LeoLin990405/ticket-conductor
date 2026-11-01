@@ -243,6 +243,79 @@ function validateStepRecord(record) {
   // Magentic-One stall counter. Integer, so a later compare-and-set would not
   // need a condition on a float. The watchdog increments it; replay never does.
   assertInteger(record.stallCount, 'step.stallCount', { optional: true, min: 0 });
+  // WP15. Both are optional so rows written before the brief existed still
+  // load. `skill` is never the entity key (`stepId`); do not add stepId here.
+  assertString(record.skill, 'step.skill', { optional: true });
+  if (record.brief !== undefined) {
+    readBrief(record.brief, 'step.brief');
+  }
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} field
+ * @returns {number[]}
+ */
+function briefDependsOn(value, field) {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new StoreValidationError(
+      `${field}.dependsOn must be an array of step indexes`,
+    );
+  }
+  return value.map((entry, position) => {
+    if (!Number.isInteger(entry) || entry < 0) {
+      throw new StoreValidationError(
+        `${field}.dependsOn[${position}] must be a non-negative integer step index`,
+      );
+    }
+    return entry;
+  });
+}
+
+/**
+ * The sub-agent brief stored on a step (WP15). One object, four fields.
+ * Forge stores it as a single `any` attribute named `brief`.
+ *
+ * @param {unknown} value
+ * @param {string} field
+ * @returns {Record<string, unknown>}
+ */
+function readBrief(value, field) {
+  const brief = assertPlainObject(value, field);
+  const objective = assertString(brief.objective, `${field}.objective`);
+  if (
+    !Array.isArray(brief.allowedTools) ||
+    brief.allowedTools.some((tool) => typeof tool !== 'string')
+  ) {
+    throw new StoreValidationError(
+      `${field}.allowedTools must be an array of strings`,
+    );
+  }
+  const doneWhen = assertString(brief.doneWhen, `${field}.doneWhen`);
+  const budget = assertPlainObject(brief.budget, `${field}.budget`);
+  const stored = {
+    objective,
+    allowedTools: brief.allowedTools.map(String),
+    doneWhen,
+    budget: {
+      maxToolCalls: assertInteger(budget.maxToolCalls, `${field}.budget.maxToolCalls`, { min: 0 }),
+      maxOutputBytes: assertInteger(budget.maxOutputBytes, `${field}.budget.maxOutputBytes`, { min: 1 }),
+      maxRepairAttempts: assertInteger(
+        budget.maxRepairAttempts,
+        `${field}.budget.maxRepairAttempts`,
+        { min: 0 },
+      ),
+    },
+    // Missing means `[]` so a brief written before this field existed still loads.
+    dependsOn: briefDependsOn(brief.dependsOn, field),
+  };
+  if (typeof brief.upstream === 'string' && brief.upstream.length > 0) {
+    stored.upstream = brief.upstream;
+  }
+  return stored;
 }
 
 /**
@@ -559,6 +632,12 @@ export function createStoreFromBackend(backend, options = {}) {
         // "no dependencies" from a row written before this field existed.
         // Old rows simply omit it; readers treat that as `[]`.
         dependsOn: readDependsOn(source.dependsOn, `steps[${offset}]`),
+        skill: source.skill === undefined
+          ? undefined
+          : assertString(source.skill, `steps[${offset}].skill`),
+        brief: source.brief === undefined
+          ? undefined
+          : readBrief(source.brief, `steps[${offset}].brief`),
         status: 'queued',
         attempt: 0,
         createdAt: timestamp,
