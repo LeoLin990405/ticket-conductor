@@ -1,17 +1,106 @@
 # Milestones — Ticket Conductor (Codegeist 2026)
 
-Deadline: **Tue Dec 22, 2026, 12:00 PM Pacific** (Dec 23 04:00 Beijing). Demo video under 5 min, public on YouTube; Forge installation link for judges.
-Target submit: **Sun Dec 20** (Dec 21–22 are buffer). Development environment only; no paid Forge usage.
+Deadline: **Tue Dec 22, 2026, 12:00 PM Pacific**. Demo video under 5 minutes, public on YouTube. Forge installation link for judges.
+
+Target submit: **Sun Dec 20**. Dec 21 and Dec 22 are buffer only. Development environment only. No paid Forge usage. No production deploy.
+
+**Decision 2026-11-01.** November is architecture, features, and simulation tests. No live Jira or Rovo runs, so the Forge KVS free tier is not spent on dev traffic. Forge LLM has no free quota, and `CONDUCTOR_LLM=off` stays set in development through November. From **Mon Dec 1** the demo site is where end-to-end testing happens. Finish that pass by about **Sat Dec 12**. Turn the LLM on only to record the demo video. Then Devpost copy. Submit Sunday Dec 20.
 
 | # | Milestone | Due | Status |
 |---|-----------|-----|--------|
-| M1 | Core loop stable on dev + KVS usage back inside the free tier (watchdog gate, fewer empty reads), headless dev-dispatch checks green | Sun Nov 8 | In progress |
-| M2 | Novelty complete: blast-radius preview + compensating rollback, approval gates as DAG nodes, budget/critical-path ETA, chaos/self-heal proof mode (novelty.md #4–#7) | Sun Nov 22 | Not started (#1–#3 + lead loop done) |
-| M3 | Hardening + feature freeze: E2E on demo site, Rovo UI pass, error copy, perf | Sun Dec 6 | — |
-| M4 | Demo data cleanup + video recorded (docs/VIDEO.md) | Sun Dec 13 | — |
-| M5 | Devpost copy final, YouTube public, install link verified | Fri Dec 18 | — |
-| M6 | Submit on Devpost | Sun Dec 20 | — |
+| M1 | Core loop + simulation harness green | Sun Nov 8 | In progress |
+| M2 | Novelty #4–#7 from docs/novelty.md complete in simulation | Sun Nov 22 | Not started |
+| M3 | Architecture freeze + docs | Mon Nov 30 | — |
+| M4 | Live end-to-end + Rovo UI pass + fixes | Sat Dec 12 | — |
+| M5 | Demo data cleanup + video with the LLM on | Wed Dec 16 | — |
+| M6 | Devpost copy, YouTube public, install link | Sat Dec 19 | — |
+| Submit | Submit on Devpost | Sun Dec 20 | — |
+
+Novelty #4 is blast-radius preview and compensating rollback. #5 is human approval gates as DAG nodes. #6 is the cost and latency budget with a critical-path ETA. #7 is the chaos / self-heal proof mode. #1–#3 (flight recorder, Conductor as a tool, lessons that change the plan) are already on main.
+
+## M1 — Core loop + simulation harness green (through Sun Nov 8)
+
+The simulator in `tests/simulation/` drives the real handlers. GitHub Actions runs it with no site and no secrets. A scenario fails if its KVS read or write bytes exceed the budget in `tests/simulation/budget.mjs`.
+
+- **2026-11-02** — Land the simulation harness: in-memory KVS (query included, read/write byte counters), async queues, Jira REST, Confluence CQL, scripted Forge LLM, Rovo action invocation, and a fake watchdog clock. Scenarios for the lead loop, parallel waves, briefs, comments, watchdog recovery, approval resume, lessons, replay/fork, tool handoff, LLM fallback, and prompt injection.
+- **2026-11-03** — Fix whatever those scenarios show against the real lead loop, effect applier, and watchdog. Lock each scenario's KVS budget to the measured run plus a small margin.
+- **2026-11-04** — Add simulation coverage for duplicate dispatch and idempotent effect keys: one child issue, one comment per child, and a redelivered queue message that does not write again.
+- **2026-11-05** — Add simulation coverage for the dependency graph: a cycle rejected at plan time, a `waiting` step skipped by the watchdog, and `dependencyContext` present on the downstream step.
+- **2026-11-06** — Add simulation coverage for skill contracts: one schema repair then `blocked`, and a tool outside the brief that does not call Jira.
+- **2026-11-07** — Run `npm test` and the simulation job on main. Trim any scenario that crosses its KVS budget.
+- **2026-11-08** — M1 exit. Simulation job green. Plan, dispatch, waves, summarize, and the one Epic memory comment pass under the budget. No dev-site run.
+
+## M2 — Novelty #4–#7 complete in simulation (Mon Nov 9 – Sun Nov 22)
+
+Still no live Jira, no live Rovo, and `CONDUCTOR_LLM=off`. Every new behaviour gets a scenario and a KVS budget before it is called done.
+
+- **2026-11-09** — Specify the blast-radius card: issues, comments, transitions, and fields derived from the plan and the effect templates. No Jira write in this step.
+- **2026-11-10** — Implement the preview and a simulation scenario that lists every write the run will make before dispatch.
+- **2026-11-11** — Add compensating effect kinds on the existing effects queue: close the created child, record the removed comment, restore the previous status. Close, do not delete, so no new scope.
+- **2026-11-12** — Simulation: undo a finished run and assert the fake Jira board matches the seed again.
+- **2026-11-13** — Add an approval gate as a DAG node. Downstream steps stay `waiting`. A sibling branch with no dependency on the gate still runs.
+- **2026-11-14** — Insert that gate from a rule: blast radius over the threshold, or an accepted lesson that says the step needs a person. Cover both in simulation.
+- **2026-11-15** — Approve by transitioning the gate's child issue in the fake product trigger. Downstream steps start. The watchdog does not retry a step that is waiting on approval.
+- **2026-11-16** — Store a run budget: max steps, max model calls, and wall-clock. The simulator is the source of the numbers the panel will show.
+- **2026-11-17** — Compute the critical path and an ETA from `dependsOn` and the step deadlines. Simulation asserts the path and a re-plan that merges two cheap steps when the budget is over.
+- **2026-11-18** — Add simulator-only fault injection: kill a worker, duplicate an effect, and return a Jira 429. Not available outside the simulation and the development flag.
+- **2026-11-19** — Record injected, healed, and duplicate-write counters on the run the panel already reads.
+- **2026-11-20** — One scenario: three injected faults, three heals, zero duplicate writes, watchdog recovery, and the KVS budget still holds.
+- **2026-11-21** — Re-run the M1 scenarios plus #4–#7. Fix any budget breach before December live testing.
+- **2026-11-22** — M2 exit. Novelty #4–#7 green in simulation. No live Jira or Rovo. `CONDUCTOR_LLM=off`.
+
+## M3 — Architecture freeze + docs (Mon Nov 23 – Mon Nov 30)
+
+No new entities, scopes, or queue names after the freeze. Docs describe the code the simulator runs.
+
+- **2026-11-23** — Freeze module boundaries. Write the freeze note: what is in, and what waits until after Codegeist.
+- **2026-11-24** — Update docs/superagent-architecture.md so the lead loop, lessons, flight recorder, and skill briefs match the simulator.
+- **2026-11-25** — Update docs/DESIGN.md for blast radius, approval gates, the run budget, and chaos mode. Review the manifest. Do not deploy.
+- **2026-11-26** — Rewrite the docs/VIDEO.md shot list against the frozen flows: replay, lesson before/after, approval gate, undo, chaos counters.
+- **2026-11-27** — Draft docs/DEVPOST.md from the frozen feature list. Leave the install link blank.
+- **2026-11-28** — Panel copy for empty, blocked, awaiting-review, and the budget badge. Check it with the existing panel unit tests, not a site.
+- **2026-11-29** — Read prompts/router.md and the skill packs against the action allowlist. The injection scenario still refuses extra effects.
+- **2026-11-30** — M3 exit. Architecture frozen. Docs match the simulator. KVS budgets green. No live run.
+
+## M4 — Live end-to-end + Rovo UI pass + fixes (Tue Dec 1 – Sat Dec 12)
+
+First live use of the demo site. The LLM stays off (`CONDUCTOR_LLM=off`) so this pass does not spend model quota. Watch KVS reads after every session.
+
+- **2026-12-01** — Confirm KVS reads are inside the free tier. Upgrade the development install only if scopes changed since the last install. Do not deploy production.
+- **2026-12-02** — Seed the Payments project from demo/seed.json on the demo site.
+- **2026-12-03** — Live happy path with the LLM off: plan, dispatch, one child per step, one comment per child, one Epic memory comment.
+- **2026-12-04** — Live dependency waves and the lead stop/spawn path on the demo Epic.
+- **2026-12-05** — Live stuck step via `CONDUCTOR_DEMO_STUCK_STEP`, one watchdog retry, then turn the flag off.
+- **2026-12-06** — Live approval gate and a human resume from a comment on the Epic.
+- **2026-12-07** — Live lesson: one failed run, accept the lesson, the next plan starts with check-deps. Note the KVS read delta.
+- **2026-12-08** — Live flight recorder: replay adds no writes; fork reruns only the downstream step.
+- **2026-12-09** — Rovo UI pass for conductor-router and the handoff agent. Actions only. Fix prompt or manifest bugs found in that pass.
+- **2026-12-10** — Live blast-radius preview, undo, and the chaos proof, development site only.
+- **2026-12-11** — Fix the live failures. Re-run those cases on the demo site and re-run the simulation job so a fix does not blow the KVS budget.
+- **2026-12-12** — M4 exit. Live end-to-end checklist green on the demo site. LLM still off.
+
+## M5 — Demo data cleanup + video with the LLM on (Sun Dec 13 – Wed Dec 16)
+
+The model is on only for the recording. Turn it off again when the file is exported.
+
+- **2026-12-13** — Clean demo issues, comments, and leftover runs so the board matches demo/seed.md.
+- **2026-12-14** — Set `CONDUCTOR_LLM` on for the development site only. Record the research and draft-spec shots that need a model sentence.
+- **2026-12-15** — Record the rest: watchdog, lesson before/after, replay and fork, handoff, undo, chaos counters. Cut to under 5 minutes.
+- **2026-12-16** — M5 exit. Video file exported. Set `CONDUCTOR_LLM` back to off. Write down the KVS and LLM usage from the recording day.
+
+## M6 — Devpost copy, YouTube, install link (Thu Dec 17 – Sat Dec 19)
+
+- **2026-12-17** — Final Devpost copy and screenshots. Upload the video to YouTube as unlisted and check it is under 5 minutes.
+- **2026-12-18** — Make the YouTube video public. Verify the Forge installation link resolves to this app. Do not deploy production.
+- **2026-12-19** — M6 exit. Devpost draft complete, YouTube public, install link checked. Submission package ready.
+
+## Submit
+
+- **2026-12-20** — Submit on Devpost.
+- **2026-12-21** — Buffer. No feature work. Touch the form only if Devpost rejects the submission.
+- **2026-12-22** — Deadline 12:00 Pacific. Buffer only.
 
 ## Status log
 
+- **2026-11-02** — Simulation harness is in GitHub Actions. In-memory fakes cover KVS (including query, with read/write byte counters), the async queues, Jira REST, Confluence CQL, `@forge/llm` (scripted replies and failure modes), Rovo action invocation, and a fake clock for the watchdog. Scenarios drive the real app through the lead loop and a step DAG, parallel waves, sub-agent briefs, one comment per child plus one Epic memory comment, watchdog recovery, human approval and resume, lessons changing the next plan, flight-recorder replay and fork, Conductor called as a tool, LLM failure falling back to the template, and prompt injection that must not cause extra effects. Each scenario asserts a KVS byte budget. Nothing calls a live Atlassian site. November stays off the demo site; `CONDUCTOR_LLM=off` until the December video.
 - **2026-11-01** — Big day: step DAG (#34), LLM workers (#31), lessons change the plan (#35), flight recorder replay/fork (#36), Conductor as a tool for other agents (#33), skill library + briefs (#37/#38), SuperAgent lead loop with wave digests (#39), plus fixes #25–#27, #32, #40–#42 all merged. Novelty #1–#3 done. **Risk:** Forge KVS hit the 100% free-read alert; PR #43 (watchdog gate, 15-min scans) open and awaiting review. Deploy and dev/Rovo tests paused until reads are under control.
