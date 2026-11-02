@@ -18,6 +18,7 @@ import { effectApplierHandler } from '../../src/effects/index.js';
 import { acceptLesson, listLessons } from '../../src/memory/index.js';
 import { DIGEST_BYTE_BUDGET } from '../../src/run/digest.js';
 import { STEP_DEADLINE_MS } from '../../src/run/dependencies.js';
+import { STUCK_QUEUED_MS } from '../../src/store/types.js';
 import { childIssueUpdated } from '../../src/triggers/childIssueUpdated.js';
 import { untrustedTagCounts } from '../../src/worker/guard.js';
 import { markActive, shouldScan } from '../../src/watchdog/gate.js';
@@ -58,6 +59,22 @@ function jiraWriteCount(world) {
  */
 function outsideUntrusted(text) {
   return String(text).replace(/<untrusted\b[^>]*>[\s\S]*?<\/untrusted>/g, '');
+}
+
+/**
+ * The one line `buildBrief` quotes from `dependencyContext`. Kept here so
+ * the scenario can require that exact quote, not merely that some string
+ * on the step changed.
+ *
+ * @param {{idx?: number, output?: {summary?: string}}} entry
+ * @returns {string}
+ */
+function upstreamQuote(entry) {
+  const output = entry?.output;
+  const record = output !== null && typeof output === 'object' ? output : {};
+  const summary = typeof record.summary === 'string' ? record.summary : '';
+  const text = summary.replace(/\s+/g, ' ').trim().slice(0, 120);
+  return `${entry?.idx ?? '?'}: ${text}`;
 }
 
 /**
@@ -1020,6 +1037,359 @@ testSerial('duplicate dispatch and a redelivered queue message do not write agai
       .length;
     assert.equal(journalAfter, journalBefore);
     assertWithinBudget(world.sdk, 'duplicate-dispatch');
+  } finally {
+    await world.close();
+  }
+});
+
+/**
+ * Checklist skill whose schema repair can fill a missing summary and cannot
+ * fix a non-numeric confidence or a notes value that is not an array.
+ * One model call. The repair itself is mechanical.
+ *
+ * @param {{system: string, user: string}} prompt
+ * @returns {string}
+ */
+function schemaViolationReply({ system, user }) {
+  if (system.includes('Ticket Conductor sub-agent') && user.includes('Skill: risk-review')) {
+    return JSON.stringify({
+      notes: 'not-an-array',
+      confidence: 'high',
+    });
+  }
+  throw new Error(`schema script has no reply for this prompt: ${user.slice(0, 80)}`);
+}
+
+testSerial('a dependency cycle is rejected and a waiting step is not retried', async () => {
+  const world = await createWorld();
+  try {
+    const beforeReject = world.sdk.usage();
+    const rejected = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [1] },
+        { title: 'Draft the refund spec', workerType: 'draft-spec', input: 'idempotent', dependsOn: [0] },
+      ],
+    });
+    const afterReject = world.sdk.usage();
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.code, 'VALIDATION');
+    assert.match(rejected.error, /plan has a dependency cycle: 0 -> 1 -> 0/);
+    assert.equal(afterReject.writes - beforeReject.writes, 0, 'a rejected plan must not write KVS');
+    assert.equal(afterReject.reads - beforeReject.reads, 0, 'a rejected plan must not read KVS');
+    assert.equal(world.jira.calls.length, 0);
+    assert.equal(world.jira.mutations.length, 0);
+    assert.equal(world.bus.size('effect-queue'), 0);
+    assert.equal(world.bus.size('step-queue'), 0);
+    assert.equal((await world.store.listRunsByEpic(DEMO_KEYS.refundsEpic)).length, 0);
+
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] },
+        { title: 'Draft the refund spec', workerType: 'draft-spec', input: 'idempotent on the payment id', dependsOn: [0] },
+      ],
+    });
+    assert.equal(planned.ok, true);
+    assert.equal(planned.steps[1].brief.upstream, undefined);
+    assert.equal(String(planned.steps[1].brief.objective).includes('Upstream:'), false);
+    assert.deepEqual(planned.steps[1].dependsOn, [0]);
+
+    await world.invoke('dispatch-run', { runId: planned.runId });
+    await world.drainEffects();
+    const held = await world.store.listSteps(planned.runId);
+    const researchHeld = held.find((step) => step.title === 'Research refunds');
+    const draftHeld = held.find((step) => step.title === 'Draft the refund spec');
+    assert.equal(researchHeld.status, 'queued');
+    assert.equal(researchHeld.attempt, 0);
+    assert.equal(draftHeld.status, 'waiting');
+    assert.equal(draftHeld.attempt, 0);
+    assert.equal(typeof draftHeld.childIssueKey, 'string');
+    const childBefore = draftHeld.childIssueKey;
+    assert.deepEqual(
+      world.bus.peek('step-queue').map((event) => event.body.stepId),
+      [researchHeld.stepId],
+    );
+    assert.equal(world.jira.mutationsOf('createIssue').length, 2);
+    assert.equal(world.jira.mutationsOf('comment').length, 0);
+    const writesBeforeWatchdog = jiraWriteCount(world);
+
+    world.clock.advance(STUCK_QUEUED_MS + 1000);
+    const pass = await world.watchdog.run();
+    assert.equal(pass.scannedSteps, 1);
+    assert.equal(pass.retriedSteps.length, 1);
+    assert.equal(pass.retriedSteps[0].stepId, researchHeld.stepId);
+    assert.equal(pass.retriedSteps[0].attempt, 1);
+    assert.equal(pass.failedSteps.length, 0);
+    const touched = [...pass.retriedSteps, ...pass.failedSteps, ...pass.skippedSteps];
+    assert.equal(touched.some((item) => item.stepId === draftHeld.stepId), false);
+    const stillWaiting = await world.store.getStep(draftHeld.stepId);
+    assert.equal(stillWaiting.status, 'waiting');
+    assert.equal(stillWaiting.attempt, 0);
+    assert.equal(stillWaiting.childIssueKey, childBefore);
+    assert.equal(jiraWriteCount(world), writesBeforeWatchdog);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 2);
+    assert.equal(world.bus.ready('effect-queue'), 0);
+    const queuedAfterWatchdog = world.bus.peek('step-queue').map((event) => event.body);
+    assert.equal(queuedAfterWatchdog.some((body) => body.stepId === draftHeld.stepId), false);
+    assert.deepEqual(
+      queuedAfterWatchdog
+        .filter((body) => body.stepId === researchHeld.stepId)
+        .map((body) => body.attempt)
+        .sort((left, right) => left - right),
+      [0, 1],
+    );
+    const journalAtWatchdog = await world.store.listEventsByRun(planned.runId);
+    const retried = journalAtWatchdog.filter((event) => event.kind === 'step.retried');
+    assert.equal(retried.length, 1);
+    assert.equal(retried[0].stepId, researchHeld.stepId);
+    assert.equal(retried[0].detail.attempt, 1);
+    assert.equal(retried[0].detail.workerType, 'research');
+    assert.equal(
+      journalAtWatchdog.some((event) => event.kind === 'step.retried' && event.stepId === draftHeld.stepId),
+      false,
+    );
+
+    await world.drain();
+    const finished = await world.store.getRun(planned.runId);
+    assert.equal(finished.status, 'done');
+    const steps = await world.store.listSteps(planned.runId);
+    const research = steps.find((step) => step.title === 'Research refunds');
+    const draft = steps.find((step) => step.title === 'Draft the refund spec');
+    assert.equal(research.status, 'done');
+    assert.equal(research.attempt, 1);
+    assert.equal(draft.status, 'done');
+    assert.equal(draft.attempt, 0);
+    assert.equal(draft.childIssueKey, childBefore);
+    assert.equal(draft.dependencyContext.length, 1);
+    assert.equal(draft.dependencyContext[0].idx, 0);
+    assert.equal(draft.dependencyContext[0].title, research.title);
+    assert.equal(draft.dependencyContext[0].workerType, 'research');
+    assert.equal(draft.dependencyContext[0].digest, undefined);
+    assert.equal(draft.dependencyContext[0].output.summary, research.output.summary);
+    assert.equal(
+      draft.dependencyContext[0].output.findings.length,
+      research.output.findings.length,
+    );
+    assert.ok(research.output.summary.length > 0);
+    const quote = upstreamQuote(draft.dependencyContext[0]);
+    assert.equal(draft.brief.upstream, quote);
+    assert.equal(draft.brief.dependsOn.length, 1);
+    assert.equal(draft.brief.dependsOn[0], 0);
+    assert.ok(draft.brief.objective.includes(`Upstream: ${quote}`));
+    assert.ok(quote.includes(research.output.summary.replace(/\s+/g, ' ').trim().slice(0, 40)));
+
+    const events = await world.store.listEventsByRun(planned.runId);
+    const researchDone = events.find((event) =>
+      event.kind === 'step.succeeded' && event.stepId === research.stepId);
+    const draftDone = events.find((event) =>
+      event.kind === 'step.succeeded' && event.stepId === draft.stepId);
+    assert.ok(researchDone);
+    assert.ok(draftDone);
+    assert.ok(researchDone.seq < draftDone.seq);
+    const retriedAfter = events.filter((event) => event.kind === 'step.retried');
+    assert.equal(retriedAfter.length, 1);
+    assert.equal(retriedAfter[0].stepId, research.stepId);
+
+    assert.equal(world.jira.mutationsOf('createIssue').length, 2);
+    assertOneChildPerWorkStep(world, steps);
+    assertCommentLedger(world, DEMO_KEYS.refundsEpic, { memory: 1, waves: 1 });
+    await assertChildEffectsOnce(world, planned.runId, steps, DEMO_KEYS.refundsEpic);
+    const effects = await world.store.listEffectsByRun(planned.runId);
+    const draftCreates = effects.filter((effect) =>
+      effect.stepId === draft.stepId && effect.kind === 'createIssue');
+    assert.equal(draftCreates.length, 1);
+    assert.equal(draftCreates[0].status, 'applied');
+    assert.equal(draftCreates[0].tries, 1);
+    assert.equal(draftCreates[0].result.issueKey, childBefore);
+    assertWithinBudget(world.sdk, 'dependency-graph');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('a schema violation is repaired once and then the step is blocked', async () => {
+  const world = await createWorld({ llm: { mode: 'script', reply: schemaViolationReply } });
+  try {
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Review refund risks', workerType: 'risk-review', input: 'ledger', dependsOn: [] },
+      ],
+    });
+    assert.equal(planned.ok, true);
+    assert.equal(planned.steps[0].skill, 'risk-review');
+    assert.equal(planned.steps[0].brief.budget.maxRepairAttempts, 1);
+    await world.invoke('dispatch-run', { runId: planned.runId });
+    await world.drainEffects();
+    const callsBeforeWorker = world.jira.calls.length;
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+    assert.equal(world.jira.mutationsOf('comment').length, 0);
+
+    const results = await world.drain();
+    assert.equal(results.length, 1);
+    assert.equal(results[0].status, 'blocked');
+    assert.equal(results[0].error.code, 'SCHEMA_INVALID');
+    assert.match(results[0].error.message, /Skill "risk-review" output failed its schema after one repair/);
+    assert.equal(results[0].error.message.includes('$.summary is required'), false);
+    assert.deepEqual(results[0].error.details, [
+      '$.notes must be an array',
+      '$.confidence must be a number',
+    ]);
+
+    const step = (await world.store.listSteps(planned.runId))
+      .find((item) => item.workerType === 'risk-review');
+    assert.equal(step.status, 'blocked');
+    assert.equal(step.attempt, 0);
+    assert.equal(step.output, undefined);
+    assert.equal(step.error.code, 'SCHEMA_INVALID');
+    assert.deepEqual(step.error.details, results[0].error.details);
+    assert.equal((await world.store.getRun(planned.runId)).status, 'blocked');
+
+    assert.equal(world.llm.calls.length, 1);
+    assert.ok(world.llm.calls[0].user.includes('Skill: risk-review'));
+    assert.ok(world.llm.calls[0].user.includes('"required":["summary"]'));
+    assert.equal(world.jira.calls.length, callsBeforeWorker);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+    assert.equal(world.jira.mutationsOf('comment').length, 0);
+    assert.equal(world.jira.mutationsOf('transition').length, 0);
+    assert.equal(world.bus.ready('step-queue'), 0);
+    assert.equal(world.bus.ready('effect-queue'), 0);
+
+    const effects = await world.store.listEffectsByRun(planned.runId);
+    const comments = effects.filter((effect) => effect.kind === 'comment');
+    const creates = effects.filter((effect) => effect.kind === 'createIssue');
+    assert.equal(comments.length, 0);
+    assert.equal(creates.length, 1);
+    assert.equal(creates[0].status, 'applied');
+    assert.equal(creates[0].tries, 1);
+    assert.equal(creates[0].stepId, step.stepId);
+
+    const events = await world.store.listEventsByRun(planned.runId);
+    const started = events.filter((event) => event.kind === 'step.started');
+    const failed = events.filter((event) => event.kind === 'step.failed');
+    assert.equal(started.length, 1);
+    assert.equal(started[0].stepId, step.stepId);
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].stepId, step.stepId);
+    assert.equal(failed[0].detail.status, 'blocked');
+    assert.equal(failed[0].detail.attempt, 0);
+    assert.equal(failed[0].detail.skill, 'risk-review');
+    assert.equal(failed[0].detail.error.code, 'SCHEMA_INVALID');
+    assert.match(failed[0].detail.error.message, /after one repair/);
+    assert.equal(failed[0].detail.error.message.includes('$.summary is required'), false);
+    assert.deepEqual(failed[0].detail.error.details, [
+      '$.notes must be an array',
+      '$.confidence must be a number',
+    ]);
+    assert.equal(events.some((event) => event.kind === 'step.succeeded'), false);
+    assert.equal(events.some((event) => event.kind === 'step.retried'), false);
+    const appliedWrites = events.filter((event) =>
+      event.kind === 'effect.written' && event.detail?.phase === 'applied');
+    assert.equal(appliedWrites.length, 1);
+    assert.equal(appliedWrites[0].detail.kind, 'createIssue');
+    assert.equal(appliedWrites[0].stepId, step.stepId);
+    assertWithinBudget(world.sdk, 'schema-repair');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('a tool outside the brief is refused and does not call Jira', async () => {
+  const world = await createWorld();
+  try {
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        {
+          title: 'Research refunds',
+          workerType: 'research',
+          input: { allowedTools: [] },
+          dependsOn: [],
+        },
+      ],
+    });
+    assert.equal(planned.ok, true);
+    assert.deepEqual(planned.steps[0].brief.allowedTools, []);
+    await world.invoke('dispatch-run', { runId: planned.runId });
+    await world.drainEffects();
+    const callsBeforeWorker = world.jira.calls.length;
+    assert.ok(callsBeforeWorker > 0);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+    assert.equal(
+      world.jira.calls.some((call) => call.pathname === '/rest/api/3/search/jql'),
+      false,
+    );
+
+    const results = await world.drain();
+    assert.equal(results.length, 1);
+    assert.equal(results[0].status, 'blocked');
+    assert.equal(results[0].error.code, 'TOOL_NOT_ALLOWED');
+    assert.equal(
+      results[0].error.message,
+      'Tool "searchIssues" is not in this brief (allowed: none)',
+    );
+
+    const step = (await world.store.listSteps(planned.runId))
+      .find((item) => item.workerType === 'research');
+    assert.equal(step.status, 'blocked');
+    assert.equal(step.attempt, 0);
+    assert.equal(step.output, undefined);
+    assert.deepEqual(step.brief.allowedTools, []);
+    assert.equal(step.error.code, 'TOOL_NOT_ALLOWED');
+    assert.equal(step.error.message, results[0].error.message);
+    assert.equal((await world.store.getRun(planned.runId)).status, 'blocked');
+
+    assert.equal(world.jira.calls.length, callsBeforeWorker);
+    assert.equal(
+      world.jira.calls.some((call) => call.pathname === '/rest/api/3/search/jql'),
+      false,
+    );
+    assert.equal(
+      world.jira.calls.some((call) => call.method === 'GET'),
+      false,
+    );
+    assert.equal(world.confluence.calls.length, 0);
+    assert.equal(world.llm.calls.length, 0);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+    assert.equal(world.jira.mutationsOf('comment').length, 0);
+    assert.equal(world.jira.mutationsOf('transition').length, 0);
+    assert.equal(world.bus.ready('step-queue'), 0);
+    assert.equal(world.bus.ready('effect-queue'), 0);
+
+    const effects = await world.store.listEffectsByRun(planned.runId);
+    assert.equal(effects.filter((effect) => effect.kind === 'comment').length, 0);
+    const creates = effects.filter((effect) => effect.kind === 'createIssue');
+    assert.equal(creates.length, 1);
+    assert.equal(creates[0].status, 'applied');
+    assert.equal(creates[0].tries, 1);
+    assert.equal(creates[0].result.issueKey, step.childIssueKey);
+
+    const events = await world.store.listEventsByRun(planned.runId);
+    const failed = events.filter((event) => event.kind === 'step.failed');
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].stepId, step.stepId);
+    assert.equal(failed[0].detail.status, 'blocked');
+    assert.equal(failed[0].detail.error.code, 'TOOL_NOT_ALLOWED');
+    assert.equal(failed[0].detail.error.message, results[0].error.message);
+    assert.equal(failed[0].detail.attempt, 0);
+    assert.equal(events.some((event) => event.kind === 'step.succeeded'), false);
+    assert.equal(events.some((event) => event.kind === 'step.retried'), false);
+    const applied = events.filter((event) =>
+      event.kind === 'effect.written' && event.detail?.phase === 'applied');
+    assert.equal(applied.length, 1);
+    assert.equal(applied[0].detail.kind, 'createIssue');
+    assert.equal(applied[0].stepId, step.stepId);
+    assert.equal(applied[0].detail.result.issueKey, step.childIssueKey);
+    assertWithinBudget(world.sdk, 'brief-tool');
   } finally {
     await world.close();
   }
