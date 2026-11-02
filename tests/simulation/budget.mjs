@@ -5,8 +5,10 @@
  * get, query page, set, and compare-and-set, with a 1 KiB floor on each
  * operation. They were measured with `SIM_BUDGET_DEBUG=1 npm run test:simulation`
  * on 2026-11-03, after the scenario assertions were tightened, then raised by
- * about 15 percent and rounded up to the next 1,000 bytes. A comment tweak
- * stays inside that margin. A new read loop does not.
+ * about 15 percent and rounded up to the next 1,000 bytes. The
+ * `dependency-graph`, `schema-repair`, and `brief-tool` caps were measured
+ * the same way on 2026-11-05. A comment tweak stays inside that margin. A
+ * new read loop does not.
  *
  * A scenario fails when it exceeds the cap. It also fails when the counter
  * stays at zero, because that would mean the run never touched the fake.
@@ -40,6 +42,12 @@ export const KVS_BUDGETS = Object.freeze({
   injection: { reads: 194_000, writes: 85_000 },
   // Measured reads 376880, writes 91739. Double dispatch, then redelivery.
   'duplicate-dispatch': { reads: 434_000, writes: 106_000 },
+  // Measured reads 322330, writes 96900. Cycle reject, then one chain.
+  'dependency-graph': { reads: 371_000, writes: 112_000 },
+  // Measured reads 44838, writes 19133. One repair, then blocked.
+  'schema-repair': { reads: 52_000, writes: 23_000 },
+  // Measured reads 44674, writes 18791. Refused search, one child.
+  'brief-tool': { reads: 52_000, writes: 22_000 },
 });
 
 /**
