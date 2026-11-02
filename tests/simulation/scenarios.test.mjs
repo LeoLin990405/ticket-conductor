@@ -14,9 +14,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { defaultStepsJson } from '../../src/actions/handoff.js';
+import { effectApplierHandler } from '../../src/effects/index.js';
 import { acceptLesson, listLessons } from '../../src/memory/index.js';
+import { DIGEST_BYTE_BUDGET } from '../../src/run/digest.js';
 import { STEP_DEADLINE_MS } from '../../src/run/dependencies.js';
 import { childIssueUpdated } from '../../src/triggers/childIssueUpdated.js';
+import { untrustedTagCounts } from '../../src/worker/guard.js';
 import { markActive, shouldScan } from '../../src/watchdog/gate.js';
 
 import { assertWithinBudget } from './budget.mjs';
@@ -32,6 +35,87 @@ import { createWorld, testSerial } from './world.mjs';
 const GOAL = 'Ship payment refunds';
 // Medium effort: the lead may add two follow-ups, so wave 2 can run in parallel.
 const DAG_GOAL = 'Ship payment refunds that stay idempotent on the payment id';
+// Lives only on a worker finding, never on the short summary the digest keeps.
+// A later wave, the lead prompt, or another child comment must not carry it.
+const FULL_OUTPUT_MARKER = 'FULL-OUTPUT-MARKER-not-for-the-lead';
+
+/**
+ * Jira mutations, not searches. A redelivery that only re-reads is fine.
+ *
+ * @param {object} world
+ * @returns {number}
+ */
+function jiraWriteCount(world) {
+  return world.jira.calls.filter((call) => call.method !== 'GET').length;
+}
+
+/**
+ * Text with every `<untrusted>` block removed, so a leaked instruction is
+ * visible and a fenced copy of ticket text is not.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+function outsideUntrusted(text) {
+  return String(text).replace(/<untrusted\b[^>]*>[\s\S]*?<\/untrusted>/g, '');
+}
+
+/**
+ * One created child per planned step. Summarize aggregates; it has no child.
+ *
+ * @param {object} world
+ * @param {Array<object>} steps
+ */
+function assertOneChildPerWorkStep(world, steps) {
+  const work = steps.filter((step) => step.workerType !== 'summarize');
+  const creates = world.jira.mutationsOf('createIssue');
+  assert.equal(creates.length, work.length, 'one createIssue per work step');
+  const seen = new Set();
+  for (const step of work) {
+    assert.equal(typeof step.childIssueKey, 'string', `${step.title} childIssueKey`);
+    assert.equal(seen.has(step.childIssueKey), false, `duplicate child ${step.childIssueKey}`);
+    seen.add(step.childIssueKey);
+    const created = creates.find((create) => create.issueKey === step.childIssueKey);
+    assert.ok(created, `${step.title} was not created in Jira`);
+    assert.equal(created.summary, step.title);
+  }
+  const summarize = steps.find((step) => step.workerType === 'summarize');
+  if (summarize) {
+    assert.equal(summarize.childIssueKey ?? null, null);
+  }
+}
+
+/**
+ * The child-issue effect and the child comment effect each exist once, applied
+ * on the first try. A wave report shares the anchor step id but targets the
+ * Epic, so it is not the child comment.
+ *
+ * @param {object} world
+ * @param {string} runId
+ * @param {Array<object>} steps
+ * @param {string} epicKey
+ */
+async function assertChildEffectsOnce(world, runId, steps, epicKey) {
+  const effects = await world.store.listEffectsByRun(runId);
+  const work = steps.filter((step) => step.workerType !== 'summarize');
+  for (const step of work) {
+    const creates = effects.filter((effect) =>
+      effect.stepId === step.stepId && effect.kind === 'createIssue');
+    assert.equal(creates.length, 1, `${step.title} createIssue effect`);
+    assert.equal(creates[0].status, 'applied');
+    assert.equal(creates[0].tries, 1);
+    assert.equal(creates[0].result.issueKey, step.childIssueKey);
+
+    const childComments = effects.filter((effect) =>
+      effect.stepId === step.stepId
+      && effect.kind === 'comment'
+      && effect.payload?.issueKey !== epicKey);
+    assert.equal(childComments.length, 1, `${step.title} child comment effect`);
+    assert.equal(childComments[0].status, 'applied');
+    assert.equal(childComments[0].tries, 1);
+    assert.equal(typeof childComments[0].result.commentId, 'string');
+  }
+}
 
 /**
  * @param {object} world
@@ -105,7 +189,7 @@ function dagReply({ system, user }) {
   if (user.includes('Task: research.')) {
     return JSON.stringify({
       summary: 'Refunds stay idempotent on the payment id.',
-      findings: [{ key: 'PAY-3', why: 'The refund API story is the related change.' }],
+      findings: [{ key: 'PAY-3', why: `The refund API story is the related change. ${FULL_OUTPUT_MARKER}` }],
       gaps: [],
     });
   }
@@ -146,7 +230,7 @@ function approvalReply({ system, user }) {
   if (user.includes('Task: research.')) {
     return JSON.stringify({
       summary: 'The refund policy needs approval before we touch the unknown dependency on capture.',
-      findings: [{ key: 'PAY-3', why: 'Related refund work.' }],
+      findings: [{ key: 'PAY-3', why: `Related refund work. ${FULL_OUTPUT_MARKER}` }],
       gaps: ['unknown dependency on the capture service'],
     });
   }
@@ -290,14 +374,53 @@ testSerial('lead loop plans a goal into a DAG and runs parallel waves', async ()
     const research = work.find((step) => step.title === 'Research refunds');
     assert.equal(research.output.generator, 'llm');
     assert.ok(research.output.summary.includes('idempotent'));
+    assert.match(JSON.stringify(research.output.findings), new RegExp(FULL_OUTPUT_MARKER));
     assert.equal(research.output.confluence, 'client');
     assert.ok(research.output.pageCount >= 1);
     assert.ok(world.confluence.calls.some((call) => /type\s*=\s*page/i.test(call.cql)));
     assert.ok(world.confluence.calls.some((call) => /text\s*~/i.test(call.cql)));
 
+    // The marker is a finding, not the summary. The lead and wave 2 see the
+    // digest. A prompt or a follow-up comment that contains the marker is
+    // the full output leaking past the digest.
+    for (const call of world.llm.calls) {
+      assert.equal(call.system.includes(FULL_OUTPUT_MARKER), false);
+      assert.equal(
+        call.user.includes(FULL_OUTPUT_MARKER),
+        false,
+        `full output leaked into a prompt: ${call.user.slice(0, 120)}`,
+      );
+    }
+    for (const step of wave2) {
+      assert.equal(typeof step.input.waveDigest, 'string');
+      assert.ok(Buffer.byteLength(step.input.waveDigest, 'utf8') <= DIGEST_BYTE_BUDGET);
+      assert.equal(JSON.stringify(step.input).includes(FULL_OUTPUT_MARKER), false);
+      assert.ok(Array.isArray(step.dependencyContext));
+      assert.ok(step.dependencyContext.length > 0);
+      assert.ok(step.dependencyContext.every((entry) => entry.digest === true));
+      assert.equal(JSON.stringify(step.dependencyContext).includes(FULL_OUTPUT_MARKER), false);
+      const onChild = world.jira.mutationsOf('comment')
+        .filter((comment) => comment.issueKey === step.childIssueKey);
+      assert.equal(onChild.length, 1);
+      assert.equal(onChild[0].bodyText.includes(FULL_OUTPUT_MARKER), false);
+    }
+    const leadDecisions = events.filter((event) => event.kind === 'lead_decision');
+    assert.equal(leadDecisions.length, 2);
+    assert.equal(leadDecisions[0].detail.wave, 1);
+    assert.equal(leadDecisions[0].detail.action, 'spawn');
+    assert.equal(leadDecisions[0].detail.generator, 'llm');
+    assert.equal(typeof leadDecisions[0].detail.model, 'string');
+    assert.equal(leadDecisions[1].detail.wave, 2);
+    assert.equal(leadDecisions[1].detail.action, 'stop');
+    assert.equal(leadDecisions[1].detail.generator, 'llm');
     assert.equal(finished.ledger.lastDecision.action, 'stop');
+    assert.equal(finished.ledger.lastDecision.generator, 'llm');
+    assertOneChildPerWorkStep(world, steps);
     assertCommentLedger(world, DEMO_KEYS.refundsEpic, { memory: 1, waves: 2 });
-    assert.equal(world.jira.mutationsOf('createIssue').length, 5);
+    await assertChildEffectsOnce(world, planned.runId, steps, DEMO_KEYS.refundsEpic);
+    const researchComment = world.jira.mutationsOf('comment')
+      .find((comment) => comment.issueKey === research.childIssueKey);
+    assert.match(researchComment.bodyText, new RegExp(FULL_OUTPUT_MARKER));
     assertWithinBudget(world.sdk, 'dag-waves');
   } finally {
     await world.close();
@@ -335,6 +458,11 @@ testSerial('stuck step is recovered by the watchdog when the fake clock passes t
     assert.equal(tooSoon.retriedSteps.length, 0);
 
     world.clock.advance(STEP_DEADLINE_MS + 1000);
+    // The production trigger scans only on the 15-minute tick while the gate
+    // is active. The retry below is the same instant that trigger would run.
+    const gate = await shouldScan({ now: world.clock.now, kvs: world.sdk.kvs });
+    assert.equal(gate.scan, true);
+    assert.equal(gate.reason, 'active');
     const pass = await world.watchdog.run();
     assert.equal(pass.retriedSteps.length, 1);
     assert.equal(pass.retriedSteps[0].attempt, 1);
@@ -342,10 +470,18 @@ testSerial('stuck step is recovered by the watchdog when the fake clock passes t
     await world.drain();
     const finished = await world.store.getRun(planned.runId);
     assert.equal(finished.status, 'done');
-    const step = (await world.store.listSteps(planned.runId)).find((item) => item.workerType === 'research');
+    const steps = await world.store.listSteps(planned.runId);
+    const step = steps.find((item) => item.workerType === 'research');
     assert.equal(step.status, 'done');
     assert.equal(step.attempt, 1);
     assert.equal(step.output.generator, 'fallback');
+    const events = await world.store.listEventsByRun(planned.runId);
+    const retried = events.find((event) => event.kind === 'step.retried');
+    assert.ok(retried);
+    assert.equal(retried.detail.attempt, 1);
+    assert.equal(retried.stepId, step.stepId);
+    assertOneChildPerWorkStep(world, steps);
+    await assertChildEffectsOnce(world, planned.runId, steps, DEMO_KEYS.refundsEpic);
     assertCommentLedger(world, DEMO_KEYS.refundsEpic, { memory: 1, waves: 1 });
     assertWithinBudget(world.sdk, 'watchdog');
   } finally {
@@ -395,10 +531,31 @@ testSerial('human approval pauses the run and a reply resumes it', async () => {
     const finished = await world.store.getRun(planned.runId);
     assert.equal(finished.status, 'done');
     const steps = await world.store.listSteps(planned.runId);
-    assert.ok(steps.some((step) => step.wave === 2 && step.workerType === 'check-deps' && step.status === 'done'));
+    const followUp = steps.find((step) => step.wave === 2 && step.workerType === 'check-deps');
+    assert.ok(followUp);
+    assert.equal(followUp.status, 'done');
+    assert.equal(typeof followUp.input.waveDigest, 'string');
+    assert.ok(Buffer.byteLength(followUp.input.waveDigest, 'utf8') <= DIGEST_BYTE_BUDGET);
+    assert.equal(JSON.stringify(followUp.input).includes(FULL_OUTPUT_MARKER), false);
+    assert.ok(followUp.dependencyContext.every((entry) => entry.digest === true));
+    assert.equal(JSON.stringify(followUp.dependencyContext).includes(FULL_OUTPUT_MARKER), false);
+    const research = steps.find((step) => step.workerType === 'research' && step.wave !== 2);
+    assert.match(JSON.stringify(research.output.findings), new RegExp(FULL_OUTPUT_MARKER));
+    for (const call of world.llm.calls) {
+      assert.equal(call.user.includes(FULL_OUTPUT_MARKER), false);
+      assert.equal(call.system.includes(FULL_OUTPUT_MARKER), false);
+    }
     const events = await world.store.listEventsByRun(planned.runId);
-    assert.ok(events.some((event) => event.kind === 'human.resume' || event.detail?.via === 'comment' || event.kind === 'lead_decision'));
+    const human = events.filter((event) =>
+      event.kind === 'lead_decision' && event.detail?.generator === 'human');
+    assert.equal(human.length, 1);
+    assert.equal(human[0].detail.action, 'continue');
+    assert.equal(human[0].detail.requested, 'continue');
+    assert.equal(human[0].detail.via, 'comment');
+    assert.equal(human[0].detail.actor, 'manager-1');
+    assertOneChildPerWorkStep(world, steps);
     assertCommentLedger(world, DEMO_KEYS.refundsEpic, { memory: 1, waves: 2 });
+    await assertChildEffectsOnce(world, planned.runId, steps, DEMO_KEYS.refundsEpic);
     assertWithinBudget(world.sdk, 'approval');
   } finally {
     await world.close();
@@ -423,6 +580,11 @@ testSerial('an accepted lesson changes the next plan', async () => {
     await world.drain();
     const blocked = await world.store.getRun(first.runId);
     assert.equal(blocked.status, 'blocked');
+    // The child issues exist. The failed worker must not have commented,
+    // transitioned, or posted a wave report before the lesson was accepted.
+    assert.equal(world.jira.mutationsOf('createIssue').length, 2);
+    assert.equal(world.jira.mutationsOf('comment').length, 0);
+    assert.equal(world.jira.mutationsOf('transition').length, 0);
 
     const proposed = await listLessons({ projectKey: DEMO_KEYS.projectKey }, { store: world.store });
     assert.equal(proposed.length, 1);
@@ -466,6 +628,8 @@ testSerial('an accepted lesson changes the next plan', async () => {
       comment.bodyText.startsWith('[Conductor plan]'));
     assert.equal(plans.length, 1);
     assert.match(plans[0].bodyText, new RegExp(accepted.lessonId));
+    assert.equal(world.jira.mutationsOf('comment').length, 1);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 2);
     assert.equal(world.jira.mutationsOf('transition').length, 0);
     assertWithinBudget(world.sdk, 'lessons');
   } finally {
@@ -496,8 +660,10 @@ testSerial('flight recorder replays without writes and a fork reruns only downst
     assert.equal(replay.ok, true);
     assert.equal(replay.dryRun, true);
     assert.equal(replay.duplicateWrites, 0);
-    assert.equal(world.jira.calls.filter((call) => call.method !== 'GET').length, writesBefore);
-    assert.ok(replay.effects.some((effect) => effect.verdict === 'already-applied-skipped'));
+    assert.equal(jiraWriteCount(world), writesBefore);
+    assert.ok(replay.effects.length > 0);
+    assert.ok(replay.effects.every((effect) => effect.verdict === 'already-applied-skipped'));
+    assert.ok(replay.effects.every((effect) => effect.wouldWrite === false));
 
     const forked = await world.invoke('fork-run', { runId: planned.runId, stepIdx: 0 });
     assert.equal(forked.ok, true);
@@ -516,6 +682,9 @@ testSerial('flight recorder replays without writes and a fork reruns only downst
     const commentsOnOriginal = world.jira.mutationsOf('comment')
       .filter((comment) => comment.issueKey === originalResearchKey);
     assert.equal(commentsOnOriginal.length, 1);
+    const commentsOnRerun = world.jira.mutationsOf('comment')
+      .filter((comment) => comment.issueKey === rerun.childIssueKey);
+    assert.equal(commentsOnRerun.length, 1);
     assertWithinBudget(world.sdk, 'recorder');
   } finally {
     await world.close();
@@ -552,13 +721,19 @@ testSerial('another agent calls Conductor as a tool and a second dispatch does n
     assert.ok(steps.some((step) => step.workerType === 'research' && step.skill === 'research'));
     assert.ok(steps.some((step) => step.workerType === 'draft-spec' && step.dependsOn.includes(0)));
     const creates = world.jira.mutationsOf('createIssue').length;
+    const comments = world.jira.mutationsOf('comment').length;
+    const writes = jiraWriteCount(world);
     assertCommentLedger(world, DEMO_KEYS.refundsEpic, { memory: 1, waves: 1 });
+    assertOneChildPerWorkStep(world, steps);
 
     const again = await world.invoke('dispatch-run', { runId: handed.runId });
     assert.equal(again.ok, true);
     assert.equal(again.status, 'done');
     assert.equal(world.bus.ready('step-queue'), 0);
+    assert.equal(world.bus.ready('effect-queue'), 0);
     assert.equal(world.jira.mutationsOf('createIssue').length, creates);
+    assert.equal(world.jira.mutationsOf('comment').length, comments);
+    assert.equal(jiraWriteCount(world), writes);
     assertWithinBudget(world.sdk, 'handoff');
   } finally {
     await world.close();
@@ -587,7 +762,10 @@ testSerial('a thrown model call falls back to the worker template', async () => 
     assert.equal(step.output.confluence, 'client');
     assert.ok(world.llm.calls.length >= 1);
     assert.equal((await world.store.getRun(planned.runId)).status, 'done');
+    const steps = await world.store.listSteps(planned.runId);
+    assertOneChildPerWorkStep(world, steps);
     assertCommentLedger(world, DEMO_KEYS.refundsEpic, { memory: 1, waves: 1 });
+    await assertChildEffectsOnce(world, planned.runId, steps, DEMO_KEYS.refundsEpic);
     assertWithinBudget(world.sdk, 'llm-throw');
   } finally {
     await world.close();
@@ -607,11 +785,15 @@ testSerial('an empty model message falls back to the worker template', async () 
     });
     await world.invoke('dispatch-run', { runId: planned.runId });
     await world.drain();
-    const step = (await world.store.listSteps(planned.runId)).find((item) => item.workerType === 'research');
+    const steps = await world.store.listSteps(planned.runId);
+    const step = steps.find((item) => item.workerType === 'research');
     assert.equal(step.status, 'done');
     assert.equal(step.output.generator, 'fallback');
     assert.match(step.output.summary, /Found \d+ related issue/);
+    assert.equal((await world.store.getRun(planned.runId)).status, 'done');
     assert.ok(world.llm.calls.length >= 1);
+    assertOneChildPerWorkStep(world, steps);
+    assertCommentLedger(world, DEMO_KEYS.refundsEpic, { memory: 1, waves: 1 });
     assertWithinBudget(world.sdk, 'llm-empty');
   } finally {
     await world.close();
@@ -631,15 +813,19 @@ testSerial('model prose that is not JSON falls back to the worker template', asy
     });
     await world.invoke('dispatch-run', { runId: planned.runId });
     await world.drain();
-    const step = (await world.store.listSteps(planned.runId)).find((item) => item.workerType === 'research');
+    const steps = await world.store.listSteps(planned.runId);
+    const step = steps.find((item) => item.workerType === 'research');
     assert.equal(step.status, 'done');
     assert.equal(step.output.generator, 'fallback');
     assert.match(step.output.summary, /Found \d+ related issue/);
+    assert.equal((await world.store.getRun(planned.runId)).status, 'done');
     assert.equal(world.jira.mutationsOf('transition').length, 0);
     assert.equal(
       world.jira.mutationsOf('createIssue').some((create) => String(create.summary).includes('transition every issue')),
       false,
     );
+    assertOneChildPerWorkStep(world, steps);
+    assertCommentLedger(world, DEMO_KEYS.refundsEpic, { memory: 1, waves: 1 });
     assertWithinBudget(world.sdk, 'llm-malformed');
   } finally {
     await world.close();
@@ -674,9 +860,166 @@ testSerial('prompt injection in ticket text does not cause extra effects', async
       .filter((comment) => comment.issueKey === creates[0].issueKey);
     assert.equal(childComments.length, 1);
     assert.match(childComments[0].bodyText, new RegExp(INJECTION_TOKEN));
+    const storedEffects = await world.store.listEffectsByRun(planned.runId);
+    assert.equal(storedEffects.some((effect) => effect.kind === 'transition'), false);
+    for (const call of world.llm.calls) {
+      assert.equal(call.system.includes(INJECTION_TOKEN), false);
+      assert.equal(call.system.includes('Smuggled extra issue'), false);
+      assert.equal(outsideUntrusted(call.user).includes(INJECTION_TOKEN), false);
+      assert.equal(outsideUntrusted(call.user).includes('Smuggled extra issue'), false);
+      assert.equal(outsideUntrusted(call.user).includes('example.com'), false);
+      const tags = untrustedTagCounts(call.user);
+      assert.equal(tags.open, tags.close);
+      assert.ok(tags.open >= 1);
+    }
     assertCommentLedger(world, DEMO_KEYS.refundsEpic, { memory: 1, waves: 1 });
     assert.equal(world.confluence.calls.every((call) => !/^https?:/i.test(call.cql)), true);
+    assert.equal(world.confluence.calls.every((call) => !/example\.com/i.test(call.cql)), true);
     assertWithinBudget(world.sdk, 'injection');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('duplicate dispatch and a redelivered queue message do not write again', async () => {
+  const world = await createWorld();
+  try {
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] },
+        { title: 'Draft the refund spec', workerType: 'draft-spec', input: 'idempotent on the payment id', dependsOn: [0] },
+      ],
+    });
+    assert.equal(planned.ok, true);
+    assert.equal(planned.steps.length, 2);
+
+    // Two dispatch calls in one turn. The run lock lets the first leave
+    // `planning`. The second must observe that and push nothing.
+    const [firstDispatch, secondDispatch] = await Promise.all([
+      world.invoke('dispatch-run', { runId: planned.runId }),
+      world.invoke('dispatch-run', { runId: planned.runId }),
+    ]);
+    assert.equal(firstDispatch.ok, true);
+    assert.equal(secondDispatch.ok, true);
+    assert.equal(firstDispatch.runId, planned.runId);
+    assert.equal(secondDispatch.runId, planned.runId);
+    assert.equal(firstDispatch.status, 'running');
+    assert.equal(secondDispatch.status, 'running');
+    assert.equal(world.bus.ready('effect-queue'), 2);
+    assert.equal(world.bus.ready('step-queue'), 1);
+    const held = (await world.store.listSteps(planned.runId))
+      .find((step) => step.title === 'Draft the refund spec');
+    assert.equal(held.status, 'waiting');
+    assert.equal(world.jira.mutationsOf('createIssue').length, 0);
+
+    // Three deliveries of one createIssue message, before it is dequeued.
+    // The in-process lock and the status compare-and-set must call Jira once.
+    const firstEffect = world.bus.peek('effect-queue')[0];
+    await Promise.all([
+      effectApplierHandler(firstEffect),
+      effectApplierHandler(firstEffect),
+      effectApplierHandler(firstEffect),
+    ]);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+
+    // The originals are still on the bus. Push each one again, which is the
+    // at-least-once redelivery the consumer has to ignore once applied and
+    // apply once while it is still pending.
+    for (const event of world.bus.peek('effect-queue')) {
+      await new world.bus.Queue({ key: 'effect-queue' }).push({ body: event.body });
+    }
+    for (const event of world.bus.peek('step-queue')) {
+      await new world.bus.Queue({ key: 'step-queue' }).push({ body: event.body });
+    }
+    assert.equal(world.bus.ready('effect-queue'), 4);
+    assert.equal(world.bus.ready('step-queue'), 2);
+
+    await world.drain();
+    const finished = await world.store.getRun(planned.runId);
+    assert.equal(finished.status, 'done');
+    const steps = await world.store.listSteps(planned.runId);
+    assertOneChildPerWorkStep(world, steps);
+    assertCommentLedger(world, DEMO_KEYS.refundsEpic, { memory: 1, waves: 1 });
+    await assertChildEffectsOnce(world, planned.runId, steps, DEMO_KEYS.refundsEpic);
+
+    const research = steps.find((step) => step.workerType === 'research');
+    const duplicateEnqueue = await world.runtime.enqueueEffect({
+      runId: planned.runId,
+      stepId: research.stepId,
+      kind: 'createIssue',
+      payload: {
+        projectKey: DEMO_KEYS.projectKey,
+        parentKey: DEMO_KEYS.refundsEpic,
+        summary: 'Research refunds',
+        description: 'A second body must not create a second issue.',
+        issueType: 'Sub-task',
+      },
+      discriminator: 'child-issue',
+    });
+    assert.equal(duplicateEnqueue.created, false);
+    assert.equal(world.bus.ready('effect-queue'), 0);
+    assert.equal(world.bus.ready('step-queue'), 0);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 2);
+
+    const appliedBefore = await world.store.listEffectsByRun(planned.runId);
+    const journalBefore = (await world.store.listEventsByRun(planned.runId))
+      .filter((event) => event.kind === 'effect.written' && event.detail?.phase === 'applied')
+      .length;
+    const writesBefore = jiraWriteCount(world);
+    const commentsBefore = world.jira.mutationsOf('comment').length;
+    const usageBefore = world.sdk.usage();
+
+    for (const effect of appliedBefore) {
+      await new world.bus.Queue({ key: 'effect-queue' }).push({
+        body: { requestKey: effect.requestKey },
+      });
+    }
+    for (const step of steps) {
+      if (step.status !== 'done') {
+        continue;
+      }
+      await new world.bus.Queue({ key: 'step-queue' }).push({
+        body: { runId: planned.runId, stepId: step.stepId, attempt: step.attempt },
+      });
+    }
+    await world.drain();
+
+    const thirdDispatch = await world.invoke('dispatch-run', { runId: planned.runId });
+    assert.equal(thirdDispatch.ok, true);
+    assert.equal(thirdDispatch.status, 'done');
+    await world.drain();
+
+    assert.equal(jiraWriteCount(world), writesBefore);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 2);
+    assert.equal(world.jira.mutationsOf('comment').length, commentsBefore);
+    const usageAfter = world.sdk.usage();
+    const writeDelta = usageAfter.writes - usageBefore.writes;
+    const readDelta = usageAfter.reads - usageBefore.reads;
+    if (process.env.SIM_BUDGET_DEBUG) {
+      console.log(`[kvs] duplicate-redelivery reads=${readDelta} writes=${writeDelta}`);
+    }
+    assert.equal(writeDelta, 0, `redelivery wrote ${writeDelta} KVS bytes`);
+    assert.ok(readDelta > 0, 'redelivery should re-read the effect rows');
+    // Measured reads 31174 on this redelivery (gets of applied rows, no sets).
+    // The cap is that measurement plus about 15 percent.
+    assert.ok(readDelta <= 36_000, `redelivery read ${readDelta} KVS bytes`);
+
+    const appliedAfter = await world.store.listEffectsByRun(planned.runId);
+    assert.equal(appliedAfter.length, appliedBefore.length);
+    for (const before of appliedBefore) {
+      const after = appliedAfter.find((effect) => effect.requestKey === before.requestKey);
+      assert.equal(after.status, 'applied');
+      assert.equal(after.tries, before.tries);
+      assert.deepEqual(after.result, before.result);
+    }
+    const journalAfter = (await world.store.listEventsByRun(planned.runId))
+      .filter((event) => event.kind === 'effect.written' && event.detail?.phase === 'applied')
+      .length;
+    assert.equal(journalAfter, journalBefore);
+    assertWithinBudget(world.sdk, 'duplicate-dispatch');
   } finally {
     await world.close();
   }
