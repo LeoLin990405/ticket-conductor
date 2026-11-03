@@ -1,6 +1,6 @@
 # Blast radius and compensating undo
 
-Design for novelty #4 (see [docs/novelty.md](novelty.md)). M2 implements it in the simulator from 9 Nov. This document and `src/blast/preview.js` are the head start: the card, the compensating kinds, the gate signal for novelty #5, and the scenarios that prove it. Nothing here is wired into the running app. `enqueueEffect` still accepts only `createIssue`, `comment`, and `transition`.
+Design for novelty #4 (see [docs/novelty.md](novelty.md)). The preview is wired. `plan-split`, `startRun` (before it enqueues), `get-run-status`, and the Run panel call `previewBlastRadius` on steps they already hold. The card is not stored. Compensating kinds are still descriptors only. `enqueueEffect` still accepts only `createIssue`, `comment`, and `transition`.
 
 The pure functions live in `src/blast/preview.js`. Unit tests are in `src/blast/__tests__/preview.test.js`. They do not boot the simulator and they do not call Jira.
 

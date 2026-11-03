@@ -151,15 +151,15 @@ Tests: stuck step retried with attempt+1; 3rd failure blocks run and posts one (
 
 Handlers (each returns in <55 s, never calls Jira mutations directly):
 ```js
-planSplit({epicKey, goal, steps:[{title, workerType, input}]}, ctx) -> {runId, steps, recalledMemories}
-dispatchRun({runId, confirm:true}) -> {runId, status}           // calls stateMachine.startRun; dedupe via idem:dispatch key
-getRunStatus({runId?|epicKey}) -> {run, steps:[{idx,title,status,childIssueKey,attempt}]}
+planSplit({epicKey, goal, steps:[{title, workerType, input}]}, ctx) -> {runId, steps, recalledMemories, blastRadius}
+dispatchRun({runId, confirm:true}) -> {runId, status, blastRadius}  // calls stateMachine.startRun; dedupe via idem:dispatch key. blastRadius is present on the planning transition only
+getRunStatus({runId?|epicKey}) -> {run, steps:[{idx,title,status,childIssueKey,attempt}], blastRadius}
 recallMemory({projectKey, query}) -> {memories:[...]}           // delegates to WP6
 recordDecision({epicKey, text, type}) -> {memId}                // delegates to WP6
 ```
 Input validation (max 8 steps, allowed workerTypes from WP3 registry). Action input schemas delivered as `src/actions/actions.manifest.yml` for WP9.
 
-Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt}` and each step includes `workerType`, `dependsOn`, and `childIssueKey` (`null` until the child exists). `plan-split` also returns `dependsOn` on each step. `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
+Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. `blastRadius` is the recomputed preview card (`previewBlastRadius`). It is not stored and it is not a Jira write. `dispatch-run` includes it only when the run was still `planning`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt}` and each step includes `workerType`, `dependsOn`, and `childIssueKey` (`null` until the child exists). `plan-split` also returns `dependsOn` on each step. `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
 
 ### Acceptance criteria
 

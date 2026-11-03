@@ -50,6 +50,13 @@ test('loadRunsForIssue and loadRun return the epic run, steps, and effects', asy
     assert.equal(detail.effects.length, 1);
     assert.equal(detail.effects[0].kind, 'comment');
     assert.equal(detail.memories[0].memType, 'decision');
+    assert.equal(detail.blast.title, 'Blast radius');
+    assert.equal(detail.blast.appearance, 'information');
+    assert.equal(
+      detail.blast.summary,
+      '1 child issues, 2 comments (1 after the run finishes), 0 transitions, 0 field changes',
+    );
+    assert.equal(typeof detail.blast.rows[0].cells[0].content, 'string');
     assert.deepEqual(await loadRunsForIssue(''), { issueKey: '', runs: [] });
   } finally {
     resetStore();

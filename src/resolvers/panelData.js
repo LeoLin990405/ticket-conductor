@@ -9,6 +9,7 @@ import { buildTimeline } from '../recorder/timeline.js';
 import { toOtlpJson } from '../recorder/otel.js';
 import * as store from '../store/index.js';
 import { describeRunMemory } from '../memory/lessons.js';
+import { panelModel, planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
 
 const { getRun, listRunsByEpic, listSteps } = store;
 
@@ -97,6 +98,19 @@ export async function loadRun(runId) {
     describeRunMemory(store, run),
     eventsPromise,
   ]);
+  // The card is recomputed from the steps, the plan citation, and the
+  // effects this load already returned. There is no extra store query.
+  // `alreadyApplied` is a tick for the panel. It does not change the score.
+  const planCard = memoryView.planCard || planCardFromSteps(steps);
+  const appliedRequestKeys = effects
+    .filter((effect) => effect.status === 'applied')
+    .map((effect) => effect.requestKey);
+  const blast = panelModel(previewBlastRadius({
+    run,
+    steps,
+    planCard,
+    appliedRequestKeys,
+  }));
   return {
     run,
     steps,
@@ -104,6 +118,7 @@ export async function loadRun(runId) {
     ...memoryView,
     events,
     timeline: buildTimeline(events),
+    blast,
   };
 }
 

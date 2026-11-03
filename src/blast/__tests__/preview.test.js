@@ -11,12 +11,14 @@ import {
   BEFORE_SNAPSHOT_BUDGET,
   CLOSE_STATUS_NAME,
   ROLLBACK_LABEL,
+  accountPreviewWrites,
   compensationApplies,
   fitBeforeSnapshot,
   gateInsertion,
   isRollbackResidue,
   journalDetail,
   panelModel,
+  planCardFromSteps,
   planCompensations,
   plannedRequestKey,
   previewBlastRadius,
@@ -211,6 +213,95 @@ test('five child issues gate and still fit; eight issues do not grow a ninth ste
   assert.ok(journalDetail(eight).requestKeys.length > 0);
   assert.ok(Buffer.byteLength(JSON.stringify(journalDetail(eight)), 'utf8') <= BLAST_JOURNAL_BUDGET);
   assert.equal(eight.risk.threshold, BLAST_THRESHOLD);
+});
+
+test('a mocked jira client is never called while the card is built', () => {
+  const jira = {
+    calls: 0,
+    requestJira() {
+      jira.calls += 1;
+      throw new Error('preview must not call Jira');
+    },
+  };
+  const card = previewBlastRadius({
+    run: RUN,
+    steps: steps(3),
+    jira,
+  });
+  assert.equal(jira.calls, 0);
+  assert.equal(card.phase, 'preview');
+  assert.equal(card.counts.issues, 3);
+});
+
+test('a lesson citation on a queued step turns on the plan comment, a done prefix does not', () => {
+  const cited = planCardFromSteps([
+    {
+      stepId: 'done',
+      idx: 0,
+      status: 'done',
+      input: { citation: 'Lesson old: copied from the prefix' },
+    },
+    {
+      stepId: 'check',
+      idx: 1,
+      status: 'queued',
+      input: { citation: 'Lesson abc: check the billing dependency' },
+    },
+  ]);
+  assert.equal(cited, 'Lesson abc: check the billing dependency');
+  assert.equal(planCardFromSteps([
+    { stepId: 's0', status: 'queued', input: 'Ship payment refunds' },
+  ]), '');
+});
+
+test('accounted writes match a mocked Jira log and leave only the omitted wave report', () => {
+  const plan = [
+    { stepId: 's0', idx: 0, title: 'Research refunds', workerType: 'research', status: 'queued', dependsOn: [] },
+    { stepId: 's1', idx: 1, title: 'Check capture links', workerType: 'check-deps', status: 'queued', dependsOn: [0] },
+    { stepId: 's2', idx: 2, title: 'Draft the refund spec', workerType: 'draft-spec', status: 'queued', dependsOn: [1] },
+  ];
+  const card = previewBlastRadius({ run: RUN, steps: plan });
+  const mutations = [
+    { kind: 'createIssue', issueKey: 'PAY-101', summary: 'Research refunds', parentKey: 'PAY-1' },
+    { kind: 'createIssue', issueKey: 'PAY-102', summary: 'Check capture links', parentKey: 'PAY-1' },
+    { kind: 'createIssue', issueKey: 'PAY-103', summary: 'Draft the refund spec', parentKey: 'PAY-1' },
+    { kind: 'comment', issueKey: 'PAY-101', commentId: '1', bodyText: 'Research notes' },
+    { kind: 'comment', issueKey: 'PAY-102', commentId: '2', bodyText: 'No linked issues on PAY-102.' },
+    { kind: 'comment', issueKey: 'PAY-103', commentId: '3', bodyText: 'Draft' },
+    { kind: 'comment', issueKey: 'PAY-1', commentId: '4', bodyText: '[Conductor wave]\nWave 1 finished.' },
+    { kind: 'comment', issueKey: 'PAY-1', commentId: '5', bodyText: '[Conductor memory]\nDone.' },
+  ];
+  const account = accountPreviewWrites(card, mutations, {
+    finished: true,
+    epicKey: 'PAY-1',
+    childIssueKeys: { s0: 'PAY-101', s1: 'PAY-102', s2: 'PAY-103' },
+  });
+  assert.deepEqual(account.missing, []);
+  assert.deepEqual(account.extra, []);
+  assert.equal(account.acknowledged.length, 1);
+  assert.equal(account.acknowledged[0].template, 'wave-report');
+  assert.equal(account.paired, card.writes.filter((write) => (
+    write.certainty === 'certain' || write.certainty === 'if-done'
+  )).length);
+
+  const drifted = accountPreviewWrites(card, mutations.slice(0, 6), {
+    finished: true,
+    epicKey: 'PAY-1',
+    childIssueKeys: { s0: 'PAY-101', s1: 'PAY-102', s2: 'PAY-103' },
+  });
+  assert.equal(drifted.missing.length, 1);
+  assert.equal(drifted.missing[0].template, 'memory:epic-comment');
+
+  const surprise = accountPreviewWrites(card, [
+    ...mutations,
+    { kind: 'transition', issueKey: 'PAY-1', toStatusName: 'Done' },
+  ], {
+    finished: true,
+    epicKey: 'PAY-1',
+    childIssueKeys: { s0: 'PAY-101', s1: 'PAY-102', s2: 'PAY-103' },
+  });
+  assert.equal(surprise.extra.length, 1);
+  assert.equal(surprise.extra[0].kind, 'transition');
 });
 
 test('the panel model is plain text for UI Kit', () => {
@@ -414,20 +505,29 @@ test('before snapshots and residue issues stay inside the documented bounds', ()
   }), false);
 });
 
-test('the running app does not import the blast-radius stub', () => {
-  const files = [
+test('the preview is wired into plan, dispatch, and the panel, and not into the Jira writer', () => {
+  const wired = [
+    '../../../src/actions/index.js',
+    '../../../src/run/stateMachine.js',
+    '../../../src/resolvers/panelData.js',
+  ];
+  for (const file of wired) {
+    const text = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.equal(text.includes('blast/preview'), true, file);
+  }
+  // The UI Kit bundle must not import this module: it uses node:crypto.
+  // The effect applier still accepts only the three original kinds.
+  const unwired = [
     '../../../src/index.js',
     '../../../src/effects/index.js',
     '../../../src/effects/applier.js',
     '../../../src/effects/jira.js',
-    '../../../src/run/stateMachine.js',
     '../../../src/run/leadLoop.js',
     '../../../src/frontend/index.jsx',
-    '../../../src/resolvers/panelData.js',
     '../../../src/recorder/replay.js',
     '../../../manifest.yml',
   ];
-  for (const file of files) {
+  for (const file of unwired) {
     const text = readFileSync(new URL(file, import.meta.url), 'utf8');
     assert.equal(text.includes('blast/preview'), false, file);
     assert.equal(text.includes('src/blast'), false, file);

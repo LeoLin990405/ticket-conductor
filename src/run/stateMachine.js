@@ -46,6 +46,7 @@ import { withLock } from './locks.js';
 import { briefForStep } from '../skills/brief.js';
 import { maybeReviewWave } from './leadLoop.js';
 import { workSteps } from './digest.js';
+import { planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
 
 /**
  * Statuses after which a run must not change again in WP3.
@@ -352,6 +353,18 @@ export async function startRun(runId, overrides) {
     // `plan-split` already checks this; the second check covers a plan that
     // was written through the store directly.
     normalizePlanGraph(steps);
+    // The blast-radius card is the list of Jira writes this plan's templates
+    // will make. It is computed here, while the steps are still queued and
+    // before `enqueueEffect` pushes a single `createIssue`. The function does
+    // not call Jira and the card is not written to KVS. Callers receive it on
+    // a copy of the run so a later `updateRun` cannot persist it as an
+    // attribute. A second startRun returns above, while the run is no longer
+    // `planning`, and does not rebuild the card.
+    const blastRadius = previewBlastRadius({
+      run,
+      steps,
+      planCard: planCardFromSteps(steps),
+    });
     const runningRun = await patchRun(dependencies.store, runId, {
       status: 'running',
     });
@@ -425,7 +438,7 @@ export async function startRun(runId, overrides) {
       }
     }
 
-    return runningRun;
+    return { ...runningRun, blastRadius };
   });
 }
 
