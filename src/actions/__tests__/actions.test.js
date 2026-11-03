@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { requestKeyFor } from '../../effects/requestKey.js';
 import { createMemoryStore, resetStore, setStore } from '../../store/index.js';
 import { resetWorkerTypes } from '../../worker/index.js';
 import {
@@ -64,9 +65,66 @@ test('planSplit stores a run and recalls an earlier decision', async () => {
     assert.equal(run.status, 'planning');
     assert.equal(run.createdBy, 'acct-1');
     assert.equal(run.projectKey, 'PAY');
+    assert.equal(run.blastRadius, undefined);
+    assert.equal(result.blastRadius.phase, 'preview');
+    assert.equal(result.blastRadius.counts.issues, 2);
+    assert.equal(result.blastRadius.gate.insert, false);
+    const effects = await store.listEffectsByRun(result.runId);
+    assert.equal(effects.length, 0);
   } finally {
     resetStore();
     resetWorkerTypes();
+  }
+});
+
+test('dispatchRun returns the preview computed before enqueue and does not call Jira', async () => {
+  const store = installStore();
+  /** @type {string[]} */
+  const jiraCalls = [];
+  /** @type {object[]} */
+  const enqueued = [];
+  try {
+    const planned = await planSplit({
+      epicKey: 'PAY-1',
+      projectKey: 'PAY',
+      goal: 'Ship refunds',
+      steps: [{ title: 'Research refunds', workerType: 'research', input: 'x' }],
+    });
+    assert.equal(planned.blastRadius.phase, 'preview');
+    const started = await dispatchRun(
+      { runId: planned.runId },
+      {},
+      {
+        store,
+        enqueueEffect: async (effect) => {
+          enqueued.push(effect);
+          return { requestKey: 'k', created: true };
+        },
+        enqueueStep: async () => ({ jobId: 'job' }),
+        requestJira: async (path) => {
+          jiraCalls.push(String(path));
+          throw new Error('dispatch must not call Jira while previewing');
+        },
+      },
+    );
+    assert.deepEqual(jiraCalls, []);
+    assert.equal(started.status, 'running');
+    assert.equal(started.blastRadius.phase, 'preview');
+    const previewKey = started.blastRadius.writes.find((write) => write.kind === 'createIssue').requestKey;
+    assert.equal(previewKey, planned.blastRadius.writes.find((write) => write.kind === 'createIssue').requestKey);
+    assert.equal(previewKey, requestKeyFor({
+      runId: planned.runId,
+      stepId: planned.steps[0].stepId,
+      kind: 'createIssue',
+      discriminator: 'child-issue',
+    }));
+    assert.equal(enqueued.length, 1);
+    assert.equal(enqueued[0].kind, 'createIssue');
+    assert.equal(enqueued[0].discriminator, 'child-issue');
+    const stored = await store.getRun(planned.runId);
+    assert.equal(stored.blastRadius, undefined);
+  } finally {
+    resetStore();
   }
 });
 
@@ -116,6 +174,9 @@ test('getRunStatus returns the latest run for an epic', async () => {
     assert.equal(status.run.goal, 'First');
     assert.equal(status.steps[0].title, 'Research');
     assert.equal(status.steps[0].attempt, 0);
+    assert.equal(status.steps[0].input, undefined);
+    assert.equal(status.blastRadius.phase, 'preview');
+    assert.equal(status.blastRadius.counts.issues, 1);
   } finally {
     resetStore();
   }

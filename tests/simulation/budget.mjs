@@ -7,8 +7,9 @@
  * on 2026-11-03, after the scenario assertions were tightened, then raised by
  * about 15 percent and rounded up to the next 1,000 bytes. The
  * `dependency-graph`, `schema-repair`, and `brief-tool` caps were measured
- * the same way on 2026-11-05. A comment tweak stays inside that margin. A
- * new read loop does not.
+ * the same way on 2026-11-05. `blast-preview` was measured on 2026-11-03
+ * (reads 346183, writes 117922) and raised by about 15 percent. A comment
+ * tweak stays inside that margin. A new read loop does not.
  *
  * A scenario fails when it exceeds the cap. It also fails when the counter
  * stays at zero, because that would mean the run never touched the fake.
@@ -48,6 +49,8 @@ export const KVS_BUDGETS = Object.freeze({
   'schema-repair': { reads: 52_000, writes: 23_000 },
   // Measured reads 44674, writes 18791. Refused search, one child.
   'brief-tool': { reads: 52_000, writes: 22_000 },
+  // Measured reads 346183, writes 117922. Plan, preview, drain, compare.
+  'blast-preview': { reads: 399_000, writes: 136_000 },
 });
 
 /**

@@ -96,6 +96,38 @@ function lessonAppearance(status) {
 }
 
 /**
+ * Blast-radius card. The resolver sends plain strings (`panelModel`).
+ * UI Kit has no Table component, so the rows go through DynamicTable and
+ * every cell is a Text node, the same way StepTable wraps its cells.
+ *
+ * Shown above the plan card while the run is planning and after dispatch.
+ * The resolver recomputes it. This component does not call Jira.
+ *
+ * @param {{blast?: {title?: string, appearance?: string, summary?: string, gateNote?: string, head?: object, rows?: object[]}}} props
+ */
+function BlastRadius({ blast }) {
+  if (!blast) {
+    return null;
+  }
+  const rows = (blast.rows || []).map((row) => ({
+    key: row.key,
+    cells: (row.cells || []).map((cell) => ({
+      key: cell.key,
+      content: <Text>{cell.content}</Text>,
+    })),
+  }));
+  return (
+    <Stack space="space.100">
+      <SectionMessage appearance={blast.appearance || 'information'} title={blast.title || 'Blast radius'}>
+        <Text>{blast.summary}</Text>
+        {blast.gateNote ? <Text>{blast.gateNote}</Text> : null}
+      </SectionMessage>
+      <DynamicTable head={blast.head} rows={rows} />
+    </Stack>
+  );
+}
+
+/**
  * Recall tab: the memories and lessons this plan named, with the citation.
  *
  * @param {{applied: object[], planCard?: string, usedMemory?: string[], usedLessons?: string[]}} props
@@ -659,6 +691,7 @@ function App() {
         </TabList>
         <TabPanel>
           <Stack space="space.200">
+            <BlastRadius blast={detail?.blast} />
             {detail?.planCard ? (
               <SectionMessage appearance="information" title="Plan card">
                 <Text>{detail.planCard}</Text>

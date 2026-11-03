@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { defaultStepsJson } from '../../src/actions/handoff.js';
+import { accountPreviewWrites, plannedRequestKey, previewBlastRadius } from '../../src/blast/preview.js';
 import { effectApplierHandler } from '../../src/effects/index.js';
 import { acceptLesson, listLessons } from '../../src/memory/index.js';
 import { DIGEST_BYTE_BUDGET } from '../../src/run/digest.js';
@@ -1390,6 +1391,144 @@ testSerial('a tool outside the brief is refused and does not call Jira', async (
     assert.equal(applied[0].stepId, step.stepId);
     assert.equal(applied[0].detail.result.issueKey, step.childIssueKey);
     assertWithinBudget(world.sdk, 'brief-tool');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('blast preview lists the template writes and matches the Jira log after the run', async () => {
+  const world = await createWorld();
+  try {
+    const epicKey = DEMO_KEYS.refundsEpic;
+    assert.equal(world.jira.mutations.length, 0);
+    const planned = await world.invoke('plan-split', {
+      epicKey,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: GOAL, dependsOn: [] },
+        { title: 'Check capture links', workerType: 'check-deps', input: GOAL, dependsOn: [0] },
+        { title: 'Draft the refund spec', workerType: 'draft-spec', input: GOAL, dependsOn: [1] },
+      ],
+    });
+    assert.equal(planned.ok, true);
+    assert.equal(world.jira.mutations.length, 0, 'planning the preview wrote to Jira');
+    const card = planned.blastRadius;
+    assert.equal(card.phase, 'preview');
+    assert.equal(card.gate.insert, false);
+    assert.equal(card.risk.exceeds, false);
+    const certain = card.writes.filter((write) => write.certainty === 'certain');
+    assert.deepEqual(
+      certain.filter((write) => write.kind === 'createIssue').map((write) => write.template),
+      ['child-issue', 'child-issue', 'child-issue'],
+    );
+    assert.deepEqual(
+      certain.filter((write) => write.kind === 'comment').map((write) => write.template),
+      ['research-comment', 'check-deps-comment', 'draft-spec-comment'],
+    );
+    assert.equal(
+      card.writes.some((write) => write.template === 'memory:epic-comment' && write.certainty === 'if-done'),
+      true,
+    );
+    assert.equal(card.writes.some((write) => write.template === 'wave-report'), false);
+    assert.equal(card.omitted.some((entry) => entry.template === 'wave-report'), true);
+
+    // Eight work steps cannot grow a ninth issue. Pure: no store, no Jira.
+    const eight = previewBlastRadius({
+      run: {
+        runId: 'eight-step-plan',
+        epicKey,
+        projectKey: DEMO_KEYS.projectKey,
+        goal: GOAL,
+      },
+      steps: Array.from({ length: 8 }, (_, idx) => ({
+        stepId: `eight-${idx}`,
+        idx,
+        title: `Step ${idx}`,
+        workerType: 'draft-spec',
+        status: 'queued',
+        dependsOn: [],
+      })),
+    });
+    assert.equal(eight.gate.insert, true);
+    assert.equal(eight.gate.fits, false);
+    assert.equal(world.jira.mutations.length, 0);
+
+    const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
+    assert.equal(dispatched.ok, true);
+    assert.equal(dispatched.status, 'running');
+    assert.equal(world.jira.mutations.length, 0, 'dispatch computed the preview and wrote to Jira');
+    const dispatchedKeys = dispatched.blastRadius.writes
+      .filter((write) => write.kind === 'createIssue')
+      .map((write) => write.requestKey)
+      .sort();
+    const plannedKeys = certain
+      .filter((write) => write.kind === 'createIssue')
+      .map((write) => write.requestKey)
+      .sort();
+    assert.deepEqual(dispatchedKeys, plannedKeys);
+    const queued = await world.store.listEffectsByRun(planned.runId);
+    const queuedCreates = queued.filter((effect) => effect.kind === 'createIssue');
+    assert.deepEqual(
+      queuedCreates.map((effect) => effect.requestKey).sort(),
+      plannedKeys,
+    );
+
+    await world.drain();
+    const finished = await world.store.getRun(planned.runId);
+    assert.equal(finished.status, 'done');
+    const steps = await world.store.listSteps(planned.runId);
+    assertCommentLedger(world, epicKey, { memory: 1, waves: 1 });
+    assertOneChildPerWorkStep(world, steps);
+
+    /** @type {Record<string, string>} */
+    const childIssueKeys = {};
+    for (const step of steps) {
+      if (typeof step.childIssueKey === 'string' && step.childIssueKey.length > 0) {
+        childIssueKeys[step.stepId] = step.childIssueKey;
+      }
+    }
+    const account = accountPreviewWrites(card, world.jira.mutations, {
+      finished: true,
+      epicKey,
+      childIssueKeys,
+    });
+    assert.deepEqual(account.missing.map((write) => write.template), []);
+    assert.deepEqual(account.extra, []);
+    assert.equal(account.acknowledged.length, 1);
+    assert.equal(account.acknowledged[0].template, 'wave-report');
+    const predicted = card.writes.filter((write) => (
+      write.certainty === 'certain' || write.certainty === 'if-done'
+    ));
+    assert.equal(account.paired, predicted.length);
+    assert.equal(world.jira.mutations.length, predicted.length + account.acknowledged.length);
+
+    const applied = await world.store.listEffectsByRun(planned.runId);
+    const appliedKeys = new Set(
+      applied.filter((effect) => effect.status === 'applied').map((effect) => effect.requestKey),
+    );
+    for (const write of predicted) {
+      assert.equal(appliedKeys.has(write.requestKey), true, write.template);
+    }
+    const unpredicted = applied.filter((effect) => (
+      effect.status === 'applied' && !predicted.some((write) => write.requestKey === effect.requestKey)
+    ));
+    assert.equal(unpredicted.length, 1);
+    assert.equal(unpredicted[0].kind, 'comment');
+    assert.equal(unpredicted[0].payload.issueKey, epicKey);
+    assert.match(unpredicted[0].payload.bodyText, /^\[Conductor wave\]/);
+    const anchor = steps
+      .filter((step) => step.workerType !== 'summarize')
+      .sort((left, right) => left.idx - right.idx)
+      .at(-1);
+    assert.equal(unpredicted[0].requestKey, plannedRequestKey({
+      runId: planned.runId,
+      stepId: anchor.stepId,
+      kind: 'comment',
+      discriminator: 'wave-report:1',
+    }));
+
+    assertWithinBudget(world.sdk, 'blast-preview');
   } finally {
     await world.close();
   }

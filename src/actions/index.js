@@ -48,6 +48,7 @@ import {
   publicRun,
   publicStatusStep,
 } from './contract.js';
+import { planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
 
 /** Plans stay small enough for one chat confirmation. @constant {number} */
 export const MAX_PLAN_STEPS = 8;
@@ -242,6 +243,15 @@ export async function planSplit(payload, context) {
   });
   const store = getStore();
   await recordPlanCitations({ store, run, plan });
+  // The preview is the plan's template writes. It runs before the plan-card
+  // comment is enqueued, and it does not call Jira. A memory-only plan has
+  // no Epic citation comment, so the card stays quiet unless a lesson was
+  // applied. The card is returned to the caller. It is not stored.
+  const blastRadius = previewBlastRadius({
+    run,
+    steps: stored,
+    planCard: plan.usedLessons.length > 0 ? plan.planCard : '',
+  });
   // The Epic comment is the plan card. It is posted only when a lesson was
   // applied, so a routine decision recall does not add a second comment.
   if (plan.usedLessons.length > 0 && plan.planCard) {
@@ -294,6 +304,7 @@ export async function planSplit(payload, context) {
     usedMemory: plan.usedMemory,
     usedLessons: plan.usedLessons,
     planCard: plan.planCard,
+    blastRadius,
   };
 }
 
@@ -311,7 +322,14 @@ export async function dispatchRun(payload, _context, overrides) {
   // Confirmation is Rovo's own card for UPDATE actions. A string or boolean
   // `confirm` from older prompts is ignored, never required.
   const run = await startRun(runId, overrides);
-  return { ok: true, runId: run.runId, status: run.status };
+  // `startRun` attaches the card only on the planning transition, and only
+  // on the object it returns. A repeat dispatch is a no-op and has no card.
+  // The panel recomputes one from the steps it already loaded.
+  const result = { ok: true, runId: run.runId, status: run.status };
+  if (run.blastRadius) {
+    result.blastRadius = run.blastRadius;
+  }
+  return result;
 }
 
 /**
@@ -334,10 +352,18 @@ export async function getRunStatus(payload) {
     return { ok: true, run: null, steps: [] };
   }
   const steps = await listSteps(run.runId);
+  // Same steps this handler already loaded. `publicStatusStep` drops
+  // `input`, so the card is built first. No extra KVS query, no Jira call.
+  const blastRadius = previewBlastRadius({
+    run,
+    steps,
+    planCard: planCardFromSteps(steps),
+  });
   return {
     ok: true,
     run: publicRun(run),
     steps: steps.map(publicStatusStep),
+    blastRadius,
   };
 }
 

@@ -2,9 +2,14 @@
  * Blast-radius preview and compensating-undo plan (novelty #4).
  *
  * This module is pure. It does not read Forge storage, it does not import
- * the effect applier, and it does not call Jira. Nothing in the running app
- * imports it yet. Milestone M2 (from 9 Nov) is what wires it into the panel,
- * the effects queue, and the simulator.
+ * the effect applier, and it does not call Jira. `plan-split`, `dispatch-run`
+ * (inside `startRun`, before any effect is enqueued), `get-run-status`, and
+ * the Run panel resolver all call `previewBlastRadius` on steps they already
+ * hold. The card is recomputed. It is not a KVS row.
+ *
+ * Compensating kinds are still descriptors only. `enqueueEffect` accepts
+ * `createIssue`, `comment`, and `transition`. Close, comment delete, and
+ * status restore are not on the queue yet.
  *
  * Why a preview can exist before any write
  * ---------------------------------------
@@ -1131,6 +1136,200 @@ export function compensationApplies(compensation, current) {
     }
   }
   return { apply: true, reason: '' };
+}
+
+/**
+ * The plan-citation comment is enqueued only when a lesson was applied.
+ * That lesson leaves `input.citation` on the check-deps step (`src/memory/lessons.js`).
+ * Any non-empty citation is enough: the card records the template, not the
+ * sentence. A `done` step is a fork prefix and is skipped, so a copied
+ * citation does not predict a second Epic comment on the fork.
+ *
+ * @param {Array<any>} steps
+ * @returns {string}
+ */
+export function planCardFromSteps(steps) {
+  /** @type {string[]} */
+  const lines = [];
+  for (const step of Array.isArray(steps) ? steps : []) {
+    if (!step || step.status === 'done') continue;
+    const input = asRecord(step.input);
+    if (typeof input.citation === 'string' && input.citation.trim().length > 0) {
+      lines.push(input.citation.trim());
+    }
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Headers the effect templates write. Duplicated here so this file does not
+ * import the memory module or the lead loop. The strings are the product
+ * contract in `src/memory/lessonText.js`, `src/memory/comment.js`, and
+ * `src/run/leadLoop.js`.
+ *
+ * @constant {Readonly<Record<string, string>>}
+ */
+const EPIC_COMMENT_HEADERS = Object.freeze({
+  'plan:lesson-citation': '[Conductor plan]',
+  'memory:epic-comment': '[Conductor memory]',
+});
+
+/**
+ * A finished run also posts one Epic wave report. The card lists that
+ * template under `omitted` because the lead has not decided yet. The
+ * comparison may acknowledge those mutations and nothing else.
+ *
+ * @constant {ReadonlyArray<{template: string, header: string}>}
+ */
+const OMITTED_MUTATION_MARKERS = Object.freeze([
+  { template: 'wave-report', header: '[Conductor wave]' },
+]);
+
+/**
+ * @param {object} write
+ * @param {string} name
+ * @returns {string|undefined}
+ */
+function fieldTo(write, name) {
+  const fields = Array.isArray(write?.fields) ? write.fields : [];
+  const found = fields.find((field) => field && field.field === name);
+  return found === undefined || found.to === undefined ? undefined : String(found.to);
+}
+
+/**
+ * Pair the card with the Jira mutations a run actually recorded.
+ *
+ * Certain rows are always expected. `if-done` rows (the Epic memory
+ * comment) are expected when `context.finished` is not `false`. Callers
+ * that have not drained the run pass `finished: false`. Child comments
+ * are matched by the issue key
+ * the create landed on (`context.childIssueKeys`), because the card cannot
+ * know `PAY-101` before dispatch. Bodies are matched only for Epic
+ * comments, by the fixed header. A wave report is not a miss and not an
+ * unexpected extra: the card already lists it under `omitted`.
+ *
+ * This function does not call Jira. The mutations are the fake board's
+ * append-only log, or a hand-built list in a unit test.
+ *
+ * @param {object} card
+ * @param {Array<object>} mutations
+ * @param {{
+ *   finished?: boolean,
+ *   epicKey?: string,
+ *   childIssueKeys?: Record<string, string>,
+ * }} [context]
+ * @returns {{
+ *   missing: object[],
+ *   extra: object[],
+ *   acknowledged: Array<{template: string, mutation: object}>,
+ *   paired: number,
+ * }}
+ */
+export function accountPreviewWrites(card, mutations, context = {}) {
+  const list = Array.isArray(mutations) ? mutations : [];
+  const finished = context.finished !== false;
+  const epicKey = context.epicKey || card?.epicKey;
+  const childKeys = context.childIssueKeys && typeof context.childIssueKeys === 'object'
+    ? context.childIssueKeys
+    : {};
+  const wanted = (Array.isArray(card?.writes) ? card.writes : []).filter((write) => {
+    if (write.certainty === 'certain') return true;
+    if (write.certainty === 'if-done') return finished;
+    return false;
+  });
+  /** @type {Set<number>} */
+  const used = new Set();
+  /** @type {object[]} */
+  const missing = [];
+
+  /**
+   * @param {(mutation: object) => boolean} predicate
+   * @returns {object|null}
+   */
+  function take(predicate) {
+    const index = list.findIndex((mutation, position) => (
+      !used.has(position) && predicate(mutation)
+    ));
+    if (index < 0) return null;
+    used.add(index);
+    return list[index];
+  }
+
+  for (const write of wanted) {
+    let found = null;
+    if (write.kind === 'createIssue') {
+      const summary = fieldTo(write, 'summary');
+      const parent = fieldTo(write, 'parent');
+      found = take((mutation) => (
+        mutation.kind === 'createIssue'
+        && mutation.summary === summary
+        && (parent === undefined || mutation.parentKey === parent)
+      ));
+    } else if (write.kind === 'comment' && write.target?.type === 'child-of-step') {
+      const issueKey = childKeys[write.stepId];
+      found = take((mutation) => (
+        mutation.kind === 'comment'
+        && typeof issueKey === 'string'
+        && issueKey.length > 0
+        && mutation.issueKey === issueKey
+      ));
+    } else if (write.kind === 'comment') {
+      const header = EPIC_COMMENT_HEADERS[write.template];
+      const issueKey = write.target?.issueKey || epicKey;
+      found = header
+        ? take((mutation) => (
+          mutation.kind === 'comment'
+          && mutation.issueKey === issueKey
+          && typeof mutation.bodyText === 'string'
+          && mutation.bodyText.startsWith(header)
+        ))
+        : null;
+    } else if (write.kind === 'transition') {
+      const issueKey = write.target?.type === 'child-of-step'
+        ? childKeys[write.stepId]
+        : (write.target?.issueKey || epicKey);
+      found = take((mutation) => (
+        mutation.kind === 'transition'
+        && mutation.issueKey === issueKey
+        && mutation.toStatusName === write.toStatusName
+      ));
+    } else if (write.kind === 'setFields') {
+      const issueKey = write.target?.type === 'child-of-step'
+        ? childKeys[write.stepId]
+        : (write.target?.issueKey || epicKey);
+      found = take((mutation) => (
+        mutation.kind === 'setFields' && mutation.issueKey === issueKey
+      ));
+    }
+    if (!found) missing.push(write);
+  }
+
+  /** @type {object[]} */
+  const extra = [];
+  /** @type {Array<{template: string, mutation: object}>} */
+  const acknowledged = [];
+  list.forEach((mutation, index) => {
+    if (used.has(index)) return;
+    const marker = OMITTED_MUTATION_MARKERS.find((entry) => (
+      (card?.omitted || []).some((item) => item.template === entry.template)
+      && mutation.kind === 'comment'
+      && mutation.issueKey === epicKey
+      && typeof mutation.bodyText === 'string'
+      && mutation.bodyText.startsWith(entry.header)
+    ));
+    if (marker) {
+      acknowledged.push({ template: marker.template, mutation });
+      return;
+    }
+    extra.push(mutation);
+  });
+
+  return {
+    missing,
+    extra,
+    acknowledged,
+    paired: wanted.length - missing.length,
+  };
 }
 
 /**
