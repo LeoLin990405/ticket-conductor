@@ -271,13 +271,3 @@ pattern in [`docs/flight-recorder.md`](docs/flight-recorder.md) and
 [`docs/oss-borrow.md`](docs/oss-borrow.md). Both notes state the rule the repository follows: reuse
 ideas, not runtimes. `docs/oss-borrow.md` also marks which upstream licenses are safe to borrow from
 and which are ideas only.
-
-## ⭐ Star history
-
-<div align="center">
-
-<a href="https://star-history.com/#LeoLin990405/ticket-conductor&Date">
-  <img src="https://api.star-history.com/svg?repos=LeoLin990405/ticket-conductor&type=Date" alt="Star history" width="640">
-</a>
-
-</div>

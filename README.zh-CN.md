@@ -265,13 +265,3 @@ GenAI semantic conventions、mem0、Graphiti、ExpeL 等——按 pattern 逐条
 许可证可以借用、哪些只能借思路。
 
 详细文档（docs/*）当前以英文为主。
-
-## ⭐ Star 历史
-
-<div align="center">
-
-<a href="https://star-history.com/#LeoLin990405/ticket-conductor&Date">
-  <img src="https://api.star-history.com/svg?repos=LeoLin990405/ticket-conductor&type=Date" alt="Star history" width="640">
-</a>
-
-</div>
