@@ -7,9 +7,11 @@
  * the Run panel resolver all call `previewBlastRadius` on steps they already
  * hold. The card is recomputed. It is not a KVS row.
  *
- * Compensating kinds are still descriptors only. `enqueueEffect` accepts
- * `createIssue`, `comment`, and `transition`. Close, comment delete, and
- * status restore are not on the queue yet.
+ * `enqueueEffect` accepts `createIssue`, `comment`, `transition`, and the
+ * compensating kinds `closeIssue`, `recordRemovedComment`, and
+ * `restoreStatus`. `planCompensations` still only describes the undo. The
+ * caller enqueues those descriptors. `setFields` and `restoreFields` are
+ * still descriptors only.
  *
  * Why a preview can exist before any write
  * ---------------------------------------
@@ -27,10 +29,10 @@
  * The comment body is not known yet. The card names the slot and leaves the
  * body out, which also keeps the card small.
  *
- * Compensations are descriptors only. `planCompensations` does not enqueue
- * them. The effect applier still accepts only `createIssue`, `comment`, and
- * `transition` (`EFFECT_KINDS` in `src/store/types.js`). Adding the new kinds
- * is an M2 change in that allowlist and in `src/effects/jira.js`.
+ * `planCompensations` does not enqueue. The caller passes each descriptor
+ * to `enqueueEffect`. The applier applies `closeIssue`,
+ * `recordRemovedComment`, and `restoreStatus` (`EFFECT_KINDS` in
+ * `src/store/types.js`, `src/effects/jira.js`).
  *
  * @module blast/preview
  */
@@ -150,8 +152,9 @@ const FORWARD_KINDS = Object.freeze([
 ]);
 
 /**
- * Compensating kinds. Same queue, same request-key formula, not yet accepted
- * by `enqueueEffect`. Order of this list is not the apply order.
+ * Compensating kinds. Same queue, same request-key formula. The first three
+ * are accepted by `enqueueEffect`. `restoreFields` stays a descriptor until
+ * `setFields` is on the queue. Order of this list is not the apply order.
  */
 const COMPENSATION_KINDS = Object.freeze([
   'closeIssue',
@@ -240,10 +243,10 @@ function requireText(value, field) {
  * plan citation pass no step). Discriminators here are strings. Object
  * discriminators stay in `requestKeyFor`; this preview does not use them.
  *
- * The function accepts the compensating kinds and `setFields` that
- * `requestKeyFor` still rejects. For `createIssue`, `comment`, and
- * `transition` the digest must match `requestKeyFor`. The unit test locks
- * that.
+ * `requestKeyFor` accepts the original three kinds and `closeIssue`,
+ * `recordRemovedComment`, and `restoreStatus`. It still rejects `setFields`
+ * and `restoreFields`. For every kind both functions accept, the digest
+ * matches. The unit test locks that.
  *
  * @param {{runId: string, stepId?: string|null, kind: string, discriminator?: string}} input
  * @returns {string}

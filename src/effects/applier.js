@@ -456,6 +456,91 @@ export function createEffectApplier(deps = {}) {
         return effect;
       }
 
+      // A compensation lists the request keys that must be `applied` first.
+      // `closeIssue` waits for every `recordRemovedComment` on that issue so
+      // the delete is not racing the close. The keys live on the payload
+      // because the effect entity has no dependency attribute. Re-push
+      // without spending a try. An already `applied` row returned above, so
+      // a redelivery does not call Jira again.
+      const dependencyKeys = Array.isArray(effect.payload?.dependsOnKeys)
+        ? effect.payload.dependsOnKeys.filter((key) => typeof key === 'string' && key.length > 0)
+        : [];
+      if (dependencyKeys.length > 0) {
+        let blocked = null;
+        let waiting = false;
+        for (const key of dependencyKeys) {
+          const dependency = await store.getEffect(key);
+          if (dependency?.status === 'failed') {
+            blocked = key;
+            break;
+          }
+          if (!dependency || dependency.status !== 'applied') {
+            waiting = true;
+            break;
+          }
+        }
+        if (blocked) {
+          try {
+            return await store.updateEffect(
+              requestKey,
+              {
+                status: 'failed',
+                result: {
+                  name: 'CompensationDependencyFailed',
+                  message: `compensation dependency ${blocked} failed`,
+                },
+              },
+              { expectedStatus: effect.status },
+            );
+          } catch (storeError) {
+            if (storeError?.code === 'CONFLICT' || storeError?.name === 'ConflictError') {
+              return store.getEffect(requestKey);
+            }
+            throw storeError;
+          }
+        }
+        if (waiting) {
+          const nowMs = typeof deps.now === 'function' ? deps.now() : Date.now();
+          const waitedMs = nowMs - (Number(effect.updatedAt) || nowMs);
+          if (waitedMs > CHILD_KEY_MAX_WAIT_MS) {
+            try {
+              return await store.updateEffect(
+                requestKey,
+                {
+                  status: 'failed',
+                  result: {
+                    name: 'CompensationDependencyMissing',
+                    message: `compensation dependencies were not applied after ${Math.round(waitedMs / 1000)}s`,
+                  },
+                },
+                { expectedStatus: effect.status },
+              );
+            } catch (storeError) {
+              if (storeError?.code === 'CONFLICT' || storeError?.name === 'ConflictError') {
+                return store.getEffect(requestKey);
+              }
+              throw storeError;
+            }
+          }
+          try {
+            const queue = await resolveQueue(deps);
+            await pushEffectEvent(
+              queue,
+              buildEffectEvent(
+                requestKey,
+                waitedMs > 60_000 ? CHILD_KEY_SLOW_WAIT_SECONDS : CHILD_KEY_WAIT_SECONDS,
+              ),
+            );
+          } catch (queueError) {
+            log(logger, 'error', 'Failed to re-push compensation waiting on a dependency', {
+              requestKey,
+              error: serializeError(queueError),
+            });
+          }
+          return effect;
+        }
+      }
+
       // A step comment with a deferred child key: wait for the step's
       // createIssue effect to record `childIssueKey`. Re-push without spending
       // a try; the watchdog re-pushes a pending row if this push is lost.
@@ -543,10 +628,26 @@ export function createEffectApplier(deps = {}) {
       }
 
       try {
-        const result = await applyJiraEffect(
+        let result = await applyJiraEffect(
           toApply ? { ...claimed, payload: toApply } : claimed,
           { requestJira },
         );
+        // A deferred child comment stores `childOfStepId` and learns the
+        // issue key only at apply time. Keep that key on the result so undo
+        // can find the comment without a second query. Comments that already
+        // named `payload.issueKey` keep the previous `{commentId}` result,
+        // so their stored row does not grow.
+        if (
+          claimed.kind === 'comment' &&
+          toApply &&
+          typeof toApply.issueKey === 'string' &&
+          !claimed.payload?.issueKey &&
+          result &&
+          typeof result === 'object' &&
+          typeof result.issueKey !== 'string'
+        ) {
+          result = { ...result, issueKey: toApply.issueKey };
+        }
         let applied;
         try {
           applied = await store.updateEffect(

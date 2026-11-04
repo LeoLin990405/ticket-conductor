@@ -61,7 +61,7 @@ const EFFECT_STATUSES_TO_REPUSH = Object.freeze([
  * @typedef {object} EnqueueEffectInput
  * @property {string} runId
  * @property {string} [stepId]
- * @property {'createIssue'|'comment'|'transition'} kind
+ * @property {'createIssue'|'comment'|'transition'|'closeIssue'|'recordRemovedComment'|'restoreStatus'} kind
  * @property {any} payload
  * @property {string} [discriminator]
  */

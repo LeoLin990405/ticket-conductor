@@ -9,10 +9,18 @@
  * - `createIssue` `{projectKey, parentKey, summary, description, issueType}`
  * - `comment` `{issueKey, bodyAdf|bodyText}`
  * - `transition` `{issueKey, toStatusName}`
+ * - `closeIssue` `{issueKey, toStatusName, label}` — transition, then label.
+ *   Never `DELETE /rest/api/3/issue`.
+ * - `recordRemovedComment` `{issueKey, commentId}` — delete that comment.
+ * - `restoreStatus` `{issueKey, toStatusName, expectedStatusName}`
+ *
+ * `dependsOnKeys` may ride along on a compensation payload. It is not sent
+ * to Jira. The applier reads it and waits. This module ignores it.
  *
  * @module effects/jira
  */
 
+import { compensationApplies, fitBeforeSnapshot } from '../blast/preview.js';
 import { EffectApplyError, EffectValidationError } from './errors.js';
 
 /**
@@ -246,6 +254,63 @@ function validateTransitionPayload(payload) {
 }
 
 /**
+ * Close a child this run created. The payload names the destination status
+ * and the label. `dependsOnKeys`, when present, is for the applier only.
+ *
+ * @param {any} payload
+ * @returns {{issueKey: string, toStatusName: string, label: string}}
+ */
+function validateCloseIssuePayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new EffectValidationError('closeIssue payload must be an object');
+  }
+  return {
+    issueKey: requireString(payload.issueKey, 'closeIssue.issueKey'),
+    toStatusName: requireString(payload.toStatusName, 'closeIssue.toStatusName'),
+    label: requireString(payload.label, 'closeIssue.label'),
+  };
+}
+
+/**
+ * Record that a comment this run posted has been removed. The effect row is
+ * the record. This function does not post a replacement comment.
+ *
+ * @param {any} payload
+ * @returns {{issueKey: string, commentId: string}}
+ */
+function validateRemovedCommentPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new EffectValidationError('recordRemovedComment payload must be an object');
+  }
+  return {
+    issueKey: requireString(payload.issueKey, 'recordRemovedComment.issueKey'),
+    commentId: requireString(payload.commentId, 'recordRemovedComment.commentId'),
+  };
+}
+
+/**
+ * Put an issue back to the status this run found it in. `expectedStatusName`
+ * is the status the forward transition left behind. The applier refuses the
+ * write when the issue has moved on (status drift).
+ *
+ * @param {any} payload
+ * @returns {{issueKey: string, toStatusName: string, expectedStatusName: string}}
+ */
+function validateRestoreStatusPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new EffectValidationError('restoreStatus payload must be an object');
+  }
+  return {
+    issueKey: requireString(payload.issueKey, 'restoreStatus.issueKey'),
+    toStatusName: requireString(payload.toStatusName, 'restoreStatus.toStatusName'),
+    expectedStatusName: requireString(
+      payload.expectedStatusName,
+      'restoreStatus.expectedStatusName',
+    ),
+  };
+}
+
+/**
  * Build the Jira `fields` object for a child issue.
  *
  * `description` accepts either a plain string or an ADF document. Plain text
@@ -306,6 +371,121 @@ function findTransition(transitions, toStatusName) {
 }
 
 /**
+ * @param {unknown} issue
+ * @returns {string}
+ */
+function statusNameOf(issue) {
+  const fields = issue && typeof issue === 'object'
+    ? /** @type {Record<string, any>} */ (issue).fields
+    : undefined;
+  const status = fields && typeof fields === 'object' ? fields.status : undefined;
+  const name = status && typeof status === 'object' ? status.name : undefined;
+  return typeof name === 'string' ? name : '';
+}
+
+/**
+ * @param {unknown} issue
+ * @returns {string[]}
+ */
+function labelsOf(issue) {
+  const fields = issue && typeof issue === 'object'
+    ? /** @type {Record<string, any>} */ (issue).fields
+    : undefined;
+  const labels = fields && typeof fields === 'object' ? fields.labels : undefined;
+  if (!Array.isArray(labels)) return [];
+  return labels.filter((label) => typeof label === 'string');
+}
+
+/**
+ * Read one issue. Compensations need the live status and the live labels.
+ * The preview's before-image is not a second source of truth at apply time.
+ *
+ * @param {Function} requestJira
+ * @param {string} issueKey
+ * @param {string} kind
+ * @returns {Promise<Record<string, any>|null>}
+ */
+async function readIssue(requestJira, issueKey, kind) {
+  const response = await requestJira(issuePath(issueKey), {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  await assertJiraOk(response, 'read issue', kind);
+  return readJsonBody(response);
+}
+
+/**
+ * Look up a transition by destination name and POST it.
+ *
+ * Jira transition ids are workflow-specific. The name in the payload is the
+ * stable part. There is no delete fallback when the workflow has no
+ * transition to that name: the effect fails and the issue stays as it is.
+ *
+ * @param {Function} requestJira
+ * @param {string} issueKey
+ * @param {string} toStatusName
+ * @param {string} kind
+ * @returns {Promise<{transitionId: string}>}
+ */
+async function transitionIssue(requestJira, issueKey, toStatusName, kind) {
+  const listResponse = await requestJira(
+    `${issuePath(issueKey)}/transitions`,
+    {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    },
+  );
+  await assertJiraOk(listResponse, 'list transitions', kind);
+  const listBody = await readJsonBody(listResponse);
+  const transitions = Array.isArray(listBody)
+    ? listBody
+    : Array.isArray(listBody?.transitions)
+      ? listBody.transitions
+      : [];
+  const transition = findTransition(transitions, toStatusName);
+  if (!transition) {
+    throw new EffectApplyError(
+      `No Jira transition to status "${toStatusName}" on ${issueKey}`,
+      { kind },
+    );
+  }
+
+  const response = await requestJira(
+    `${issuePath(issueKey)}/transitions`,
+    {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ transition: { id: transition.id } }),
+    },
+  );
+  await assertJiraOk(response, 'transition issue', kind);
+  return { transitionId: transition.id };
+}
+
+/**
+ * Remember the status we are about to leave. The cap is 2 KiB and lives in
+ * the existing `result` attribute. A missing status omits `before` so the
+ * planner can report `no-before-snapshot` instead of inventing one.
+ *
+ * @param {string} transitionId
+ * @param {string} beforeName
+ * @param {string} toStatusName
+ * @returns {Record<string, unknown>}
+ */
+function transitionResult(transitionId, beforeName, toStatusName) {
+  /** @type {Record<string, unknown>} */
+  const result = { transitionId };
+  if (beforeName.length > 0) {
+    result.before = fitBeforeSnapshot({ statusName: beforeName });
+    result.after = { statusName: toStatusName };
+  }
+  return result;
+}
+
+/**
  * Perform one Jira mutation described by an effect.
  *
  * The caller is responsible for deduplication and for persisting the returned
@@ -313,7 +493,9 @@ function findTransition(transitions, toStatusName) {
  *
  * @param {import('../store/types.js').Effect} effect
  * @param {{requestJira: (path: string, init?: object) => Promise<any>}} options
- * @returns {Promise<Record<string, unknown>>} `{issueKey}`, `{commentId}`, or `{transitionId}`.
+ * @returns {Promise<Record<string, unknown>>} Kind-specific result. A transition
+ *   includes `before` when the issue had a status. A skipped restore includes
+ *   `{skipped: true, reason}`.
  */
 export async function applyJiraEffect(effect, options) {
   const requestJira = options?.requestJira;
@@ -372,41 +554,105 @@ export async function applyJiraEffect(effect, options) {
 
   if (effect.kind === 'transition') {
     const payload = validateTransitionPayload(effect.payload);
-    const listResponse = await requestJira(
-      `${issuePath(payload.issueKey)}/transitions`,
+    // Read the status first and copy the name before the POST. The fake
+    // board (and a careless client) can hand back the live issue, and the
+    // transition mutates that same object. The planner refuses to restore a
+    // transition that has no `result.before.statusName`.
+    const issue = await readIssue(requestJira, payload.issueKey, effect.kind);
+    const beforeName = statusNameOf(issue);
+    const moved = await transitionIssue(
+      requestJira,
+      payload.issueKey,
+      payload.toStatusName,
+      effect.kind,
+    );
+    return transitionResult(moved.transitionId, beforeName, payload.toStatusName);
+  }
+
+  if (effect.kind === 'closeIssue') {
+    const payload = validateCloseIssuePayload(effect.payload);
+    // Transition, then label. A failed label call retries the whole effect.
+    // A retry may transition again; the request key still applies this row
+    // at most once once the row is `applied`. There is no DELETE.
+    const moved = await transitionIssue(
+      requestJira,
+      payload.issueKey,
+      payload.toStatusName,
+      effect.kind,
+    );
+    const issue = await readIssue(requestJira, payload.issueKey, effect.kind);
+    const labels = labelsOf(issue);
+    if (!labels.includes(payload.label)) {
+      labels.push(payload.label);
+    }
+    const response = await requestJira(issuePath(payload.issueKey), {
+      method: 'PUT',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ fields: { labels } }),
+    });
+    await assertJiraOk(response, 'label rolled-back issue', effect.kind);
+    return {
+      transitionId: moved.transitionId,
+      issueKey: payload.issueKey,
+      label: payload.label,
+    };
+  }
+
+  if (effect.kind === 'recordRemovedComment') {
+    const payload = validateRemovedCommentPayload(effect.payload);
+    const response = await requestJira(
+      `${issuePath(payload.issueKey)}/comment/${encodeURIComponent(payload.commentId)}`,
       {
-        method: 'GET',
+        method: 'DELETE',
         headers: { Accept: 'application/json' },
       },
     );
-    await assertJiraOk(listResponse, 'list transitions', effect.kind);
-    const listBody = await readJsonBody(listResponse);
-    const transitions = Array.isArray(listBody)
-      ? listBody
-      : Array.isArray(listBody?.transitions)
-        ? listBody.transitions
-        : [];
-    const transition = findTransition(transitions, payload.toStatusName);
-    if (!transition) {
+    // A redelivery that loses the race with the first delete sees 404.
+    // The comment is already gone. That is the applied state, not a failure
+    // and not a reason to post a second comment.
+    const status = typeof response?.status === 'number' ? response.status : undefined;
+    if (status !== 404) {
+      await assertJiraOk(response, 'delete comment', effect.kind);
+    }
+    return {
+      commentId: payload.commentId,
+      issueKey: payload.issueKey,
+    };
+  }
+
+  if (effect.kind === 'restoreStatus') {
+    const payload = validateRestoreStatusPayload(effect.payload);
+    const issue = await readIssue(requestJira, payload.issueKey, effect.kind);
+    const current = statusNameOf(issue);
+    if (current.length === 0) {
       throw new EffectApplyError(
-        `No Jira transition to status "${payload.toStatusName}" on ${payload.issueKey}`,
+        `Jira issue ${payload.issueKey} has no status to restore`,
         { kind: effect.kind },
       );
     }
-
-    const response = await requestJira(
-      `${issuePath(payload.issueKey)}/transitions`,
-      {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ transition: { id: transition.id } }),
-      },
+    const decision = compensationApplies(
+      { kind: 'restoreStatus', payload },
+      { statusName: current },
     );
-    await assertJiraOk(response, 'transition issue', effect.kind);
-    return { transitionId: transition.id };
+    if (!decision.apply) {
+      // Drift is a decision, not a transient error. Marking the row applied
+      // keeps a redelivery from forcing the issue back later.
+      return {
+        skipped: true,
+        reason: decision.reason,
+        statusName: current,
+      };
+    }
+    const moved = await transitionIssue(
+      requestJira,
+      payload.issueKey,
+      payload.toStatusName,
+      effect.kind,
+    );
+    return transitionResult(moved.transitionId, current, payload.toStatusName);
   }
 
   throw new EffectValidationError(`Unsupported effect kind: ${effect.kind}`);
@@ -427,6 +673,12 @@ export function validateEffectPayload(kind, payload) {
     validateCommentPayload(payload, { allowDeferredKey: true });
   } else if (kind === 'transition') {
     validateTransitionPayload(payload);
+  } else if (kind === 'closeIssue') {
+    validateCloseIssuePayload(payload);
+  } else if (kind === 'recordRemovedComment') {
+    validateRemovedCommentPayload(payload);
+  } else if (kind === 'restoreStatus') {
+    validateRestoreStatusPayload(payload);
   } else {
     throw new EffectValidationError(`Unsupported effect kind: ${kind}`);
   }

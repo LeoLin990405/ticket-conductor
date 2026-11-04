@@ -249,7 +249,7 @@ export function setRequestJira(requestJira) {
  * @param {{
  *   runId: string,
  *   stepId?: string,
- *   kind: 'createIssue'|'comment'|'transition',
+ *   kind: 'createIssue'|'comment'|'transition'|'closeIssue'|'recordRemovedComment'|'restoreStatus',
  *   payload: any,
  *   discriminator?: unknown,
  * }} input
@@ -333,6 +333,50 @@ export async function enqueueEffect(input, options = {}) {
   }
 
   return { requestKey, created };
+}
+
+/**
+ * Enqueue one undo plan on the existing `effect-queue`.
+ *
+ * Each descriptor comes from `planCompensations`. The discriminator is
+ * `undo:<forwardKind>:<forwardRequestKey>`, so a second Undo hashes to the
+ * same key and `putEffectIfAbsent` returns `created: false`. No second
+ * queue message is pushed. `dependsOnKeys` is copied onto the payload
+ * because the effect entity has no other place to put it. The applier
+ * waits on those keys and does not send them to Jira.
+ *
+ * @param {{compensations?: Array<object>}} plan
+ * @param {{store?: any, queue?: object|Function, sleep?: Function}} [options]
+ * @returns {Promise<Array<{requestKey: string, created: boolean, pushed?: boolean}>>}
+ */
+export async function enqueueCompensations(plan, options = {}) {
+  const items = Array.isArray(plan?.compensations) ? plan.compensations : [];
+  /** @type {Array<{requestKey: string, created: boolean, pushed?: boolean}>} */
+  const results = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') {
+      throw new EffectValidationError('compensation descriptor must be an object');
+    }
+    /** @type {Record<string, unknown>} */
+    const payload = item.payload && typeof item.payload === 'object' && !Array.isArray(item.payload)
+      ? { ...item.payload }
+      : {};
+    if (Array.isArray(item.dependsOnKeys) && item.dependsOnKeys.length > 0) {
+      payload.dependsOnKeys = item.dependsOnKeys;
+    }
+    const stepId = typeof item.stepId === 'string' && item.stepId.length > 0
+      ? item.stepId
+      : undefined;
+    const queued = await enqueueEffect({
+      runId: item.runId,
+      stepId,
+      kind: item.kind,
+      payload,
+      discriminator: item.discriminator,
+    }, options);
+    results.push(queued);
+  }
+  return results;
 }
 
 /**

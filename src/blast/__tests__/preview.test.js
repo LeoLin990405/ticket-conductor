@@ -48,8 +48,15 @@ function steps(count, workerType = 'research', extra = {}) {
   }));
 }
 
-test('planned request keys match requestKeyFor for the kinds the queue accepts today', () => {
-  for (const kind of ['createIssue', 'comment', 'transition']) {
+test('planned request keys match requestKeyFor for the kinds the queue accepts', () => {
+  for (const kind of [
+    'createIssue',
+    'comment',
+    'transition',
+    'closeIssue',
+    'recordRemovedComment',
+    'restoreStatus',
+  ]) {
     const input = {
       runId: 'run-1',
       stepId: 'step-1',
@@ -70,6 +77,15 @@ test('planned request keys match requestKeyFor for the kinds the queue accepts t
       kind: 'comment',
       discriminator: 'memory:epic-comment',
     }),
+  );
+  assert.throws(
+    () => requestKeyFor({
+      runId: 'run-1',
+      stepId: 'step-1',
+      kind: 'setFields',
+      discriminator: 'fields:summary',
+    }),
+    { name: 'EffectValidationError' },
   );
 });
 
@@ -505,7 +521,7 @@ test('before snapshots and residue issues stay inside the documented bounds', ()
   }), false);
 });
 
-test('the preview is wired into plan, dispatch, and the panel, and not into the Jira writer', () => {
+test('the preview is wired into plan, dispatch, and the panel, and the UI bundle does not import it', () => {
   const wired = [
     '../../../src/actions/index.js',
     '../../../src/run/stateMachine.js',
@@ -516,12 +532,11 @@ test('the preview is wired into plan, dispatch, and the panel, and not into the 
     assert.equal(text.includes('blast/preview'), true, file);
   }
   // The UI Kit bundle must not import this module: it uses node:crypto.
-  // The effect applier still accepts only the three original kinds.
+  // `src/effects/jira.js` may import the snapshot helper. The panel must not.
   const unwired = [
     '../../../src/index.js',
     '../../../src/effects/index.js',
     '../../../src/effects/applier.js',
-    '../../../src/effects/jira.js',
     '../../../src/run/leadLoop.js',
     '../../../src/frontend/index.jsx',
     '../../../src/recorder/replay.js',

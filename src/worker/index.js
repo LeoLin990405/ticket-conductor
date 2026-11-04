@@ -37,6 +37,7 @@ import { briefForStep } from '../skills/brief.js';
 import { SkillContractError } from '../skills/errors.js';
 import { tryLoadSkill } from '../skills/library.js';
 import { runSubAgent } from '../skills/runSubAgent.js';
+import { transitionEffect } from './content.js';
 import {
   checkDepsWorker,
   draftSpecWorker,
@@ -461,9 +462,15 @@ export async function stepWorkerHandler(event, overrides) {
         };
       }
 
+      // Append the plan's transition after the worker's own effects. A step
+      // with no `transitionTo` adds nothing, so the effect list is unchanged.
+      const plannedTransitions = transitionEffect(latest, ctx.run);
+      const effectsToQueue = plannedTransitions.length > 0
+        ? [...rawEffects, ...plannedTransitions]
+        : rawEffects;
       const enqueued = [];
-      for (let index = 0; index < rawEffects.length; index += 1) {
-        const effect = normalizeEffect(rawEffects[index], index);
+      for (let index = 0; index < effectsToQueue.length; index += 1) {
+        const effect = normalizeEffect(effectsToQueue[index], index);
         const queued = await dependencies.enqueueEffect({
           runId: claimedStep.runId,
           stepId: claimedStep.stepId,

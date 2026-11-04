@@ -88,8 +88,11 @@ effectApplierHandler(event)                                         // consumer 
 Kinds and payloads:
 - `createIssue` `{projectKey, parentKey, summary, description, issueType}` -> result `{issueKey}`; also sets step.childIssueKey
 - `comment` `{issueKey, bodyAdf|bodyText}` -> `{commentId}`
-- `transition` `{issueKey, toStatusName}` -> `{transitionId}`
-Retries: up to 5 tries with re-push (delay via queue `delayInSeconds`), then status `failed` and step -> `blocked`.
+- `transition` `{issueKey, toStatusName}` -> `{transitionId, before, after}` when the issue status can be read. `before.statusName` is the status before the POST.
+- `closeIssue` `{issueKey, toStatusName, label}` -> transition to Done, then add the label. Never deletes the issue. Optional `dependsOnKeys` waits until those effects are `applied`.
+- `recordRemovedComment` `{issueKey, commentId}` -> delete that comment. A 404 (already gone) is applied. The effect row is the record.
+- `restoreStatus` `{issueKey, toStatusName, expectedStatusName}` -> transition back only when the issue is still at `expectedStatusName`.
+Retries: up to 5 tries with re-push (delay via queue `delayInSeconds`), then status `failed` and step -> `blocked`. A compensation whose `dependsOnKeys` are not yet `applied` is re-pushed without spending a try.
 
 ### Acceptance criteria
 
