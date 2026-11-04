@@ -14,7 +14,9 @@
  *   `delayInSeconds` is honoured by the fake clock: the consumer does not
  *   see the message until `clock.now` has passed `availableAt`.
  * - Jira REST: create issue (child of an Epic), comment, transition, JQL
- *   search, and issue links.
+ *   search, issue links, comment delete, and an issue field update. Comment
+ *   delete and the label update exist so compensating undo can run. The
+ *   issue itself is never deleted.
  * - Confluence CQL search, both as `requestConfluence` and as the
  *   `confluence.search` function the research worker calls.
  * - `@forge/llm`: `list` plus `chat`. A script returns text. A failure mode
@@ -659,9 +661,41 @@ export function createFakeJira(options = {}) {
       commentSequence += 1;
       const id = String(10000 + commentSequence);
       const bodyText = adfText(body?.body);
+      const issue = issues.get(issueKey);
+      // Keep the comment on the issue, not only in the append-only log.
+      // Undo deletes it from here. An empty list is removed so the issue
+      // matches the seed snapshot again.
+      if (!issue.fields.comment) {
+        issue.fields.comment = { comments: [] };
+      }
+      issue.fields.comment.comments.push({ id, body: body?.body, bodyText });
       mutations.push({ kind: 'comment', issueKey, commentId: id, bodyText });
       call.status = 201;
       return httpResponse(201, { id });
+    }
+
+    const commentIdMatch = pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)\/comment\/([^/]+)$/);
+    if (method === 'DELETE' && commentIdMatch) {
+      const issueKey = decodeURIComponent(commentIdMatch[1]);
+      const commentId = decodeURIComponent(commentIdMatch[2]);
+      const issue = issues.get(issueKey);
+      const comments = issue?.fields?.comment?.comments;
+      if (!issue || !Array.isArray(comments)) {
+        call.status = 404;
+        return httpResponse(404, { errorMessages: [`Comment ${commentId} does not exist`] });
+      }
+      const index = comments.findIndex((comment) => String(comment.id) === commentId);
+      if (index < 0) {
+        call.status = 404;
+        return httpResponse(404, { errorMessages: [`Comment ${commentId} does not exist`] });
+      }
+      comments.splice(index, 1);
+      if (comments.length === 0) {
+        delete issue.fields.comment;
+      }
+      mutations.push({ kind: 'deleteComment', issueKey, commentId });
+      call.status = 204;
+      return httpResponse(204);
     }
 
     const transitionMatch = pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)\/transitions$/);
@@ -675,6 +709,7 @@ export function createFakeJira(options = {}) {
         call.status = 200;
         return httpResponse(200, {
           transitions: [
+            { id: '11', name: 'To Do', to: { name: 'To Do' } },
             { id: '21', name: 'In Progress', to: { name: 'In Progress' } },
             { id: '31', name: 'Done', to: { name: 'Done' } },
           ],
@@ -683,7 +718,11 @@ export function createFakeJira(options = {}) {
       if (method === 'POST') {
         const transitionId = String(body?.transition?.id ?? '');
         const issue = issues.get(issueKey);
-        const name = transitionId === '31' ? 'Done' : 'In Progress';
+        const name = transitionId === '31'
+          ? 'Done'
+          : transitionId === '11'
+            ? 'To Do'
+            : 'In Progress';
         issue.fields.status = { name };
         mutations.push({ kind: 'transition', issueKey, transitionId, toStatusName: name });
         call.status = 204;
@@ -701,6 +740,26 @@ export function createFakeJira(options = {}) {
       }
       call.status = 200;
       return httpResponse(200, issue);
+    }
+
+    if (method === 'PUT' && issueMatch) {
+      const issueKey = decodeURIComponent(issueMatch[1]);
+      const issue = issues.get(issueKey);
+      if (!issue) {
+        call.status = 404;
+        return httpResponse(404, { errorMessages: [`Issue ${issueKey} does not exist`] });
+      }
+      const fields = body?.fields && typeof body.fields === 'object' ? body.fields : {};
+      for (const [name, value] of Object.entries(fields)) {
+        if (name === 'labels' && Array.isArray(value)) {
+          issue.fields.labels = value.map((label) => String(label));
+        } else {
+          issue.fields[name] = value;
+        }
+      }
+      mutations.push({ kind: 'updateIssue', issueKey, fields });
+      call.status = 204;
+      return httpResponse(204);
     }
 
     if (method === 'POST' && pathname === '/rest/api/3/issue') {

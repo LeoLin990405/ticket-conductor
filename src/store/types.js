@@ -75,11 +75,26 @@ export const EFFECT_STATUSES = Object.freeze([
   'failed',
 ]);
 
-/** @constant {ReadonlyArray<EffectKind>} */
+/**
+ * Jira mutations the effect queue will apply.
+ *
+ * The last three are compensations (novelty #4). They use the same request
+ * key and the same `effect-queue`. `closeIssue` transitions a child to Done
+ * and labels it. It never deletes the issue, so the manifest does not need
+ * a delete-issue scope. `recordRemovedComment` deletes a comment; the effect
+ * row is the record that the comment was removed. `restoreStatus` transitions
+ * an issue this run did not create back to the status stored on the forward
+ * effect. `setFields` / `restoreFields` are still descriptors only.
+ *
+ * @constant {ReadonlyArray<EffectKind>}
+ */
 export const EFFECT_KINDS = Object.freeze([
   'createIssue',
   'comment',
   'transition',
+  'closeIssue',
+  'recordRemovedComment',
+  'restoreStatus',
 ]);
 
 /**
@@ -143,7 +158,7 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
 /**
  * A Jira mutation performed exactly once per deterministic request key.
  *
- * @typedef {'createIssue'|'comment'|'transition'} EffectKind
+ * @typedef {'createIssue'|'comment'|'transition'|'closeIssue'|'recordRemovedComment'|'restoreStatus'} EffectKind
  */
 
 /**
@@ -248,7 +263,9 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {any} payload Kind-specific payload (capped at 64 KiB by the store).
  * @property {EffectStatus} status Effect status.
  * @property {number} tries Number of attempts made so far.
- * @property {any} [result] Jira result such as `{issueKey}` or `{commentId}`.
+ * @property {any} [result] Jira result such as `{issueKey}`, `{commentId}`, or
+ *   `{transitionId, before, after}`. Compensations read `before` from here.
+ *   There is no separate attribute for the snapshot.
  * @property {number} [appliedAt] Epoch ms when the effect was applied.
  * @property {number} updatedAt Epoch ms; used by status index queries.
  */

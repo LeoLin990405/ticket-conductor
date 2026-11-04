@@ -14,8 +14,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { defaultStepsJson } from '../../src/actions/handoff.js';
-import { accountPreviewWrites, plannedRequestKey, previewBlastRadius } from '../../src/blast/preview.js';
-import { effectApplierHandler } from '../../src/effects/index.js';
+import { accountPreviewWrites, isRollbackResidue, planCompensations, plannedRequestKey, previewBlastRadius } from '../../src/blast/preview.js';
+import { effectApplierHandler, enqueueCompensations } from '../../src/effects/index.js';
 import { acceptLesson, listLessons } from '../../src/memory/index.js';
 import { DIGEST_BYTE_BUDGET } from '../../src/run/digest.js';
 import { STEP_DEADLINE_MS } from '../../src/run/dependencies.js';
@@ -1529,6 +1529,153 @@ testSerial('blast preview lists the template writes and matches the Jira log aft
     }));
 
     assertWithinBudget(world.sdk, 'blast-preview');
+  } finally {
+    await world.close();
+  }
+});
+
+/**
+ * Deep copy of the fake board. Undo is judged against this map, not against
+ * the append-only mutation log.
+ *
+ * @param {{issues: Map<string, object>}} jira
+ * @returns {Map<string, object>}
+ */
+function cloneIssueMap(jira) {
+  const board = new Map();
+  for (const [key, issue] of jira.issues) {
+    board.set(key, JSON.parse(JSON.stringify(issue)));
+  }
+  return board;
+}
+
+/**
+ * @param {object|undefined} issue
+ * @returns {number}
+ */
+function commentCount(issue) {
+  const comments = issue?.fields?.comment?.comments;
+  return Array.isArray(comments) ? comments.length : 0;
+}
+
+testSerial('blast undo returns the board to the seed and a redelivered undo does not write', async () => {
+  const world = await createWorld();
+  try {
+    const epicKey = DEMO_KEYS.refundsEpic;
+    const seedBoard = cloneIssueMap(world.jira);
+    const planned = await world.invoke('plan-split', {
+      epicKey,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: GOAL, dependsOn: [] },
+        { title: 'Check capture links', workerType: 'check-deps', input: GOAL, dependsOn: [0] },
+        {
+          title: 'Draft the refund spec',
+          workerType: 'draft-spec',
+          input: {
+            description: GOAL,
+            transitionTo: 'In Progress',
+            transitionTarget: 'epic',
+          },
+          dependsOn: [1],
+        },
+      ],
+    });
+    assert.equal(planned.ok, true, planned.error);
+    const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
+    assert.equal(dispatched.ok, true, dispatched.error);
+    await world.drain();
+    const finished = await world.store.getRun(planned.runId);
+    assert.equal(finished.status, 'done');
+    assert.equal(
+      world.jira.issues.get(epicKey).fields.status.name,
+      'In Progress',
+      'the run transitioned the Epic',
+    );
+
+    const forward = await world.store.listEffectsByRun(planned.runId);
+    const plan = planCompensations(forward);
+    assert.deepEqual(plan.cannotUndo.map((item) => item.reason), []);
+    assert.equal(plan.compensations.some((item) => item.kind === 'closeIssue'), true);
+    assert.equal(plan.compensations.some((item) => item.kind === 'recordRemovedComment'), true);
+    const restore = plan.compensations.find((item) => item.kind === 'restoreStatus');
+    assert.ok(restore, 'restoreStatus was not planned');
+    assert.equal(restore.payload.issueKey, epicKey);
+    assert.equal(restore.payload.toStatusName, 'To Do');
+    assert.equal(restore.payload.expectedStatusName, 'In Progress');
+    for (const close of plan.compensations.filter((item) => item.kind === 'closeIssue')) {
+      assert.ok(close.dependsOnKeys.length > 0, `${close.payload.issueKey} closed before its comment`);
+    }
+
+    const enqueued = await enqueueCompensations(plan);
+    assert.ok(enqueued.length > 0);
+    assert.ok(enqueued.every((item) => item.created === true));
+    await world.drain();
+
+    /** @type {string[]} */
+    const residue = [];
+    for (const [key, issue] of world.jira.issues) {
+      if (seedBoard.has(key)) {
+        assert.deepEqual(JSON.parse(JSON.stringify(issue)), seedBoard.get(key), key);
+        assert.equal(commentCount(issue), 0, `${key} still has a comment`);
+      } else {
+        residue.push(key);
+        assert.equal(isRollbackResidue(issue), true, `${key} was not closed and labelled`);
+        assert.equal(commentCount(issue), 0, `${key} still has a comment`);
+        assert.notEqual(key.startsWith('PAY-'), false);
+      }
+    }
+    const created = world.jira.mutationsOf('createIssue').map((mutation) => mutation.issueKey);
+    assert.deepEqual(residue.sort(), [...created].sort());
+    assert.ok(created.length >= 3);
+
+    const effects = await world.store.listEffectsByRun(planned.runId);
+    const compensations = effects.filter((effect) => (
+      effect.kind === 'closeIssue'
+      || effect.kind === 'recordRemovedComment'
+      || effect.kind === 'restoreStatus'
+    ));
+    assert.equal(compensations.length, enqueued.length);
+    for (const effect of compensations) {
+      assert.equal(effect.status, 'applied', effect.kind);
+      assert.equal(effect.tries, 1, effect.kind);
+    }
+    for (const effect of effects.filter((effect) => effect.kind === 'createIssue')) {
+      assert.equal(effect.status, 'applied');
+    }
+
+    const callsBefore = world.jira.calls.length;
+    const mutationsBefore = world.jira.mutations.length;
+    const writesBefore = world.sdk.usage().writes;
+    await effectApplierHandler({ body: { requestKey: compensations[0].requestKey } });
+    assert.equal(world.jira.calls.length, callsBefore, 'redelivered undo called Jira');
+    assert.equal(world.jira.mutations.length, mutationsBefore, 'redelivered undo mutated Jira');
+    assert.equal(world.sdk.usage().writes, writesBefore, 'redelivered undo wrote KVS');
+    assert.equal((await world.store.getEffect(compensations[0].requestKey)).tries, 1);
+
+    const againPlan = planCompensations(await world.store.listEffectsByRun(planned.runId));
+    const writesBeforeSecond = world.sdk.usage().writes;
+    const mutationsBeforeSecond = world.jira.mutations.length;
+    const second = await enqueueCompensations(againPlan);
+    assert.equal(second.length, enqueued.length);
+    assert.ok(second.every((item) => item.created === false));
+    await world.drain();
+    assert.equal(world.jira.mutations.length, mutationsBeforeSecond);
+    assert.equal(world.sdk.usage().writes, writesBeforeSecond);
+
+    const jiraWritesBeforeReplay = jiraWriteCount(world);
+    const replay = await world.invoke('replay-run', { runId: planned.runId });
+    assert.equal(replay.ok, true, replay.error);
+    assert.equal(replay.duplicateWrites, 0);
+    assert.equal(jiraWriteCount(world), jiraWritesBeforeReplay);
+
+    const issueDeletes = world.jira.calls.filter((call) => (
+      call.method === 'DELETE' && !String(call.pathname).includes('/comment/')
+    ));
+    assert.deepEqual(issueDeletes, []);
+
+    assertWithinBudget(world.sdk, 'blast-undo');
   } finally {
     await world.close();
   }

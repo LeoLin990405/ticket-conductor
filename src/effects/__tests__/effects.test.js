@@ -8,6 +8,7 @@ import {
   configureEffects,
   createForgeQueue,
   effectApplierHandler,
+  enqueueCompensations,
   enqueueEffect,
   requestKeyFor,
   resetEffectDependencies,
@@ -397,12 +398,18 @@ test('comment accepts a complete ADF body', async () => {
 test('transition resolves the workflow id by destination status name', async () => {
   const queue = createFakeQueue();
   const jira = createFakeJira((path, init) => {
-    if (init.method === 'GET') {
+    if (String(path).endsWith('/transitions') && init.method === 'GET') {
       return jsonResponse({
         transitions: [
           { id: '11', name: 'Start progress', to: { name: 'In Progress' } },
           { id: '31', name: 'Done', to: { name: 'Done' } },
         ],
+      });
+    }
+    if (init.method === 'GET') {
+      return jsonResponse({
+        key: 'TC-2',
+        fields: { status: { name: 'To Do' } },
       });
     }
     return new Response(null, { status: 204 });
@@ -421,15 +428,21 @@ test('transition resolves the workflow id by destination status name', async () 
 
     const effect = await effectApplierHandler(queue.events[0]);
 
-    assert.equal(jira.calls.length, 2);
+    assert.equal(jira.calls.length, 3);
     assert.equal(jira.calls[0].method, 'GET');
+    assert.equal(jira.calls[0].path, '/rest/api/3/issue/TC-2');
+    assert.equal(jira.calls[1].method, 'GET');
     assert.equal(
-      jira.calls[0].path,
+      jira.calls[1].path,
       '/rest/api/3/issue/TC-2/transitions',
     );
-    assert.equal(jira.calls[1].method, 'POST');
-    assert.deepEqual(jira.calls[1].body, { transition: { id: '31' } });
-    assert.deepEqual(effect.result, { transitionId: '31' });
+    assert.equal(jira.calls[2].method, 'POST');
+    assert.deepEqual(jira.calls[2].body, { transition: { id: '31' } });
+    assert.deepEqual(effect.result, {
+      transitionId: '31',
+      before: { statusName: 'To Do' },
+      after: { statusName: 'done' },
+    });
     assert.equal(effect.status, 'applied');
   } finally {
     teardown();
@@ -802,6 +815,229 @@ test('a deferred comment whose child issue never appears fails cleanly instead o
     assert.equal(result.error, undefined);
     assert.equal(queue.events.length, pushesBefore);
     assert.equal(jira.calls.length, 0);
+  } finally {
+    teardown();
+  }
+});
+
+test('compensations close a child, record a removed comment, and restore a status once', async () => {
+  const queue = createFakeQueue();
+  const issue = {
+    key: 'TC-9',
+    fields: { status: { name: 'To Do' }, labels: ['keep-me'] },
+  };
+  const epic = {
+    key: 'TC-1',
+    fields: { status: { name: 'In Progress' }, labels: [] },
+  };
+  const comments = [{ id: 'c1' }];
+  const jira = createFakeJira((path, init) => {
+    const method = init.method ?? 'GET';
+    if (method === 'DELETE' && String(path).endsWith('/comment/c1')) {
+      const index = comments.findIndex((comment) => comment.id === 'c1');
+      if (index < 0) return jsonResponse({ errorMessages: ['gone'] }, 404);
+      comments.splice(index, 1);
+      return new Response(null, { status: 204 });
+    }
+    if (method === 'GET' && String(path).endsWith('/transitions')) {
+      return jsonResponse({
+        transitions: [
+          { id: '11', name: 'To Do', to: { name: 'To Do' } },
+          { id: '31', name: 'Done', to: { name: 'Done' } },
+        ],
+      });
+    }
+    if (method === 'GET' && String(path).endsWith('/issue/TC-9')) {
+      return jsonResponse(issue);
+    }
+    if (method === 'GET' && String(path).endsWith('/issue/TC-1')) {
+      return jsonResponse(epic);
+    }
+    if (method === 'POST' && String(path).endsWith('/transitions')) {
+      const id = String(init.body ? JSON.parse(init.body).transition.id : '');
+      const target = String(path).includes('TC-9') ? issue : epic;
+      target.fields.status = { name: id === '31' ? 'Done' : 'To Do' };
+      return new Response(null, { status: 204 });
+    }
+    if (method === 'PUT' && String(path).endsWith('/issue/TC-9')) {
+      const labels = JSON.parse(init.body).fields.labels;
+      issue.fields.labels = labels;
+      return new Response(null, { status: 204 });
+    }
+    return jsonResponse({ errorMessages: [`unexpected ${method} ${path}`] }, 500);
+  });
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    const forwardKey = requestKeyFor({
+      runId,
+      stepId,
+      kind: 'createIssue',
+      discriminator: 'child-issue',
+    });
+    const commentKey = requestKeyFor({
+      runId,
+      stepId,
+      kind: 'comment',
+      discriminator: 'research-comment',
+    });
+    const [removed, closed, restored] = await enqueueCompensations({
+      compensations: [
+        {
+          kind: 'recordRemovedComment',
+          runId,
+          stepId,
+          discriminator: `undo:comment:${commentKey}`,
+          payload: { issueKey: 'TC-9', commentId: 'c1' },
+          dependsOnKeys: [],
+        },
+        {
+          kind: 'closeIssue',
+          runId,
+          stepId,
+          discriminator: `undo:createIssue:${forwardKey}`,
+          payload: { issueKey: 'TC-9', toStatusName: 'Done', label: 'conductor-rolled-back' },
+          dependsOnKeys: [
+            requestKeyFor({
+              runId,
+              stepId,
+              kind: 'recordRemovedComment',
+              discriminator: `undo:comment:${commentKey}`,
+            }),
+          ],
+        },
+        {
+          kind: 'restoreStatus',
+          runId,
+          stepId: null,
+          discriminator: 'undo:transition:forward',
+          payload: {
+            issueKey: 'TC-1',
+            toStatusName: 'To Do',
+            expectedStatusName: 'In Progress',
+          },
+        },
+      ],
+    });
+
+    // Deliver the close before the comment delete. It must wait and not
+    // transition the child yet.
+    const waiting = await effectApplierHandler({ body: { requestKey: closed.requestKey } });
+    assert.equal(waiting.status, 'pending');
+    assert.equal(issue.fields.status.name, 'To Do');
+    assert.equal(comments.length, 1);
+    const closeCalls = jira.calls.filter((call) => call.path.includes('TC-9') && call.method !== 'GET');
+    assert.equal(closeCalls.length, 0);
+
+    await effectApplierHandler({ body: { requestKey: removed.requestKey } });
+    assert.deepEqual(comments, []);
+    const removedAgain = await effectApplierHandler({ body: { requestKey: removed.requestKey } });
+    assert.equal(removedAgain.status, 'applied');
+    assert.equal(removedAgain.tries, 1);
+    const deletes = jira.calls.filter((call) => call.method === 'DELETE');
+    assert.equal(deletes.length, 1);
+
+    const closedEffect = await effectApplierHandler(queue.events.find((event) =>
+      event.body.requestKey === closed.requestKey && event.delayInSeconds === 5));
+    assert.equal(closedEffect.status, 'applied');
+    assert.equal(issue.fields.status.name, 'Done');
+    assert.deepEqual(issue.fields.labels, ['keep-me', 'conductor-rolled-back']);
+    const issueDeletes = jira.calls.filter((call) =>
+      call.method === 'DELETE' && !call.path.includes('/comment/'));
+    assert.deepEqual(issueDeletes, []);
+
+    const callsBeforeRedelivery = jira.calls.length;
+    const redelivered = await effectApplierHandler({ body: { requestKey: closed.requestKey } });
+    assert.equal(redelivered.status, 'applied');
+    assert.equal(redelivered.tries, 1);
+    assert.equal(jira.calls.length, callsBeforeRedelivery);
+
+    const restoredEffect = await effectApplierHandler({ body: { requestKey: restored.requestKey } });
+    assert.equal(restoredEffect.status, 'applied');
+    assert.equal(restoredEffect.result.skipped, undefined);
+    assert.equal(epic.fields.status.name, 'To Do');
+    assert.equal(restoredEffect.result.before.statusName, 'In Progress');
+
+    const second = await enqueueCompensations({
+      compensations: [
+        {
+          kind: 'closeIssue',
+          runId,
+          stepId,
+          discriminator: `undo:createIssue:${forwardKey}`,
+          payload: { issueKey: 'TC-9', toStatusName: 'Done', label: 'conductor-rolled-back' },
+        },
+      ],
+    });
+    assert.equal(second[0].created, false);
+    assert.equal(second[0].requestKey, closed.requestKey);
+    assert.equal(queue.events.filter((event) => event.body.requestKey === closed.requestKey).length, 2);
+  } finally {
+    teardown();
+  }
+});
+
+test('restoreStatus leaves the issue alone when the status has drifted', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira((path, init) => {
+    if ((init.method ?? 'GET') === 'GET' && !String(path).endsWith('/transitions')) {
+      return jsonResponse({
+        key: 'TC-1',
+        fields: { status: { name: 'Done' } },
+      });
+    }
+    return jsonResponse({ errorMessages: ['should not transition'] }, 500);
+  });
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    const { requestKey } = await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'restoreStatus',
+      payload: {
+        issueKey: 'TC-1',
+        toStatusName: 'To Do',
+        expectedStatusName: 'In Progress',
+      },
+      discriminator: 'undo:transition:drift',
+    });
+    const effect = await effectApplierHandler({ body: { requestKey } });
+    assert.equal(effect.status, 'applied');
+    assert.equal(effect.result.skipped, true);
+    assert.equal(effect.result.reason, 'status-drift');
+    assert.equal(jira.calls.length, 1);
+    assert.equal(jira.calls[0].method, 'GET');
+    const again = await effectApplierHandler({ body: { requestKey } });
+    assert.equal(again.tries, 1);
+    assert.equal(jira.calls.length, 1);
+  } finally {
+    teardown();
+  }
+});
+
+test('a comment delete that is already gone is applied and not posted again', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ errorMessages: ['gone'] }, 404));
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    const { requestKey } = await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'recordRemovedComment',
+      payload: { issueKey: 'TC-9', commentId: 'c-missing' },
+      discriminator: 'undo:comment:missing',
+    });
+    const effect = await effectApplierHandler({ body: { requestKey } });
+    assert.equal(effect.status, 'applied');
+    assert.equal(effect.result.commentId, 'c-missing');
+    assert.equal(jira.calls.length, 1);
+    assert.equal(jira.calls[0].method, 'DELETE');
+    assert.equal(jira.calls.some((call) => call.method === 'POST'), false);
   } finally {
     teardown();
   }

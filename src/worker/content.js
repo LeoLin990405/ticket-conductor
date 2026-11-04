@@ -86,6 +86,53 @@ export function commentEffect(step, bodyText, bodyAdf, discriminator, options = 
 }
 
 /**
+ * The transition the blast-radius card already lists when a step sets
+ * `input.transitionTo`.
+ *
+ * Built-in workers do not invent transitions. This returns nothing unless
+ * the plan named a destination, so a run that never set the field enqueues
+ * the same effects it did before. The discriminator is `transition:<status>`,
+ * the same string `plannedRequestKey` uses, so the card and the effect share
+ * one request key.
+ *
+ * `transitionTarget: 'epic'` aims at the run's Epic. `transitionIssueKey`
+ * aims at that issue. Otherwise the target is this step's child. Undo of a
+ * child transition is covered by closing the child. Undo of an Epic (or any
+ * issue this run did not create) is `restoreStatus`.
+ *
+ * @param {import('../store/types.js').Step} step
+ * @param {{epicKey?: string}|null|undefined} run
+ * @returns {Array<Record<string, any>>}
+ */
+export function transitionEffect(step, run) {
+  const input = step?.input && typeof step.input === 'object' && !Array.isArray(step.input)
+    ? /** @type {Record<string, unknown>} */ (step.input)
+    : {};
+  const toStatusName = typeof input.transitionTo === 'string' ? input.transitionTo.trim() : '';
+  if (toStatusName.length === 0) {
+    return [];
+  }
+  let issueKey = '';
+  if (input.transitionTarget === 'epic') {
+    issueKey = typeof run?.epicKey === 'string' ? run.epicKey : '';
+  } else if (typeof input.transitionIssueKey === 'string' && input.transitionIssueKey.length > 0) {
+    issueKey = input.transitionIssueKey;
+  } else if (typeof step?.childIssueKey === 'string') {
+    issueKey = step.childIssueKey;
+  }
+  if (issueKey.length === 0) {
+    return [];
+  }
+  return [
+    {
+      kind: 'transition',
+      payload: { issueKey, toStatusName },
+      discriminator: `transition:${toStatusName}`,
+    },
+  ];
+}
+
+/**
  * @param {any} ctx
  * @param {string} kind
  * @param {{ok: boolean, reason?: string}} llm
