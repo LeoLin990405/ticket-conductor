@@ -377,3 +377,25 @@ forkRun({runId, stepIdx, input?}) -> {ok, runId, forkedFromRunId, copy, rerun, e
 Replay calls `lessonsAt({projectKey, asOf: run.createdAt, query: goal})` and the same read at now. Lessons whose `validFrom`/`validTo` window contains the run's `createdAt` are the ones that held then. The diff lists newer accepted lessons and the plan change they would make (a leading `check-deps`, or a citation on the existing one). Replay does not call the model and does not write.
 
 Fork's rerun set is the transitive `dependsOn` dependents of step N (WP10). An empty `dependsOn` means the step starts with the run, not "every later index".
+
+## Approval gates (novelty #5)
+
+No new entity, scope, or queue. `workerType` `approval` is a step. `plan-split` may append one before `createSteps`.
+
+```js
+applyBlastGate({run, steps, planCard}) -> {steps, inserted, reason}
+// Calls previewBlastRadius. Inserts only when gate.insert && gate.fits.
+// Temporary preview step ids are not stored. dependsOn is written by createSteps.
+
+approveGate(stepId, {actor, note}?, overrides?) -> {step, run, approved, duplicate}
+// Reports the gate done via reportStep. A second call is duplicate: true.
+// Not a Jira write. The child-issue transition trigger is not wired yet.
+
+lessonAsksForPerson(lesson) -> boolean
+// True for "needs a person", "needs approval", "human approval", "ask a person".
+// applyMemoriesToPlan then appends one approval step and points only the
+// named step at it. It does not prepend check-deps. A plan already at 8
+// steps is not grown; the citation is written onto the target input.
+```
+
+`startRun` creates the gate's child (`createIssue`, discriminator `child-issue`) and stores the gate as `waiting`. It does not push `step-queue`. `releaseWaitingSteps` does not release a gate. The watchdog does not retry one.

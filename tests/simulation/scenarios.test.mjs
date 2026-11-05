@@ -16,8 +16,9 @@ import test from 'node:test';
 import { defaultStepsJson } from '../../src/actions/handoff.js';
 import { accountPreviewWrites, isRollbackResidue, planCompensations, plannedRequestKey, previewBlastRadius } from '../../src/blast/preview.js';
 import { effectApplierHandler, enqueueCompensations } from '../../src/effects/index.js';
-import { acceptLesson, listLessons } from '../../src/memory/index.js';
+import { acceptLesson, addLesson, listLessons } from '../../src/memory/index.js';
 import { DIGEST_BYTE_BUDGET } from '../../src/run/digest.js';
+import { approveGate } from '../../src/run/approval.js';
 import { STEP_DEADLINE_MS } from '../../src/run/dependencies.js';
 import { STUCK_QUEUED_MS } from '../../src/store/types.js';
 import { childIssueUpdated } from '../../src/triggers/childIssueUpdated.js';
@@ -1583,8 +1584,26 @@ testSerial('blast undo returns the board to the seed and a redelivered undo does
       ],
     });
     assert.equal(planned.ok, true, planned.error);
+    // The epic transition scores 4 and the three children score 1 each, so
+    // the plan is over the threshold. plan-split appends one approval gate
+    // and every original step waits on it. The run cannot finish, and the
+    // Epic cannot move, until that gate is approved.
+    assert.equal(planned.steps.length, 4);
+    const gatePlan = planned.steps.find((step) => step.workerType === 'approval');
+    assert.ok(gatePlan);
+    assert.equal(planned.blastRadius.risk.exceeds, true);
+    assert.equal(planned.blastRadius.gate.insert, false);
+    for (const step of planned.steps) {
+      if (step.workerType === 'approval') continue;
+      assert.ok(step.dependsOn.includes(gatePlan.idx));
+    }
     const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
     assert.equal(dispatched.ok, true, dispatched.error);
+    await world.drain();
+    assert.equal((await world.store.getRun(planned.runId)).status, 'running');
+    const held = await world.store.listSteps(planned.runId);
+    assert.ok(held.every((step) => step.status === 'waiting'));
+    await approveGate(gatePlan.stepId, { actor: 'manager-1' }, world.runtime);
     await world.drain();
     const finished = await world.store.getRun(planned.runId);
     assert.equal(finished.status, 'done');
@@ -1604,7 +1623,16 @@ testSerial('blast undo returns the board to the seed and a redelivered undo does
     assert.equal(restore.payload.issueKey, epicKey);
     assert.equal(restore.payload.toStatusName, 'To Do');
     assert.equal(restore.payload.expectedStatusName, 'In Progress');
+    const stepsById = new Map(
+      (await world.store.listSteps(planned.runId)).map((step) => [step.stepId, step]),
+    );
     for (const close of plan.compensations.filter((item) => item.kind === 'closeIssue')) {
+      const owner = stepsById.get(close.stepId);
+      if (owner?.workerType === 'approval') {
+        // The gate has a child and no worker comment, so close has nothing to wait for.
+        assert.equal(close.dependsOnKeys.length, 0);
+        continue;
+      }
       assert.ok(close.dependsOnKeys.length > 0, `${close.payload.issueKey} closed before its comment`);
     }
 
@@ -1676,6 +1704,234 @@ testSerial('blast undo returns the board to the seed and a redelivered undo does
     assert.deepEqual(issueDeletes, []);
 
     assertWithinBudget(world.sdk, 'blast-undo');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('an approval gate holds its dependents while a sibling finishes', async () => {
+  const world = await createWorld();
+  try {
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] },
+        { title: 'Approve the refund spec', workerType: 'approval', input: 'a person signs off', dependsOn: [] },
+        { title: 'Draft the refund spec', workerType: 'draft-spec', input: 'idempotent on the payment id', dependsOn: [1] },
+      ],
+    });
+    assert.equal(planned.ok, true, planned.error);
+    assert.equal(planned.steps.length, 3);
+    assert.equal(planned.steps[1].workerType, 'approval');
+    assert.deepEqual(planned.steps[0].dependsOn, []);
+    assert.deepEqual(planned.steps[2].dependsOn, [1]);
+    assert.equal(planned.blastRadius.gate.insert, false);
+
+    await world.invoke('dispatch-run', { runId: planned.runId });
+    await world.drain();
+
+    const mid = await world.store.listSteps(planned.runId);
+    const research = mid.find((step) => step.workerType === 'research');
+    const gate = mid.find((step) => step.workerType === 'approval');
+    const draft = mid.find((step) => step.workerType === 'draft-spec');
+    assert.equal(research.status, 'done');
+    assert.equal(gate.status, 'waiting');
+    assert.equal(gate.attempt, 0);
+    assert.equal(draft.status, 'waiting');
+    assert.equal(draft.attempt, 0);
+    assert.equal((await world.store.getRun(planned.runId)).status, 'running');
+    assert.ok(gate.childIssueKey);
+    const gateComments = world.jira.mutationsOf('comment').filter((comment) => (
+      comment.issueKey === gate.childIssueKey
+    ));
+    assert.equal(gateComments.length, 0);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 3);
+
+    world.clock.advance(STEP_DEADLINE_MS + STUCK_QUEUED_MS);
+    const pass = await world.watchdog.run();
+    assert.equal(pass.scannedSteps, 0);
+    assert.equal(pass.retriedSteps.length, 0);
+    assert.equal(pass.failedSteps.length, 0);
+    const held = await world.store.listSteps(planned.runId);
+    assert.equal(held.find((step) => step.stepId === gate.stepId).status, 'waiting');
+    assert.equal(held.find((step) => step.stepId === gate.stepId).attempt, 0);
+    assert.equal(held.find((step) => step.stepId === draft.stepId).attempt, 0);
+    const events = await world.store.listEventsByRun(planned.runId);
+    assert.equal(events.some((event) => event.kind === 'step.retried'), false);
+
+    const approved = await approveGate(gate.stepId, {
+      actor: 'manager-1',
+      note: 'the spec can proceed',
+    }, world.runtime);
+    assert.equal(approved.approved, true);
+    assert.equal(approved.duplicate, false);
+    await world.drain();
+
+    const finished = await world.store.getRun(planned.runId);
+    assert.equal(finished.status, 'done');
+    const steps = await world.store.listSteps(planned.runId);
+    const doneDraft = steps.find((step) => step.stepId === draft.stepId);
+    const doneGate = steps.find((step) => step.stepId === gate.stepId);
+    assert.equal(doneGate.status, 'done');
+    assert.equal(doneGate.output.approved, true);
+    assert.equal(doneGate.output.actor, 'manager-1');
+    assert.equal(doneGate.attempt, 0);
+    assert.equal(doneDraft.status, 'done');
+    assert.equal(doneDraft.dependencyContext.length, 1);
+    assert.equal(doneDraft.dependencyContext[0].workerType, 'approval');
+    assert.equal(doneDraft.dependencyContext[0].output.approved, true);
+    assert.equal(steps.find((step) => step.stepId === research.stepId).status, 'done');
+    assertWithinBudget(world.sdk, 'approval-gate');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('a plan over the blast threshold grows one approval gate', async () => {
+  const world = await createWorld();
+  try {
+    const callerSteps = Array.from({ length: 5 }, (_, index) => ({
+      title: `Refund step ${index}`,
+      workerType: index === 2 ? 'draft-spec' : 'research',
+      input: 'refunds',
+      dependsOn: [],
+    }));
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: callerSteps,
+    });
+    assert.equal(planned.ok, true, planned.error);
+    assert.equal(planned.steps.length, 6);
+    const gate = planned.steps[5];
+    assert.equal(gate.workerType, 'approval');
+    assert.equal(gate.title, 'Approve blast radius');
+    assert.deepEqual(gate.dependsOn, []);
+    for (let index = 0; index < 5; index += 1) {
+      assert.equal(planned.steps[index].title, callerSteps[index].title);
+      assert.ok(planned.steps[index].dependsOn.includes(gate.idx));
+    }
+    assert.equal(planned.blastRadius.risk.score, 5);
+    assert.equal(planned.blastRadius.risk.exceeds, true);
+    assert.equal(planned.blastRadius.gate.insert, false);
+    assert.match(planned.blastRadius.gate.reason, /already in the plan/);
+    assert.equal(
+      planned.blastRadius.writes.filter((write) => write.template === 'approval-child').length,
+      1,
+    );
+
+    await world.invoke('dispatch-run', { runId: planned.runId });
+    await world.drain();
+    const stored = await world.store.listSteps(planned.runId);
+    assert.equal(stored.length, 6);
+    for (const step of stored) {
+      assert.equal(step.status, 'waiting');
+      assert.equal(step.attempt, 0);
+      assert.ok(step.childIssueKey);
+    }
+    assert.equal(world.jira.mutationsOf('createIssue').length, 6);
+    assert.equal(world.jira.mutationsOf('comment').length, 0);
+    assert.equal((await world.store.getRun(planned.runId)).status, 'running');
+
+    world.clock.advance(STEP_DEADLINE_MS + STUCK_QUEUED_MS);
+    const pass = await world.watchdog.run();
+    assert.equal(pass.scannedSteps, 0);
+    assert.equal(pass.retriedSteps.length, 0);
+    const after = await world.store.listSteps(planned.runId);
+    assert.ok(after.every((step) => step.status === 'waiting' && step.attempt === 0));
+    const events = await world.store.listEventsByRun(planned.runId);
+    assert.equal(events.some((event) => event.kind === 'step.retried'), false);
+    assertWithinBudget(world.sdk, 'approval-blast');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('an accepted lesson that needs a person inserts one approval gate', async () => {
+  const world = await createWorld();
+  try {
+    const added = await addLesson({
+      projectKey: DEMO_KEYS.projectKey,
+      scope: 'project',
+      epicKey: DEMO_KEYS.refundsEpic,
+      goal: GOAL,
+      workerType: 'draft-spec',
+      text: 'The draft-spec step needs a person before it writes the refund spec.',
+      cause: 'draft-spec needs a person',
+    }, { store: world.store });
+    const accepted = await acceptLesson({
+      projectKey: DEMO_KEYS.projectKey,
+      lessonId: added.lessonId,
+    }, { store: world.store });
+
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] },
+        { title: 'Draft the refund spec', workerType: 'draft-spec', input: 'idempotent on the payment id', dependsOn: [0] },
+      ],
+    });
+    assert.equal(planned.ok, true, planned.error);
+    assert.equal(planned.steps.length, 3);
+    assert.equal(planned.steps[0].workerType, 'research');
+    assert.deepEqual(planned.steps[0].dependsOn, []);
+    assert.equal(planned.steps[1].workerType, 'draft-spec');
+    const gate = planned.steps.find((step) => step.workerType === 'approval');
+    assert.ok(gate);
+    assert.deepEqual(gate.dependsOn, []);
+    assert.ok(planned.steps[1].dependsOn.includes(gate.idx));
+    assert.equal(planned.steps[1].dependsOn.includes(0), true);
+    assert.deepEqual(planned.usedLessons, [accepted.lessonId]);
+    assert.match(String(planned.planCard), new RegExp(accepted.lessonId));
+    assert.match(String(planned.planCard), /a person must approve/);
+    assert.equal(planned.steps.some((step) => step.workerType === 'check-deps'), false);
+
+    await world.drainEffects();
+    const plans = world.jira.mutationsOf('comment').filter((comment) => (
+      comment.bodyText.startsWith('[Conductor plan]')
+    ));
+    assert.equal(plans.length, 1);
+    assert.match(plans[0].bodyText, new RegExp(accepted.lessonId));
+    assert.equal(world.jira.mutationsOf('createIssue').length, 0);
+
+    await world.invoke('dispatch-run', { runId: planned.runId });
+    await world.drain();
+    const mid = await world.store.listSteps(planned.runId);
+    const research = mid.find((step) => step.workerType === 'research');
+    const storedGate = mid.find((step) => step.workerType === 'approval');
+    const draft = mid.find((step) => step.workerType === 'draft-spec');
+    assert.equal(research.status, 'done');
+    assert.equal(storedGate.status, 'waiting');
+    assert.equal(storedGate.attempt, 0);
+    assert.equal(draft.status, 'waiting');
+    assert.equal(draft.attempt, 0);
+    assert.equal(
+      world.jira.mutationsOf('comment').filter((comment) => comment.issueKey === storedGate.childIssueKey).length,
+      0,
+    );
+
+    world.clock.advance(STEP_DEADLINE_MS + STUCK_QUEUED_MS);
+    const pass = await world.watchdog.run();
+    assert.equal(pass.retriedSteps.length, 0);
+    assert.equal(pass.scannedSteps, 0);
+    assert.equal((await world.store.getStep(storedGate.stepId)).attempt, 0);
+    assert.equal((await world.store.getStep(draft.stepId)).status, 'waiting');
+
+    await approveGate(storedGate.stepId, { actor: 'manager-1' }, world.runtime);
+    await world.drain();
+    const doneDraft = await world.store.getStep(draft.stepId);
+    assert.equal(doneDraft.status, 'done');
+    assert.equal(doneDraft.attempt, 0);
+    assert.ok(doneDraft.dependencyContext.some((entry) => (
+      entry.workerType === 'approval' && entry.output.approved === true
+    )));
+    assert.equal((await world.store.getRun(planned.runId)).status, 'done');
+    assertWithinBudget(world.sdk, 'approval-lesson');
   } finally {
     await world.close();
   }

@@ -436,3 +436,40 @@ test('handles 200 stuck steps in under 25 seconds', async () => {
     `watchdog took ${elapsedMs}ms for 200 steps, expected <25000ms`,
   );
 });
+
+test('does not retry an approval gate that was left queued or running', async () => {
+  const clock = createClock();
+  const store = createMemoryStore({ now: clock.now });
+  const run = await store.createRun({
+    epicKey: 'PAY-1',
+    projectKey: 'PAY',
+    goal: 'Ship payment refunds',
+    createdBy: 'account-1',
+  });
+  const [gate, waiting] = await store.createSteps(run.runId, [
+    { title: 'Approve blast radius', workerType: 'approval', input: {}, dependsOn: [] },
+    { title: 'Draft the spec', workerType: 'draft-spec', input: {}, dependsOn: [0] },
+  ]);
+  await store.updateStep(waiting.stepId, { status: 'waiting' });
+  await markRunningOverdue(store, gate, { now: clock.now(), attempt: 0 });
+
+  const { deps, stepQueue } = createWatchdogDeps(store, { now: clock.now });
+  const runningPass = await createWatchdog(deps).run();
+  assert.equal(runningPass.retriedSteps.length, 0);
+  assert.equal(runningPass.failedSteps.length, 0);
+  assert.equal(runningPass.skippedSteps[0].reason, 'approval-gate');
+  assert.equal(stepQueue.calls.length, 0);
+  const parked = await store.getStep(gate.stepId);
+  assert.equal(parked.status, 'waiting');
+  assert.equal(parked.attempt, 0);
+
+  // A later pass must not see the parked gate. The dependent stays waiting
+  // and is not in the stuck query either.
+  clock.advance(STUCK_QUEUED_MS + 1);
+  const again = await createWatchdog(deps).run();
+  assert.equal(again.scannedSteps, 0);
+  assert.equal(again.retriedSteps.length, 0);
+  assert.equal((await store.getStep(waiting.stepId)).status, 'waiting');
+  assert.equal((await store.getStep(waiting.stepId)).attempt, 0);
+  assert.equal(stepQueue.calls.length, 0);
+});

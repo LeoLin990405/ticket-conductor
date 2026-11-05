@@ -49,6 +49,7 @@ import {
   publicStatusStep,
 } from './contract.js';
 import { planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
+import { applyBlastGate } from '../run/approval.js';
 
 /** Plans stay small enough for one chat confirmation. @constant {number} */
 export const MAX_PLAN_STEPS = 8;
@@ -227,13 +228,24 @@ export async function planSplit(payload, context) {
     steps: parsed,
     maxSteps: MAX_PLAN_STEPS,
   });
-  const drafted = plan.steps.map((step) => prepareStepDraft(step, { goal }));
   const run = await createRun({
     epicKey,
     projectKey,
     goal,
     createdBy: accountId(source, context),
   });
+  // Blast-radius insertion happens before `createSteps` because `dependsOn`
+  // is fixed once the row is stored (`updateStep` will not patch it). The
+  // preview ids are temporary. The card returned below is recomputed from
+  // the stored rows, so a gate that was just appended shows up as "already
+  // in the plan" and is not inserted twice. A 3-step plan is under the
+  // threshold, so this adds no KVS write on that path.
+  const gated = applyBlastGate({
+    run,
+    steps: plan.steps,
+    planCard: plan.usedLessons.length > 0 ? plan.planCard : '',
+  });
+  const drafted = gated.steps.map((step) => prepareStepDraft(step, { goal }));
   const stored = await createSteps(run.runId, drafted);
   const recalledMemories = await recall({
     projectKey,

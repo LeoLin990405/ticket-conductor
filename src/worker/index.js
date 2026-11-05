@@ -38,6 +38,7 @@ import { SkillContractError } from '../skills/errors.js';
 import { tryLoadSkill } from '../skills/library.js';
 import { runSubAgent } from '../skills/runSubAgent.js';
 import { transitionEffect } from './content.js';
+import { isApprovalGate } from '../run/approval.js';
 import {
   checkDepsWorker,
   draftSpecWorker,
@@ -106,7 +107,23 @@ export function unregisterWorkerType(name) {
 }
 
 /**
- * Restore the registry to exactly the four built-in workers.
+ * Registered so `plan-split` accepts `workerType: 'approval'`.
+ *
+ * The step consumer does not call this. It parks the gate as `waiting`
+ * before the claim, so a gate event does not enqueue a comment and does
+ * not report the step `done`. A direct call returns no effects.
+ *
+ * @returns {Promise<{output: {awaiting: string}, effects: Array<never>}>}
+ */
+export async function approvalWorker() {
+  return {
+    output: { awaiting: 'approval' },
+    effects: [],
+  };
+}
+
+/**
+ * Restore the registry to the built-in workers, including `approval`.
  *
  * @returns {void}
  */
@@ -116,6 +133,7 @@ export function resetWorkerTypes() {
   registerWorkerType('draft-spec', draftSpecWorker);
   registerWorkerType('check-deps', checkDepsWorker);
   registerWorkerType('summarize', summarizeWorker);
+  registerWorkerType('approval', approvalWorker);
 }
 
 // The built-ins are always present when this module is imported. Tests can add
@@ -315,6 +333,25 @@ export async function stepWorkerHandler(event, overrides) {
       step.status === 'blocked'
     ) {
       return { status: 'duplicate', reason: 'terminal-step', step };
+    }
+    // Park before the claim. Claiming would set `running` and a deadline,
+    // and the watchdog would then treat the gate as stuck. `waiting` is
+    // the status that scan does not query. No `step.started` event is
+    // written, and no effect is enqueued.
+    if (isApprovalGate(step) && (step.status === 'queued' || step.status === 'running')) {
+      const parked = await dependencies.store.updateStep(
+        step.stepId,
+        { status: 'waiting' },
+        { expectedStatus: step.status },
+      );
+      return {
+        status: 'parked',
+        reason: 'awaiting-approval',
+        step: parked || step,
+      };
+    }
+    if (isApprovalGate(step)) {
+      return { status: 'ignored', reason: 'awaiting-approval', step };
     }
     if (step.status === 'running') {
       // At-least-once delivery of the same attempt. The first delivery owns the

@@ -19,6 +19,47 @@ function installStore() {
   return store;
 }
 
+test('parsePlanSteps accepts an approval gate and a five-step plan grows one', async () => {
+  const steps = parsePlanSteps(JSON.stringify([
+    { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] },
+    { title: 'Approve the spec', workerType: 'approval', input: '', dependsOn: [] },
+    { title: 'Draft the spec', workerType: 'draft-spec', input: 'spec', dependsOn: [1] },
+  ]));
+  assert.equal(steps[1].workerType, 'approval');
+  assert.deepEqual(steps[2].dependsOn, [1]);
+
+  const store = installStore();
+  try {
+    const planned = await planSplit({
+      epicKey: 'PAY-1',
+      projectKey: 'PAY',
+      goal: 'Ship payment refunds',
+      steps: Array.from({ length: 5 }, (_, index) => ({
+        title: `Step ${index}`,
+        workerType: index === 2 ? 'draft-spec' : 'research',
+        input: 'refunds',
+        dependsOn: [],
+      })),
+    });
+    assert.equal(planned.ok, true);
+    assert.equal(planned.steps.length, 6);
+    assert.equal(planned.steps[5].workerType, 'approval');
+    assert.equal(planned.steps[5].title, 'Approve blast radius');
+    assert.deepEqual(planned.steps[5].dependsOn, []);
+    for (let index = 0; index < 5; index += 1) {
+      assert.ok(planned.steps[index].dependsOn.includes(5), `step ${index} waits on the gate`);
+    }
+    assert.equal(planned.blastRadius.risk.score >= 5, true);
+    assert.equal(planned.blastRadius.gate.insert, false);
+    assert.match(planned.blastRadius.gate.reason, /already in the plan/);
+    const stored = await store.listSteps(planned.runId);
+    assert.equal(stored.length, 6);
+  } finally {
+    resetStore();
+    resetWorkerTypes();
+  }
+});
+
 test('parsePlanSteps accepts a JSON string and rejects an unknown worker', () => {
   const steps = parsePlanSteps(JSON.stringify([
     { title: 'Research refunds', workerType: 'research', input: 'label = refunds' },
