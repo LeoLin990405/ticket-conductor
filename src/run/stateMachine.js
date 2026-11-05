@@ -2,9 +2,11 @@
  * Run state machine for Ticket Conductor (WP3).
  *
  * Responsibilities (docs/TASKS.md, WP3):
- * - `startRun` moves a run from `planning` to `running`, enqueues every step on
- *   `step-queue`, and emits one deterministic `createIssue` effect per step so
- *   each step gets a Jira child issue.
+ * - `startRun` moves a run from `planning` to `running`, enqueues each step
+ *   whose dependencies are already `done` on `step-queue`, and emits one
+ *   deterministic `createIssue` effect per step so each step gets a Jira
+ *   child issue. An `approval` gate is created the same way and then left
+ *   `waiting` until `approveGate`. It is not pushed to `step-queue`.
  * - `reportStep` records a worker/trigger result and recomputes the run status.
  * - `recomputeRunStatus` derives the run status from its steps: any failed or
  *   blocked step blocks the run; all steps done completes the run and appends a
@@ -47,6 +49,7 @@ import { briefForStep } from '../skills/brief.js';
 import { maybeReviewWave } from './leadLoop.js';
 import { workSteps } from './digest.js';
 import { planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
+import { isApprovalGate } from './approval.js';
 
 /**
  * Statuses after which a run must not change again in WP3.
@@ -327,6 +330,9 @@ async function recomputeRunStatusUnlocked(dependencies, runId) {
  * 3. Push `{runId, stepId, attempt}` to `step-queue` only for steps whose
  *    `dependsOn` list is already satisfied. The others move to `waiting`
  *    and start later, from `reportStep`, once those dependencies are `done`.
+ *    An `approval` gate is the exception: it is stored as `waiting` even
+ *    when nothing else is holding it, and it is not pushed. `approveGate`
+ *    is what marks it `done`. The watchdog does not scan `waiting`.
  *
  * Calling `startRun` on a run that is already running or terminal is a no-op:
  * dispatch is idempotent and returns the current record. This also protects
@@ -422,19 +428,25 @@ export async function startRun(runId, overrides) {
     }
 
     // Ready steps are still `queued` and have not been pushed yet. Push
-    // those. Steps with unmet dependsOn become `waiting`. Done prefix steps
-    // from a fork are skipped. dependenciesSatisfied still sees that prefix
-    // on `briefed`, so a downstream step whose dependsOn indexes are done
-    // starts now.
+    // those. Steps with unmet dependsOn, and every approval gate, become
+    // `waiting`. Done prefix steps from a fork are skipped.
+    // dependenciesSatisfied still sees that prefix on `briefed`, so a
+    // downstream step whose dependsOn indexes are done starts now. A gate
+    // does not start, even when its own dependsOn is already done.
     for (const step of pending) {
-      if (dependenciesSatisfied(step, briefed)) {
-        await pushStep(dependencies, runId, step);
-      } else {
+      // A gate is not work the step worker can finish. Parking it as
+      // `waiting` (the status `findStuckSteps` does not query) keeps the
+      // watchdog from retrying it, including when its `dependsOn` is
+      // already satisfied and a normal step would have been pushed.
+      const held = isApprovalGate(step) || !dependenciesSatisfied(step, briefed);
+      if (held) {
         await dependencies.store.updateStep(
           step.stepId,
           { status: 'waiting' },
           { expectedStatus: 'queued' },
         );
+      } else {
+        await pushStep(dependencies, runId, step);
       }
     }
 
@@ -448,6 +460,8 @@ export async function startRun(runId, overrides) {
  * Only `waiting` rows are considered. A step that is already `queued` was
  * pushed at dispatch (or by an earlier release) and must not be pushed again:
  * the worker treats a second event for the same attempt as a duplicate.
+ * An approval gate stays `waiting` until `approveGate`. A sibling finishing
+ * must not push it just because its `dependsOn` list is empty.
  *
  * The status write uses the string compare-and-swap on `updateStep`. It does
  * not add a condition on a float field. `waiting` is not `queued`, so the
@@ -460,7 +474,7 @@ export async function startRun(runId, overrides) {
  */
 async function releaseWaitingSteps(dependencies, runId, steps) {
   for (const step of steps) {
-    if (step.status !== 'waiting' || !dependenciesSatisfied(step, steps)) {
+    if (step.status !== 'waiting' || isApprovalGate(step) || !dependenciesSatisfied(step, steps)) {
       continue;
     }
     const dependencyContext = dependencyContextFor(step, steps);

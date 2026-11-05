@@ -444,3 +444,57 @@ test('a watchdog retry records a proposed lesson on the project', async () => {
   assert.match(lessons[0].cause, /stuck step/);
   assert.equal(lessons[0].scope, 'project');
 });
+
+test('an accepted lesson that needs a person appends one approval gate', async () => {
+  const store = createMemoryStore();
+  const added = await addLesson({
+    projectKey: 'PAY',
+    scope: 'project',
+    epicKey: 'PAY-1',
+    text: 'The draft-spec step needs a person before it writes the refund spec.',
+    cause: 'draft-spec needs a person',
+    goal: GOAL,
+    workerType: 'draft-spec',
+  }, { store });
+  const accepted = await acceptLesson({
+    lessonId: added.lessonId,
+    projectKey: 'PAY',
+  }, { store });
+  const { applyMemoriesToPlan } = await import('../lessons.js');
+  const plan = await applyMemoriesToPlan({
+    projectKey: 'PAY',
+    epicKey: 'PAY-1',
+    goal: 'Ship the payment refunds API',
+    maxSteps: 8,
+    steps: [
+      { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] },
+      { title: 'Draft the refund spec', workerType: 'draft-spec', input: 'ledger', dependsOn: [0] },
+    ],
+  }, { store });
+  assert.equal(plan.steps[0].workerType, 'research');
+  assert.deepEqual(plan.steps[0].dependsOn, []);
+  assert.equal(plan.steps[1].workerType, 'draft-spec');
+  assert.deepEqual(plan.steps[1].dependsOn, [0, 2]);
+  assert.equal(plan.steps[2].workerType, 'approval');
+  assert.deepEqual(plan.steps[2].dependsOn, []);
+  assert.equal(plan.steps[2].input.lessonId, accepted.lessonId);
+  assert.match(plan.planCard, new RegExp(accepted.lessonId));
+  assert.match(plan.planCard, /a person must approve/);
+  assert.equal(plan.steps.some((step) => step.workerType === 'check-deps'), false);
+
+  const full = await applyMemoriesToPlan({
+    projectKey: 'PAY',
+    epicKey: 'PAY-1',
+    goal: 'Ship the payment refunds API',
+    maxSteps: 8,
+    steps: Array.from({ length: 8 }, (_, index) => ({
+      title: `Step ${index}`,
+      workerType: index === 3 ? 'draft-spec' : 'research',
+      input: 'refunds',
+      dependsOn: [],
+    })),
+  }, { store });
+  assert.equal(full.steps.length, 8);
+  assert.equal(full.steps.some((step) => step.workerType === 'approval'), false);
+  assert.match(String(full.steps[3].input), new RegExp(accepted.lessonId));
+});

@@ -48,10 +48,11 @@ Before dispatch, show a **"what this run will touch"** card: issues created, com
 *Forge:* store `before` snapshots in `effect.result`. Compensations are new effect kinds through the same queue. Deleting issues needs `delete:issue:jira` (granular) or close instead. Prefer close + label, which needs no new scope.
 *Effort:* M (3–4 days). *Demo:* "Oops, wrong epic" → Undo → the Jira board snaps back. Very memorable.
 
-### 5. Human approval gates as first-class DAG nodes — 4×4×5 = 80 (already planned, make it novel)
+### 5. Human approval gates as first-class DAG nodes — 4×4×5 = 80 (simulation landed 2026-11-05)
 Make a gate a DAG node of type `approval` assigned to a real Jira user. Approvals happen **in Jira natively** (transition the gate child issue, or react in the panel) and are **risk-triggered**: the Router inserts gates automatically when blast radius > threshold or when a lesson says so. Downstream branches wait, and parallel branches continue.
 *Differentiation:* most agents are either fully autonomous or confirm every action (Rovo's own confirm card). Policy-driven gating that is selective and learned sits in between.
-*Forge:* reuse the `child-issue-updated` trigger. The watchdog must skip `awaiting-approval`. *Effort:* S (2 days). *Demo:* the run pauses at a yellow gate, the manager approves from the issue, and the rest of the graph lights up.
+*Forge:* reuse the `child-issue-updated` trigger. The watchdog must skip a gate. *Effort:* S (2 days). *Demo:* the run pauses at a yellow gate, the manager approves from the issue, and the rest of the graph lights up.
+*Simulation, 2026-11-05:* the gate is a `waiting` step. `plan-split` inserts it from `previewBlastRadius` (`gate.insert` / `gate.fits`, threshold 5) or from an accepted lesson that says the step needs a person. A sibling with no edge keeps running. `approveGate` releases dependents. The watchdog does not retry the gate. Transitioning the gate's child issue is still the 2026-11-15 trigger. It is not wired, and the lead loop does not insert a gate yet.
 
 ### 6. Cost/latency budget + critical-path ETA — 3×4×4 = 48
 Each run gets a budget (max steps, max LLM calls/tokens, wall-clock). The DAG panel shows the **critical path** and a live ETA, and the planner re-plans (merging cheap steps) when over budget.

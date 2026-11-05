@@ -180,6 +180,26 @@ export function buildBrief({ skill, step, run }) {
 export function briefForStep(step, run) {
   // Always rebuild. A waiting step receives `dependencyContext` only when
   // it is released, which is after plan-split stored the first brief.
+  // An approval gate has no skill pack and no tools. The person is the
+  // thing that finishes it. `prepareStepDraft` leaves the step unchanged
+  // when there is no pack, and `startRun` stores this brief.
+  if (step?.workerType === 'approval') {
+    return {
+      skill: undefined,
+      brief: {
+        objective: `Wait for a person to approve "${typeof step.title === 'string' ? step.title : 'this step'}".`,
+        allowedTools: [],
+        doneWhen: 'A person approves this gate. The step worker does not complete it.',
+        budget: {
+          maxToolCalls: 0,
+          maxOutputBytes: 2048,
+          maxRepairAttempts: 1,
+        },
+        dependsOn: stepDependsOn(step),
+      },
+      pack: null,
+    };
+  }
   const pack = tryLoadSkill(step.skill || step.workerType);
   if (!pack) {
     return { skill: undefined, brief: fallbackBrief(step, run), pack: null };

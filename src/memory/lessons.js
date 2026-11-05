@@ -18,6 +18,12 @@
  * least one vote, then cites its id. Other memories fill what is left of the
  * 1.5 KB recall budget.
  *
+ * A lesson whose text says the step needs a person is a different patch.
+ * It appends one `approval` step and points that one step at the gate.
+ * It does not prepend `check-deps`, and it does not make the sibling steps
+ * wait. The phrases are {@link PERSON_GATE_PATTERN}. A failure lesson such
+ * as "missing access to billing-api" does not match, so that path is unchanged.
+ *
  * Float fields (`validUntil`, `createdAt`, confidence) are never used as KVS
  * query conditions. The project index is loaded and filtered here.
  *
@@ -285,6 +291,7 @@ export function toLessonView(memory, byId, now) {
     goal: body.goal || '',
     kind: body.kind || 'lesson',
     outcome: lessonOutcome(body),
+    workerType: typeof body.workerType === 'string' ? body.workerType : '',
     dedupeKey: body.dedupeKey,
     sourceIssue: memory.sourceIssue,
     runId: memory.runId,
@@ -915,6 +922,186 @@ function appendCitation(input, citation) {
 }
 
 /**
+ * Phrases that mean a person has to approve one step. Matched on the
+ * lesson summary, cause, goal, and worker type. Failure lessons the
+ * planner already writes ("missing access to billing-api") do not contain
+ * these, so they still prepend `check-deps`.
+ *
+ * @constant {RegExp}
+ */
+export const PERSON_GATE_PATTERN = /needs a person|needs approval|human approval|ask a person/i;
+
+/**
+ * True when an accepted lesson is a "ask a person" policy.
+ *
+ * @param {{summary?: string, cause?: string, goal?: string, text?: string, workerType?: string}|null|undefined} lesson
+ * @returns {boolean}
+ */
+export function lessonAsksForPerson(lesson) {
+  if (!lesson || typeof lesson !== 'object') {
+    return false;
+  }
+  const blob = [lesson.summary, lesson.text, lesson.cause, lesson.goal, lesson.workerType]
+    .filter((part) => typeof part === 'string' && part.length > 0)
+    .join('\n');
+  return PERSON_GATE_PATTERN.test(blob);
+}
+
+/**
+ * Worker types a person-lesson may name. Longer names are listed first so
+ * a search for the earliest mention cannot clip `check-deps` into `deps`.
+ *
+ * @constant {ReadonlyArray<string>}
+ */
+const PERSON_GATE_WORKERS = Object.freeze([
+  'draft-spec',
+  'check-deps',
+  'risk-review',
+  'test-plan',
+  'research',
+]);
+
+/**
+ * Which step the person has to approve. An explicit `workerType` on the
+ * lesson wins. Otherwise the earliest worker name in the prose wins. If
+ * the lesson does not name one, the first step that is not itself a gate
+ * is the target, and the siblings stay free of the new edge.
+ *
+ * @param {object[]} steps
+ * @param {object} lesson
+ * @returns {number} Array index, or -1 when there is nothing to gate.
+ */
+function personGateTarget(steps, lesson) {
+  const named = typeof lesson.workerType === 'string' ? lesson.workerType.trim() : '';
+  if (named && named !== 'approval' && named !== 'summarize') {
+    const found = steps.findIndex((step) => step.workerType === named);
+    if (found >= 0) {
+      return found;
+    }
+  }
+  const blob = `${lesson.cause || ''}\n${lesson.summary || ''}`.toLowerCase();
+  let best = -1;
+  let bestAt = Number.POSITIVE_INFINITY;
+  for (const type of PERSON_GATE_WORKERS) {
+    const at = blob.indexOf(type);
+    if (at < 0 || at >= bestAt) {
+      continue;
+    }
+    const found = steps.findIndex((step) => step.workerType === type);
+    if (found >= 0) {
+      best = found;
+      bestAt = at;
+    }
+  }
+  if (best >= 0) {
+    return best;
+  }
+  return steps.findIndex(
+    (step) => step.workerType !== 'approval' && step.workerType !== 'summarize',
+  );
+}
+
+/**
+ * @param {object} lesson
+ * @param {string} how
+ * @param {string} citation
+ * @returns {object}
+ */
+function appliedLessonRecord(lesson, how, citation) {
+  return {
+    lessonId: lesson.lessonId,
+    memId: lesson.lessonId,
+    kind: 'lesson',
+    memType: 'lesson',
+    text: lesson.summary,
+    how,
+    citation,
+    confidence: lesson.confidence,
+    scope: lesson.scope,
+    tier: lesson.tier,
+  };
+}
+
+/**
+ * Append one approval gate and point a single step at it.
+ *
+ * The new step goes at the end. Existing indexes do not move, which is the
+ * same rule as `gateInsertion` in the blast-radius preview. A plan that is
+ * already at `maxSteps` is not grown: the citation is written onto the
+ * target step and no gate is added.
+ *
+ * @param {object[]} steps
+ * @param {object} lesson
+ * @param {{epicKey: string, maxSteps: number, prepended: boolean}} ctx
+ * @returns {{steps: object[], prepended: boolean, applied: object}|null}
+ */
+function applyPersonGate(steps, lesson, ctx) {
+  const targetIndex = personGateTarget(steps, lesson);
+  if (targetIndex < 0) {
+    return null;
+  }
+  const target = steps[targetIndex];
+  const cause = lesson.cause || lesson.summary;
+  const how = `${outcomeClause(cause, lessonOutcome(lesson))}, so a person must approve "${clipText(target.title, 80)}" before that step starts`;
+  const citation = lessonCitation(lesson, how);
+  const applied = appliedLessonRecord(lesson, how, citation);
+  const existing = steps.findIndex((step) => step.workerType === 'approval');
+
+  if (existing === -1 && steps.length >= ctx.maxSteps) {
+    const capped = steps.slice();
+    capped[targetIndex] = {
+      ...target,
+      input: appendCitation(target.input, { lessonId: lesson.lessonId, citation }),
+    };
+    return { steps: capped, prepended: ctx.prepended, applied };
+  }
+
+  let next = steps;
+  let gateIdx = existing;
+  if (existing === -1) {
+    gateIdx = steps.length;
+    next = steps.concat([{
+      title: `Approve: ${clipText(target.title, 72)}`,
+      workerType: 'approval',
+      dependsOn: [],
+      input: {
+        reason: citation,
+        lessonId: lesson.lessonId,
+        citation,
+        targetIdx: targetIndex,
+      },
+    }]);
+  } else if (depsOf(steps[existing]).includes(targetIndex)) {
+    // The gate already waits on the target. Pointing the target back at
+    // the gate would be a cycle, which `plan-split` rejects. Cite only.
+    const cited = steps.slice();
+    cited[targetIndex] = {
+      ...target,
+      input: appendCitation(target.input, { lessonId: lesson.lessonId, citation }),
+    };
+    return { steps: cited, prepended: ctx.prepended, applied };
+  }
+
+  const patched = next.map((step, index) => {
+    if (index !== targetIndex) {
+      return step;
+    }
+    return withDeps(step, [...depsOf(step), gateIdx]);
+  });
+  if (existing !== -1) {
+    const gate = patched[existing];
+    patched[existing] = {
+      ...gate,
+      input: appendCitation(gate.input, { lessonId: lesson.lessonId, citation }),
+    };
+  }
+  // `prepended` stays as it was. A later failure lesson can still move a
+  // check-deps step to the front. That shift rewrites indexes, including
+  // the new gate index, inside `prependCheck`.
+  return { steps: patched, prepended: ctx.prepended, applied };
+}
+
+/**
  * @param {object[]} steps
  * @param {object} lesson
  * @param {{epicKey: string, maxSteps: number, prepended: boolean}} ctx
@@ -923,6 +1110,9 @@ function appendCitation(input, citation) {
 function applyOneLesson(steps, lesson, ctx) {
   if (!lesson.scope) {
     return null;
+  }
+  if (lessonAsksForPerson(lesson)) {
+    return applyPersonGate(cloneSteps(steps), lesson, ctx);
   }
   const cause = lesson.cause || lesson.summary;
   let next = cloneSteps(steps);

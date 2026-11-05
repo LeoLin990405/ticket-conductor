@@ -26,6 +26,7 @@
  * @module watchdog/watchdog
  */
 
+import { isApprovalGate } from '../run/approval.js';
 import { recordEvent } from '../recorder/log.js';
 import { buildPartialReplan, STALL_REPLAN_THRESHOLD } from '../recorder/replan.js';
 import { STUCK_QUEUED_MS } from '../store/index.js';
@@ -667,6 +668,27 @@ export function createWatchdog(dependencies) {
         stepId: step.stepId,
         runId: step.runId,
         reason: 'no-longer-stuck',
+      };
+    }
+    // A gate is waiting on a person, not on the queue. Retrying it would
+    // burn the three attempts and block the run. Steps that depend on the
+    // gate are `waiting`, which `findStuckSteps` does not return. This
+    // branch is the backstop for a gate that was left `queued` or `running`.
+    // Parking it back to `waiting` stops the next pass from seeing it.
+    // The attempt counter is not advanced, and nothing is pushed.
+    if (isApprovalGate(step)) {
+      if (step.status === 'queued' || step.status === 'running') {
+        await store.updateStep(
+          step.stepId,
+          { status: 'waiting' },
+          { expectedStatus: step.status },
+        );
+      }
+      return {
+        status: 'skipped',
+        stepId: step.stepId,
+        runId: step.runId,
+        reason: 'approval-gate',
       };
     }
     // The lead asked a person. A queued row in that run is waiting on the

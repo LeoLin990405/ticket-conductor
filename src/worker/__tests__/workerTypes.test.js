@@ -250,8 +250,9 @@ test('summarize does not defer a comment when the automatic step has no child is
   assert.match(result.output.summary, /no completed steps/);
 });
 
-test('the registry exposes the four built-ins and supports temporary types', () => {
+test('the registry exposes the built-in workers and supports temporary types', () => {
   assert.deepEqual(listWorkerTypes(), [
+    'approval',
     'check-deps',
     'draft-spec',
     'research',

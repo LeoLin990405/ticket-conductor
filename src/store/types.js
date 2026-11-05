@@ -138,9 +138,11 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
 /**
  * Step lifecycle. `queued -> running -> done`, with `failed`/`blocked` for
  * terminal errors. `waiting` means the step is held until every `dependsOn`
- * step is `done`; the watchdog does not scan `waiting` (it only queries
- * `queued` and `running`). The watchdog may retry a running step up to 3
- * attempts.
+ * step is `done`. An `approval` gate is also stored as `waiting` until
+ * `approveGate` reports it `done`, even when its own `dependsOn` is empty.
+ * The watchdog does not scan `waiting` (it only queries `queued` and
+ * `running`) and it does not retry a gate that was left `queued` or
+ * `running`. The watchdog may retry a running step up to 3 attempts.
  *
  * @typedef {'queued'|'waiting'|'running'|'done'|'failed'|'blocked'} StepStatus
  */
