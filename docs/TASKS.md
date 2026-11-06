@@ -265,7 +265,7 @@ Unknown skill is rejected. A schema violation is repaired once, then the step is
 
 - Merge module snippets from WP1/WP5/WP8 into manifest.yml per DESIGN.md §4 (agent `conductor-router`, actions, consumers `step-worker`/`effect-applier` with `timeoutSeconds: 900`, scheduledTrigger `watchdog`, trigger `child-issue-updated`, issuePanel, entities, scopes). Keep app id unchanged; keep or retire hello actions.
 - `src/index.js`: export all handlers.
-- `src/triggers/childIssueUpdated.js`: on child issue Done/commented -> `reportStep`.
+- `src/triggers/childIssueUpdated.js`: on child issue Done/commented -> `reportStep`. A Done-like transition of an approval gate's child calls `approveGate` (actor, note, `generator: 'human'`) instead of a bare done. Already-done is idempotent. A non-approval child keeps the bare done report.
 - CI workflow: `npm ci`, `npm test`, `forge lint` (lint may need FORGE creds — skip if not available, never store secrets in repo; use GitHub secrets only if coordinator adds them).
 - Owns final `forge deploy -e development` only after coordinator approval.
 
@@ -389,7 +389,9 @@ applyBlastGate({run, steps, planCard}) -> {steps, inserted, reason}
 
 approveGate(stepId, {actor, note}?, overrides?) -> {step, run, approved, duplicate}
 // Reports the gate done via reportStep. A second call is duplicate: true.
-// Not a Jira write. The child-issue transition trigger is not wired yet.
+// Not a Jira write. childIssueUpdated calls this when the gate's child
+// transitions to a Done-like status. The output is gateApprovalOutput:
+// {approved: true, actor, note, generator: 'human'}.
 
 lessonAsksForPerson(lesson) -> boolean
 // True for "needs a person", "needs approval", "human approval", "ask a person".

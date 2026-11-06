@@ -42,6 +42,7 @@ import { resetStore, setStore, createForgeStore } from '../../src/store/index.js
 import { resetLlmCache } from '../../src/worker/llm.js';
 import { resetWorkerTypes, stepWorkerHandler } from '../../src/worker/index.js';
 import { resetSkillModel } from '../../src/skills/index.js';
+import { childIssueUpdated } from '../../src/triggers/childIssueUpdated.js';
 import { createWatchdog } from '../../src/watchdog/index.js';
 
 import {
@@ -98,9 +99,23 @@ export async function createWorld(options = {}) {
   const clock = createClock();
   const bus = createQueueBus(clock);
   const sdk = createSimulationKvs();
+  // The Jira fake is built before `runtime` exists. The callback reads this
+  // holder, which is assigned once the runtime bag is ready. A transition
+  // cannot happen before `createWorld` returns, so the holder is set.
+  /** @type {object|null} */
+  let runtimeRef = null;
   const jira = createFakeJira({
     issues: seedJiraIssues(seed, { poison: options.poison }),
     failSearch: options.failSearch,
+    onIssueUpdated: (event) => {
+      if (!runtimeRef) {
+        return undefined;
+      }
+      // Same function the manifest names. `leadDependencies` is the
+      // in-memory queue and store, so a gate approval releases the next
+      // step onto this world's bus.
+      return childIssueUpdated(event, { leadDependencies: runtimeRef });
+    },
   });
   const confluence = createFakeConfluence({ pages: [...DEMO_PAGES] });
   const llm = options.llm
@@ -156,6 +171,7 @@ export async function createWorld(options = {}) {
     env,
     allowLeadLlm: true,
   };
+  runtimeRef = runtime;
 
   const watchdog = createWatchdog({
     store,
@@ -262,6 +278,58 @@ export async function createWorld(options = {}) {
         }
       }
       return stepResults;
+    },
+    /**
+     * Move an issue the way a person would, through the fake transition
+     * endpoint. The fake then runs `childIssueUpdated`. `actor` is the
+     * account id copied onto that product event.
+     *
+     * The board only has To Do (11), In Progress (21), and Done (31).
+     *
+     * @param {string} issueKey
+     * @param {string} toStatusName
+     * @param {{actor?: string}} [transitionOptions]
+     * @returns {Promise<{ok: boolean, status: number, trigger: object|null}>}
+     */
+    async transitionIssue(issueKey, toStatusName, transitionOptions = {}) {
+      const wanted = String(toStatusName ?? '').trim().toLowerCase();
+      const transitionId = wanted === 'done'
+        ? '31'
+        : wanted === 'to do'
+          ? '11'
+          : wanted === 'in progress'
+            ? '21'
+            : '';
+      if (!transitionId) {
+        throw new Error(
+          `simulation board has no transition to "${toStatusName}" (To Do, In Progress, Done)`,
+        );
+      }
+      const headers = {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      };
+      if (typeof transitionOptions.actor === 'string' && transitionOptions.actor.length > 0) {
+        headers['x-atlassian-account-id'] = transitionOptions.actor;
+      }
+      const eventsBefore = jira.productEvents.length;
+      const response = await jira.requestJira(
+        `/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ transition: { id: transitionId } }),
+        },
+      );
+      // A 404 does not deliver a product event. Do not report an older one.
+      const delivered = jira.productEvents.length > eventsBefore
+        ? jira.productEvents.at(-1)
+        : null;
+      return {
+        ok: response.ok === true,
+        status: response.status,
+        trigger: delivered && typeof delivered.result === 'object' ? delivered.result : null,
+      };
     },
     async close() {
       resetWorkerTypes();
