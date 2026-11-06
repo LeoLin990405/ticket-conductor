@@ -57,7 +57,7 @@ prompt text ships as a Forge resource rather than as code.
 
 | Entity | Key | Attributes (role) | Indexes |
 |---|---|---|---|
-| `run` | `runId` | `epicKey`, `projectKey`, `goal`, `status`, `createdBy`, `createdAt`, `updatedAt`, `summary`, `summarizeQueued`, `forkedFromRunId`, `forkedFromStepIdx`, `forkSeq`, `reviewedThroughWave`, `ledger` | `by-epic`, `by-status` |
+| `run` | `runId` | `epicKey`, `projectKey`, `goal`, `status`, `createdBy`, `createdAt`, `updatedAt`, `summary`, `summarizeQueued`, `forkedFromRunId`, `forkedFromStepIdx`, `forkSeq`, `reviewedThroughWave`, `ledger`, `budget` | `by-epic`, `by-status` |
 | `step` | `stepId` | `runId`, `idx`, `title`, `workerType`, `input`, `childIssueKey`, `status`, `attempt`, `deadlineAt`, `createdAt`, `output`, `error`, `dependsOn`, `dependencyContext`, `stallCount`, `skill`, `brief`, `wave` | `by-run`, `by-status-deadline`, `by-status-created`, `by-child-issue` |
 | `effect` | `requestKey` | `runId`, `stepId`, `kind`, `payload`, `status`, `tries`, `result`, `appliedAt`, `updatedAt` | `by-status`, `by-run` |
 | `memory` | `memId` | `projectKey`, `scope`, `memType`, `text`, `sourceIssue`, `runId`, `validUntil`, `supersededBy`, `createdAt` | `by-project` |

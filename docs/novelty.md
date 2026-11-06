@@ -57,6 +57,7 @@ Make a gate a DAG node of type `approval` assigned to a real Jira user. Approval
 ### 6. Cost/latency budget + critical-path ETA — 3×4×4 = 48
 Each run gets a budget (max steps, max LLM calls/tokens, wall-clock). The DAG panel shows the **critical path** and a live ETA, and the planner re-plans (merging cheap steps) when over budget.
 *Differentiation:* observability-for-agents is rare in Jira apps. It pairs with the timeline. *Forge:* computed from step durations and WP10 edges. *Effort:* S–M. *Demo:* a "Budget 70% used, ETA 2m" badge plus a highlighted critical path.
+*Simulation, 2026-11-06:* the run stores `budget` (`maxSteps` 8, `maxModelCalls` 28, `wallClockMs` 8 × 12 min, plus `usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). The simulator clock is the elapsed time. A disabled model does not count. Going over a cap does not change the run. The critical path, the ETA, and the merge are still the 2026-11-17 slice. The panel badge is still 2026-11-28.
 
 ### 7. Chaos button / self-healing proof mode — 3×5×5 = 75
 A dev/demo-only "Inject fault" control: kill a worker, duplicate an effect, or make a Jira 429. The panel visibly shows dedupe (`requestKey` hit) and watchdog recovery with counters ("3 faults injected, 3 healed, 0 duplicate writes").

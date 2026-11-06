@@ -162,7 +162,7 @@ recordDecision({epicKey, text, type}) -> {memId}                // delegates to 
 ```
 Input validation (max 8 steps, allowed workerTypes from WP3 registry). Action input schemas delivered as `src/actions/actions.manifest.yml` for WP9.
 
-Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. `blastRadius` is the recomputed preview card (`previewBlastRadius`). It is not stored and it is not a Jira write. `dispatch-run` includes it only when the run was still `planning`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt}` and each step includes `workerType`, `dependsOn`, and `childIssueKey` (`null` until the child exists). `plan-split` also returns `dependsOn` on each step. `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
+Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. `blastRadius` is the recomputed preview card (`previewBlastRadius`). It is not stored and it is not a Jira write. `dispatch-run` includes it only when the run was still `planning`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt, reviewedThroughWave, leadAction, budget}` and each step includes `workerType`, `dependsOn`, and `childIssueKey` (`null` until the child exists). `budget` is the run cap and the measured usage (`maxSteps`, `maxModelCalls`, `wallClockMs`, `usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). It is not a critical-path ETA. `plan-split` also returns `dependsOn` on each step. `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
 
 ### Acceptance criteria
 
@@ -401,3 +401,35 @@ lessonAsksForPerson(lesson) -> boolean
 ```
 
 `startRun` creates the gate's child (`createIssue`, discriminator `child-issue`) and stores the gate as `waiting`. It does not push `step-queue`. `releaseWaitingSteps` does not release a gate. The watchdog does not retry one.
+
+## Run budget (novelty #6, first slice)
+
+No new entity, scope, or queue. `run.budget` is one `any` attribute. Do not remove it once deployed. The 2026-11-17 critical path, ETA, and merge-when-over-budget are not this slice.
+
+```js
+initialRunBudget(now) -> Budget
+// maxSteps: 8 work steps. Summarize is not counted.
+// maxModelCalls: 8 steps × 3 attempts + 3 lead waves + 1 summarize.
+// wallClockMs: 8 × 12 minutes. Not an ETA.
+// usedSteps, usedModelCalls, usedTokens, elapsedMs, and startedAt start at 0
+// except startedAt, which is `now` (the simulator clock in tests).
+
+applyRunBudget(budget, {steps, calls, tokens, now, startedAt}) -> Budget
+// Adds the deltas and sets elapsedMs from the clock. Does not change status.
+
+commitRunBudget(store, runId, {calls, tokens}, now) -> Run|null
+// One update when a chat actually ran. Disabled and unavailable calls add
+// nothing, so CONDUCTOR_LLM=off does not write.
+
+readRunBudget(budget, startedAt) -> Budget
+// What get-run-status and the panel read. Caps come from the constants.
+
+isWithinRunBudget(budget) -> boolean
+// Read-only. Over budget does not block the run and does not re-plan.
+```
+
+`createRun` stores the initial budget. `createSteps` adds one `usedSteps` per new work step in that batch (approval gates count, summarize does not) and skips the write when the batch adds none. `startRun` refreshes `elapsedMs` on the planning→running write. A step worker keeps an in-memory meter and `reportStep` flushes it once under the run lock. The lead flushes its own meter after the wave claim, still under that lock. `usedTokens` sums `usage.total_tokens`, or `input_tokens` plus `output_tokens`, from those chats. There is no run-level token cap; per-call `max_completion_tokens` is unchanged.
+
+### Acceptance criteria
+
+`npm test` covers: a new run stores the caps and zero usage; summarize does not increment `usedSteps`; a disabled model does not count; a chat that returns usage or throws does; usage past `maxModelCalls` stays on the run and leaves `status` alone. Scenario `run-budget` plans two steps, advances the simulator clock, dispatches, and drains with the scripted model on. It asserts the stored budget, `usedModelCalls` equal to the fake's chat count, token usage, elapsed wall-clock, and that the run stayed inside the caps. No production deploy.

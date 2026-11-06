@@ -63,6 +63,11 @@ app:
           # Do not remove this attribute once it is deployed.
           ledger:
             type: any
+          # Novelty #6. Caps and measured usage the panel reads later.
+          # One any value. Do not remove this attribute once it is deployed.
+          # Critical-path ETA is not stored here.
+          budget:
+            type: any
         indexes:
           - name: by-epic
             partition:

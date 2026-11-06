@@ -64,7 +64,17 @@ Success:
     "status": "running",
     "summary": null,
     "createdAt": 1700000000000,
-    "updatedAt": 1700000001000
+    "updatedAt": 1700000001000,
+    "budget": {
+      "maxSteps": 8,
+      "maxModelCalls": 28,
+      "wallClockMs": 5760000,
+      "usedSteps": 0,
+      "usedModelCalls": 0,
+      "usedTokens": 0,
+      "elapsedMs": 0,
+      "startedAt": 1700000000000
+    }
   },
   "steps": [
     {
@@ -80,7 +90,7 @@ Success:
 }
 ```
 
-`run` is null and `steps` is empty when the Epic has no run. `status` on a run is `planning`, `running`, `blocked`, `done`, or `failed`.
+`run` is null and `steps` is empty when the Epic has no run. `status` on a run is `planning`, `running`, `blocked`, `done`, `failed`, or `awaiting-review`. `budget` is the cap (`maxSteps`, `maxModelCalls`, `wallClockMs`) and the measured usage (`usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). It is not a critical-path ETA. `usedTokens` counts provider usage from chats that ran. A disabled model leaves the call and token counters at 0.
 
 ## recall-memory
 

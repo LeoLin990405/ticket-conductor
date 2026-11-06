@@ -50,6 +50,7 @@ import { maybeReviewWave } from './leadLoop.js';
 import { workSteps } from './digest.js';
 import { planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
 import { isApprovalGate } from './approval.js';
+import { applyRunBudget, commitRunBudget } from './budget.js';
 
 /**
  * Statuses after which a run must not change again in WP3.
@@ -371,8 +372,14 @@ export async function startRun(runId, overrides) {
       steps,
       planCard: planCardFromSteps(steps),
     });
+    // Refresh elapsed on the write this transition already does. The
+    // simulator clock is `dependencies.now`. No second KVS write.
     const runningRun = await patchRun(dependencies.store, runId, {
       status: 'running',
+      budget: applyRunBudget(run.budget, {
+        now: dependencies.now(),
+        startedAt: run.createdAt,
+      }),
     });
 
     // Wave 1 is the plan itself. The event is written once: a second
@@ -537,6 +544,9 @@ async function pushStep(dependencies, runId, step) {
  */
 export async function reportStep(stepId, report, overrides) {
   const dependencies = resolveDependencies(overrides);
+  // The worker's in-memory chat counter. `resolveDependencies` drops unknown
+  // fields, so read it from the raw overrides. Empty when the model is off.
+  const modelMeter = overrides?.modelMeter;
   if (typeof stepId !== 'string' || stepId.length === 0) {
     throw new StoreValidationError('reportStep stepId is required');
   }
@@ -556,6 +566,21 @@ export async function reportStep(stepId, report, overrides) {
 
   const initialStatus = initialStep.status;
   const outcome = await withLock(`run:${initialStep.runId}`, async () => {
+    // Flush the worker's chats before any status write. The run lock
+    // serialises parallel steps, so two meters cannot overwrite each other.
+    // A zero meter (model off, or no chat) does not write.
+    const calls = Number.isInteger(modelMeter?.calls) ? modelMeter.calls : 0;
+    const tokens = Number.isInteger(modelMeter?.tokens) ? modelMeter.tokens : 0;
+    if (calls > 0 || tokens > 0) {
+      await commitRunBudget(
+        dependencies.store,
+        initialStep.runId,
+        modelMeter,
+        dependencies.now(),
+      );
+      modelMeter.calls = 0;
+      modelMeter.tokens = 0;
+    }
     const step = await dependencies.store.getStep(stepId);
     if (!step) {
       throw new NotFoundError('step', stepId);

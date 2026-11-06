@@ -235,7 +235,7 @@ function normalizeEffect(effect, index) {
  * @param {unknown} error
  * @returns {Promise<object>}
  */
-async function failStep(dependencies, step, error) {
+async function failStep(dependencies, step, error, modelMeter) {
   const serialized = serializeError(error);
   // Skill-contract failures (unknown schema after the one repair, a tool
   // outside the brief, a blown tool budget) block the step. A thrown worker
@@ -245,7 +245,7 @@ async function failStep(dependencies, step, error) {
   const result = await reportStep(
     step.stepId,
     { status, error: serialized },
-    dependencies,
+    { ...dependencies, modelMeter },
   );
   return {
     status,
@@ -419,6 +419,9 @@ export async function stepWorkerHandler(event, overrides) {
     // Tests pass a mock `llm` or a `confluence.search` stub here.
     // Replay passes `llm: { disabled: true }` so this consumer is not used
     // for a dry-run and the model is not called.
+    // In-memory chat counter for this attempt. `reportStep` flushes it once
+    // under the run lock. It is not the step brief's tool budget.
+    const modelMeter = { calls: 0, tokens: 0 };
     const ctx = {
       run: await dependencies.store.getRun(claimedStep.runId),
       store: dependencies.store,
@@ -431,6 +434,7 @@ export async function stepWorkerHandler(event, overrides) {
       llm: overrides?.llm,
       confluence: overrides?.confluence,
       useForgeRetrieval: overrides?.useForgeRetrieval,
+      modelMeter,
     };
     if (!ctx.run) {
       return failStep(
@@ -476,7 +480,7 @@ export async function stepWorkerHandler(event, overrides) {
         `WP3 worker "${claimedStep.workerType}" failed for step ${step.stepId}`,
         error,
       );
-      return failStep(dependencies, claimedStep, error);
+      return failStep(dependencies, claimedStep, error, modelMeter);
     }
 
     const output = result?.output;
@@ -552,7 +556,7 @@ export async function stepWorkerHandler(event, overrides) {
             `WP3 could not write back memory for ${claimedStep.runId}`,
             error,
           );
-          return failStep(dependencies, claimedStep, error);
+          return failStep(dependencies, claimedStep, error, modelMeter);
         }
       }
 
@@ -564,6 +568,7 @@ export async function stepWorkerHandler(event, overrides) {
           // The same client the worker just used, when a test or the runtime
           // passed one. The lead falls back to rules when this is missing.
           llm: overrides?.llm ?? dependencies.llm,
+          modelMeter,
         },
       );
       return {
@@ -578,7 +583,7 @@ export async function stepWorkerHandler(event, overrides) {
         `WP3 could not finish step ${claimedStep.stepId}`,
         error,
       );
-      return failStep(dependencies, claimedStep, error);
+      return failStep(dependencies, claimedStep, error, modelMeter);
     }
   });
 }

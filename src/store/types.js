@@ -197,6 +197,10 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  *   first wave is reviewed. Do not remove this attribute once it is deployed.
  * @property {object} [ledger] Wave digests and the last lead decision. One
  *   `any` value. Digests are about 1 KB each.
+ * @property {object} [budget] Run caps and measured usage (novelty #6).
+ *   One `any` value: `maxSteps`, `maxModelCalls`, `wallClockMs`, `usedSteps`,
+ *   `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`. Do not remove
+ *   this attribute once it is deployed. It is not a critical-path ETA.
  */
 
 /**

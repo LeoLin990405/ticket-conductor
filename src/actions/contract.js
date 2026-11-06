@@ -23,6 +23,8 @@
  * @module actions/contract
  */
 
+import { readRunBudget } from '../run/budget.js';
+
 /** CLI 14.2.0 `action.description` maxLength. @constant {number} */
 export const ACTION_DESCRIPTION_MAX = 255;
 
@@ -155,5 +157,8 @@ export function publicRun(run) {
       ? run.reviewedThroughWave
       : 0,
     leadAction: run.ledger?.lastDecision?.action || null,
+    // Caps and measured usage. The panel reads the same object off the
+    // stored run. No critical path and no ETA in this slice.
+    budget: readRunBudget(run.budget, run.createdAt),
   };
 }
