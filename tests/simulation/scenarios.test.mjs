@@ -1789,6 +1789,118 @@ testSerial('an approval gate holds its dependents while a sibling finishes', asy
   }
 });
 
+testSerial('transitioning the gate child approves it and starts the downstream step', async () => {
+  const world = await createWorld();
+  try {
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Approve the refund spec', workerType: 'approval', input: 'a person signs off', dependsOn: [] },
+        { title: 'Draft the refund spec', workerType: 'draft-spec', input: 'idempotent on the payment id', dependsOn: [0] },
+      ],
+    });
+    assert.equal(planned.ok, true, planned.error);
+    assert.equal(planned.steps.length, 2);
+    assert.equal(planned.steps[0].workerType, 'approval');
+    assert.deepEqual(planned.steps[1].dependsOn, [0]);
+    assert.equal(planned.blastRadius.gate.insert, false);
+
+    await world.invoke('dispatch-run', { runId: planned.runId });
+    await world.drain();
+
+    const mid = await world.store.listSteps(planned.runId);
+    const gate = mid.find((step) => step.workerType === 'approval');
+    const draft = mid.find((step) => step.workerType === 'draft-spec');
+    assert.equal(gate.status, 'waiting');
+    assert.equal(gate.attempt, 0);
+    assert.equal(draft.status, 'waiting');
+    assert.equal(draft.attempt, 0);
+    assert.equal((await world.store.getRun(planned.runId)).status, 'running');
+    assert.equal(typeof gate.childIssueKey, 'string');
+    assert.equal(
+      world.jira.mutationsOf('comment').filter((comment) => comment.issueKey === gate.childIssueKey).length,
+      0,
+    );
+    assert.equal(world.jira.mutationsOf('transition').length, 0);
+    assert.equal(world.bus.ready('step-queue'), 0);
+
+    // Both rows are waiting, which findStuckSteps does not return. A gate
+    // that is waiting on a person must not burn an attempt.
+    world.clock.advance(STEP_DEADLINE_MS + STUCK_QUEUED_MS);
+    const pass = await world.watchdog.run();
+    assert.equal(pass.scannedSteps, 0);
+    assert.equal(pass.retriedSteps.length, 0);
+    assert.equal(pass.failedSteps.length, 0);
+    const held = await world.store.listSteps(planned.runId);
+    assert.equal(held.find((step) => step.stepId === gate.stepId).status, 'waiting');
+    assert.equal(held.find((step) => step.stepId === gate.stepId).attempt, 0);
+    assert.equal(held.find((step) => step.stepId === draft.stepId).status, 'waiting');
+    assert.equal(held.find((step) => step.stepId === draft.stepId).attempt, 0);
+    const beforeEvents = await world.store.listEventsByRun(planned.runId);
+    assert.equal(beforeEvents.some((event) => event.kind === 'step.retried'), false);
+
+    const triggersBefore = world.jira.productEvents.length;
+    const approved = await world.transitionIssue(gate.childIssueKey, 'Done', {
+      actor: 'manager-1',
+    });
+    assert.equal(approved.ok, true);
+    assert.equal(approved.trigger?.status, 'reported');
+    assert.equal(approved.trigger?.approved, true);
+    assert.equal(approved.trigger?.duplicate, false);
+    assert.equal(world.jira.productEvents.length, triggersBefore + 1);
+    assert.equal(world.jira.issues.get(gate.childIssueKey).fields.status.name, 'Done');
+    assert.equal(world.jira.mutationsOf('transition').length, 1);
+
+    const doneGate = await world.store.getStep(gate.stepId);
+    assert.equal(doneGate.status, 'done');
+    assert.equal(doneGate.attempt, 0);
+    assert.equal(doneGate.output.approved, true);
+    assert.equal(doneGate.output.actor, 'manager-1');
+    assert.equal(doneGate.output.note, 'Transitioned to Done');
+    assert.equal(doneGate.output.generator, 'human');
+    const queuedDraft = await world.store.getStep(draft.stepId);
+    assert.equal(queuedDraft.status, 'queued');
+    assert.equal(queuedDraft.attempt, 0);
+    const queued = world.bus.peek('step-queue').map((event) => event.body.stepId);
+    assert.deepEqual(queued, [draft.stepId]);
+
+    // A second delivery of the same transition must not queue the draft again.
+    const again = await world.transitionIssue(gate.childIssueKey, 'Done', {
+      actor: 'someone-else',
+    });
+    assert.equal(again.ok, true);
+    assert.equal(again.trigger?.duplicate, true);
+    assert.equal(again.trigger?.approved, true);
+    assert.deepEqual(
+      world.bus.peek('step-queue').map((event) => event.body.stepId),
+      [draft.stepId],
+    );
+    const unchanged = await world.store.getStep(gate.stepId);
+    assert.equal(unchanged.output.actor, 'manager-1');
+    assert.equal(unchanged.output.generator, 'human');
+
+    await world.drain();
+    const finished = await world.store.getRun(planned.runId);
+    assert.equal(finished.status, 'done');
+    const steps = await world.store.listSteps(planned.runId);
+    const doneDraft = steps.find((step) => step.stepId === draft.stepId);
+    assert.equal(doneDraft.status, 'done');
+    assert.equal(doneDraft.attempt, 0);
+    assert.equal(doneDraft.dependencyContext.length, 1);
+    assert.equal(doneDraft.dependencyContext[0].workerType, 'approval');
+    assert.equal(doneDraft.dependencyContext[0].output.approved, true);
+    assert.equal(doneDraft.dependencyContext[0].output.actor, 'manager-1');
+    assert.equal(doneDraft.dependencyContext[0].output.generator, 'human');
+    const events = await world.store.listEventsByRun(planned.runId);
+    assert.equal(events.some((event) => event.kind === 'step.retried'), false);
+    assertWithinBudget(world.sdk, 'approval-trigger');
+  } finally {
+    await world.close();
+  }
+});
+
 testSerial('a plan over the blast threshold grows one approval gate', async () => {
   const world = await createWorld();
   try {

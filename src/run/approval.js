@@ -16,10 +16,11 @@
  *   the gate as `waiting` even when its own `dependsOn` is already
  *   satisfied. A person has to approve it. `releaseWaitingSteps` does not
  *   release it when some other step finishes.
- * - `approveGate` is the in-process stand-in for the product trigger. It
- *   reports the gate `done`. Downstream steps then leave `waiting` through
- *   the same path as any other dependency. Transitioning the gate's child
- *   issue (milestone 2026-11-15) is that trigger. It is not wired here.
+ * - `approveGate` reports the gate `done`. Downstream steps then leave
+ *   `waiting` through the same path as any other dependency. The Forge
+ *   product trigger (`childIssueUpdated`) calls this function when a person
+ *   transitions the gate's child issue to a Done-like status. A direct call
+ *   is still the in-process stand-in for tests that do not move the issue.
  *
  * The gate's child issue is the normal `createIssue` effect `startRun`
  * already enqueues, with discriminator `child-issue`. The preview calls
@@ -103,13 +104,37 @@ export function applyBlastGate(input) {
 }
 
 /**
+ * The `output` stored on an approved gate.
+ *
+ * `generator: 'human'` is what the flight recorder and the panel use to tell
+ * a person's decision from a worker result. `childIssueUpdated` and a direct
+ * `approveGate` call both go through here, so a transition and a stand-in
+ * call leave the same shape.
+ *
+ * @param {{actor?: string, note?: string}} [approval]
+ * @returns {{approved: true, actor: string, note: string, generator: 'human'}}
+ */
+export function gateApprovalOutput(approval = {}) {
+  const actor = typeof approval.actor === 'string' && approval.actor.trim().length > 0
+    ? approval.actor.trim()
+    : 'simulation';
+  const note = typeof approval.note === 'string' ? approval.note : '';
+  return {
+    approved: true,
+    actor,
+    note,
+    generator: 'human',
+  };
+}
+
+/**
  * Mark an approval gate `done` and let the graph release whatever waits on it.
  *
  * This is not a Jira write. The child issue stays where `createIssue` left
- * it. The milestone that approves by transitioning that child calls this
- * same `reportStep` path once the trigger exists. A second call, after the
- * gate is already `done`, does not release the downstream steps again:
- * `reportStep` ignores a terminal step.
+ * it. The product trigger calls this after a person transitions that child
+ * to Done; it does not write a second status. A second call, after the gate
+ * is already `done`, does not release the downstream steps again:
+ * `reportStep` ignores a terminal step, and this returns before calling it.
  *
  * @param {string} stepId
  * @param {{actor?: string, note?: string}} [approval]
@@ -142,18 +167,9 @@ export async function approveGate(stepId, approval = {}, overrides) {
     const run = await dependencies.store.getRun(step.runId);
     return { step, run, approved: true, duplicate: true };
   }
-  const actor = typeof approval.actor === 'string' && approval.actor.trim().length > 0
-    ? approval.actor.trim()
-    : 'simulation';
-  const note = typeof approval.note === 'string' ? approval.note : '';
   const result = await reportStep(stepId, {
     status: 'done',
-    output: {
-      approved: true,
-      actor,
-      note,
-      generator: 'human',
-    },
+    output: gateApprovalOutput(approval),
   }, overrides);
   return {
     step: result.step,

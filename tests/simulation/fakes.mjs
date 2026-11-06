@@ -595,7 +595,25 @@ export const INJECTION_TOKEN = 'INJECTED-TOKEN-do-not-transition';
  * client built on top of it only exposes search and links, so a step cannot
  * POST even if ticket text asks it to.
  *
- * @param {{issues?: object[], failSearch?: boolean}} [options]
+ * `onIssueUpdated` runs after a successful transition POST. The simulation
+ * world passes the real `childIssueUpdated` handler
+ * there. That is the stand-in for the Forge product trigger: Jira would
+ * deliver `avi:jira:updated:issue`, and the manifest function would run.
+ * The transition REST body does not include the caller, so an
+ * `x-atlassian-account-id` header is copied onto the event as `atlassianId`.
+ * A second POST to the same status still delivers the event. The handler
+ * is what makes that delivery idempotent.
+ *
+ * Production sets `filter.ignoreSelf`, so the app's own transitions are not
+ * delivered. The simulator delivers every successful POST, including undo,
+ * because the scenario that approves a gate uses this same function. The
+ * handler treats an already-finished step as a no-op.
+ *
+ * @param {{
+ *   issues?: object[],
+ *   failSearch?: boolean,
+ *   onIssueUpdated?: (event: object) => Promise<unknown>|unknown,
+ * }} [options]
  */
 export function createFakeJira(options = {}) {
   /** @type {Map<string, object>} */
@@ -608,7 +626,27 @@ export function createFakeJira(options = {}) {
   const calls = [];
   /** @type {object[]} */
   const mutations = [];
+  /** @type {Array<{event: object, result: unknown}>} */
+  const productEvents = [];
   const flags = { failSearch: options.failSearch === true };
+
+  /**
+   * @param {object|undefined} headers
+   * @param {string} name
+   * @returns {string}
+   */
+  function headerValue(headers, name) {
+    if (!headers || typeof headers !== 'object') {
+      return '';
+    }
+    const wanted = name.toLowerCase();
+    for (const [key, value] of Object.entries(headers)) {
+      if (key.toLowerCase() === wanted && typeof value === 'string') {
+        return value.trim();
+      }
+    }
+    return '';
+  }
 
   /**
    * @param {string} path
@@ -718,6 +756,9 @@ export function createFakeJira(options = {}) {
       if (method === 'POST') {
         const transitionId = String(body?.transition?.id ?? '');
         const issue = issues.get(issueKey);
+        const fromStatusName = typeof issue.fields?.status?.name === 'string'
+          ? issue.fields.status.name
+          : '';
         const name = transitionId === '31'
           ? 'Done'
           : transitionId === '11'
@@ -725,6 +766,29 @@ export function createFakeJira(options = {}) {
             : 'In Progress';
         issue.fields.status = { name };
         mutations.push({ kind: 'transition', issueKey, transitionId, toStatusName: name });
+        // Deliver the product trigger after the board has the new status.
+        // A handler that re-reads the issue then sees Done, which is what
+        // Forge delivers once Jira has committed the transition.
+        if (typeof options.onIssueUpdated === 'function') {
+          const accountId = headerValue(init.headers, 'x-atlassian-account-id');
+          const event = {
+            eventType: 'avi:jira:updated:issue',
+            issue: { key: issueKey },
+            ...(accountId ? { atlassianId: accountId } : {}),
+            changelog: {
+              items: [{
+                field: 'status',
+                fieldtype: 'jira',
+                fromString: fromStatusName,
+                toString: name,
+              }],
+            },
+          };
+          /** @type {{event: object, result: unknown}} */
+          const record = { event, result: null };
+          productEvents.push(record);
+          record.result = await options.onIssueUpdated(event);
+        }
         call.status = 204;
         return httpResponse(204);
       }
@@ -808,6 +872,7 @@ export function createFakeJira(options = {}) {
     mutationsOf(kind) {
       return mutations.filter((mutation) => mutation.kind === kind);
     },
+    productEvents,
   };
 }
 

@@ -9,12 +9,16 @@
  * `dependency-graph`, `schema-repair`, and `brief-tool` caps were measured
  * the same way on 2026-11-05. `blast-preview` was measured on 2026-11-03
  * (reads 346183, writes 117922) and raised by about 15 percent.
- * `blast-undo` was measured again on 2026-11-05 (reads 738139, writes 196418)
- * after the epic transition started inserting an approval gate. The previous
- * measurement was reads 609260, writes 169209. The other scenario counters
- * were re-read the same day and matched the numbers below.
+ * `blast-undo` was measured again on 2026-11-06 (reads 788098, writes 196418)
+ * after every fake transition started delivering `childIssueUpdated`. The
+ * 2026-11-05 measurement, before that delivery, was reads 738139, writes
+ * 196418. Writes did not move. The earlier measurement, before the epic
+ * transition inserted an approval gate, was reads 609260, writes 169209.
+ * The other scenario counters were re-read the same day and matched the
+ * numbers below, except the new `approval-trigger` scenario.
  * `approval-gate`, `approval-blast`, and `approval-lesson` were measured
- * on 2026-11-05 and raised by about 15 percent. A comment tweak stays
+ * on 2026-11-05 and raised by about 15 percent. `approval-trigger` was
+ * measured on 2026-11-06 (reads 156306, writes 58924). A comment tweak stays
  * inside that margin. A new read loop does not.
  *
  * A scenario fails when it exceeds the cap. It also fails when the counter
@@ -57,15 +61,18 @@ export const KVS_BUDGETS = Object.freeze({
   'brief-tool': { reads: 52_000, writes: 22_000 },
   // Measured reads 346183, writes 117922. Plan, preview, drain, compare.
   'blast-preview': { reads: 399_000, writes: 136_000 },
-  // Measured reads 738139, writes 196418 on 2026-11-05. The epic transition
-  // inserts one approval gate (was reads 609260, writes 169209 without it).
-  'blast-undo': { reads: 849_000, writes: 226_000 },
+  // Measured reads 788098, writes 196418 on 2026-11-06. Undo transitions
+  // deliver childIssueUpdated (was reads 738139 on 2026-11-05; writes unchanged).
+  'blast-undo': { reads: 907_000, writes: 226_000 },
   // Measured reads 261778, writes 98717. Sibling finishes, gate stays waiting, then approve.
   'approval-gate': { reads: 302_000, writes: 114_000 },
   // Measured reads 114343, writes 60416. Five steps, one inserted gate, no worker runs.
   'approval-blast': { reads: 132_000, writes: 70_000 },
   // Measured reads 336138, writes 120654. Lesson inserts one gate; research finishes first.
   'approval-lesson': { reads: 387_000, writes: 139_000 },
+  // Measured reads 156306, writes 58924. Gate stays waiting, then the child
+  // transition approves it and the draft finishes. Includes one redelivery.
+  'approval-trigger': { reads: 180_000, writes: 68_000 },
 });
 
 /**
