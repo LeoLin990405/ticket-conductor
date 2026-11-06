@@ -4,21 +4,9 @@
  * The numbers are the billed totals from {@link createSimulationKvs}: every
  * get, query page, set, and compare-and-set, with a 1 KiB floor on each
  * operation. They were measured with `SIM_BUDGET_DEBUG=1 npm run test:simulation`
- * on 2026-11-03, after the scenario assertions were tightened, then raised by
- * about 15 percent and rounded up to the next 1,000 bytes. The
- * `dependency-graph`, `schema-repair`, and `brief-tool` caps were measured
- * the same way on 2026-11-05. `blast-preview` was measured on 2026-11-03
- * (reads 346183, writes 117922) and raised by about 15 percent.
- * `blast-undo` was measured again on 2026-11-06 (reads 788098, writes 196418)
- * after every fake transition started delivering `childIssueUpdated`. The
- * 2026-11-05 measurement, before that delivery, was reads 738139, writes
- * 196418. Writes did not move. The earlier measurement, before the epic
- * transition inserted an approval gate, was reads 609260, writes 169209.
- * The other scenario counters were re-read the same day and matched the
- * numbers below, except the new `approval-trigger` scenario.
- * `approval-gate`, `approval-blast`, and `approval-lesson` were measured
- * on 2026-11-05 and raised by about 15 percent. `approval-trigger` was
- * measured on 2026-11-06 (reads 156306, writes 58924). A comment tweak stays
+ * on 2026-11-06, after every run started storing `run.budget` and a batch of
+ * work steps wrote that step count once. Each cap is that measurement plus
+ * about 15 percent, rounded up to the next 1,000 bytes. A comment tweak stays
  * inside that margin. A new read loop does not.
  *
  * A scenario fails when it exceeds the cap. It also fails when the counter
@@ -31,48 +19,49 @@
  * @type {Record<string, {reads: number, writes: number}>}
  */
 export const KVS_BUDGETS = Object.freeze({
-  // Measured reads 663998, writes 195507. Two waves, five children.
-  'dag-waves': { reads: 764_000, writes: 225_000 },
-  // Measured reads 175162, writes 66082. One hang and one retry.
-  watchdog: { reads: 202_000, writes: 76_000 },
-  // Measured reads 243432, writes 92896. Pause, resume, one follow-up.
-  approval: { reads: 280_000, writes: 107_000 },
-  // Measured reads 69861, writes 50245. Fail, accept, second plan.
-  lessons: { reads: 81_000, writes: 58_000 },
-  // Measured reads 479291, writes 160523. Run, replay, fork.
-  recorder: { reads: 552_000, writes: 185_000 },
-  // Measured reads 336121, writes 117832. Tool handoff of a three-step chain.
-  handoff: { reads: 387_000, writes: 136_000 },
-  // Measured reads 132060, writes 57848. Model throws.
-  'llm-throw': { reads: 152_000, writes: 67_000 },
-  // Measured reads 120507, writes 57848. Empty model message.
-  'llm-empty': { reads: 139_000, writes: 67_000 },
-  // Measured reads 120507, writes 57848. Prose that is not JSON.
-  'llm-malformed': { reads: 139_000, writes: 67_000 },
-  // Measured reads 167941, writes 73370. Poisoned tickets.
-  injection: { reads: 194_000, writes: 85_000 },
-  // Measured reads 376880, writes 91739. Double dispatch, then redelivery.
-  'duplicate-dispatch': { reads: 434_000, writes: 106_000 },
-  // Measured reads 322330, writes 96900. Cycle reject, then one chain.
-  'dependency-graph': { reads: 371_000, writes: 112_000 },
-  // Measured reads 44838, writes 19133. One repair, then blocked.
-  'schema-repair': { reads: 52_000, writes: 23_000 },
-  // Measured reads 44674, writes 18791. Refused search, one child.
-  'brief-tool': { reads: 52_000, writes: 22_000 },
-  // Measured reads 346183, writes 117922. Plan, preview, drain, compare.
-  'blast-preview': { reads: 399_000, writes: 136_000 },
-  // Measured reads 788098, writes 196418 on 2026-11-06. Undo transitions
-  // deliver childIssueUpdated (was reads 738139 on 2026-11-05; writes unchanged).
-  'blast-undo': { reads: 907_000, writes: 226_000 },
-  // Measured reads 261778, writes 98717. Sibling finishes, gate stays waiting, then approve.
-  'approval-gate': { reads: 302_000, writes: 114_000 },
-  // Measured reads 114343, writes 60416. Five steps, one inserted gate, no worker runs.
-  'approval-blast': { reads: 132_000, writes: 70_000 },
-  // Measured reads 336138, writes 120654. Lesson inserts one gate; research finishes first.
-  'approval-lesson': { reads: 387_000, writes: 139_000 },
-  // Measured reads 156306, writes 58924. Gate stays waiting, then the child
+  // Measured reads 689719, writes 207981. Two waves, five children.
+  'dag-waves': { reads: 794_000, writes: 240_000 },
+  // Measured reads 177579, writes 67229. One hang and one retry.
+  watchdog: { reads: 205_000, writes: 78_000 },
+  // Measured reads 258845, writes 100523. Pause, resume, one follow-up.
+  approval: { reads: 298_000, writes: 116_000 },
+  // Measured reads 76005, writes 53317. Fail, accept, second plan.
+  lessons: { reads: 88_000, writes: 62_000 },
+  // Measured reads 484498, writes 162887. Run, replay, fork.
+  recorder: { reads: 558_000, writes: 188_000 },
+  // Measured reads 338781, writes 119009. Tool handoff of a three-step chain.
+  handoff: { reads: 390_000, writes: 137_000 },
+  // Measured reads 140867, writes 62190. Model throws.
+  'llm-throw': { reads: 162_000, writes: 72_000 },
+  // Measured reads 129314, writes 62190. Empty model message.
+  'llm-empty': { reads: 149_000, writes: 72_000 },
+  // Measured reads 129321, writes 62193. Prose that is not JSON.
+  'llm-malformed': { reads: 149_000, writes: 72_000 },
+  // Measured reads 176965, writes 77805. Poisoned tickets.
+  injection: { reads: 204_000, writes: 90_000 },
+  // Measured reads 379540, writes 92916. Double dispatch, then redelivery.
+  'duplicate-dispatch': { reads: 437_000, writes: 107_000 },
+  // Measured reads 324837, writes 98077. Cycle reject, then one chain.
+  'dependency-graph': { reads: 374_000, writes: 113_000 },
+  // Measured reads 48934, writes 21181. One repair, then blocked.
+  'schema-repair': { reads: 57_000, writes: 25_000 },
+  // Measured reads 46722, writes 19815. Refused search, one child.
+  'brief-tool': { reads: 54_000, writes: 23_000 },
+  // Measured reads 348690, writes 119099. Plan, preview, drain, compare.
+  'blast-preview': { reads: 401_000, writes: 137_000 },
+  // Measured reads 791520, writes 197625. Undo, including the gate child.
+  'blast-undo': { reads: 911_000, writes: 228_000 },
+  // Measured reads 264285, writes 99894. Sibling finishes, gate stays waiting, then approve.
+  'approval-gate': { reads: 304_000, writes: 115_000 },
+  // Measured reads 116391, writes 61440. Five steps, one inserted gate, no worker runs.
+  'approval-blast': { reads: 134_000, writes: 71_000 },
+  // Measured reads 338645, writes 121831. Lesson inserts one gate; research finishes first.
+  'approval-lesson': { reads: 390_000, writes: 141_000 },
+  // Measured reads 158354, writes 59948. Gate stays waiting, then the child
   // transition approves it and the draft finishes. Includes one redelivery.
-  'approval-trigger': { reads: 180_000, writes: 68_000 },
+  'approval-trigger': { reads: 183_000, writes: 69_000 },
+  // Measured reads 263983, writes 93471. Two steps, scripted model, five minutes.
+  'run-budget': { reads: 304_000, writes: 108_000 },
 });
 
 /**

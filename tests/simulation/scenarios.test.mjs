@@ -18,6 +18,12 @@ import { accountPreviewWrites, isRollbackResidue, planCompensations, plannedRequ
 import { effectApplierHandler, enqueueCompensations } from '../../src/effects/index.js';
 import { acceptLesson, addLesson, listLessons } from '../../src/memory/index.js';
 import { DIGEST_BYTE_BUDGET } from '../../src/run/digest.js';
+import {
+  RUN_MAX_MODEL_CALLS,
+  RUN_MAX_STEPS,
+  RUN_WALL_CLOCK_MS,
+  isWithinRunBudget,
+} from '../../src/run/budget.js';
 import { approveGate } from '../../src/run/approval.js';
 import { STEP_DEADLINE_MS } from '../../src/run/dependencies.js';
 import { STUCK_QUEUED_MS } from '../../src/store/types.js';
@@ -2044,6 +2050,79 @@ testSerial('an accepted lesson that needs a person inserts one approval gate', a
     )));
     assert.equal((await world.store.getRun(planned.runId)).status, 'done');
     assertWithinBudget(world.sdk, 'approval-lesson');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('a run stores its step, model, and wall-clock budget', async () => {
+  // The scripted model is on so the counters move. The reply is not a lead
+  // action, so the wave still stops on the rules. No live site, no ETA.
+  const world = await createWorld({
+    llm: {
+      mode: 'script',
+      reply: () => '{"summary":"Refunds stay idempotent on the payment id."}',
+    },
+  });
+  try {
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refund issues', workerType: 'research', input: 'refunds', dependsOn: [] },
+        { title: 'Draft the refund spec', workerType: 'draft-spec', input: 'idempotent refund', dependsOn: [0] },
+      ],
+    });
+    assert.equal(planned.ok, true, planned.error);
+    const plannedRun = await world.store.getRun(planned.runId);
+    assert.equal(plannedRun.budget.maxSteps, RUN_MAX_STEPS);
+    assert.equal(plannedRun.budget.maxModelCalls, RUN_MAX_MODEL_CALLS);
+    assert.equal(plannedRun.budget.wallClockMs, RUN_WALL_CLOCK_MS);
+    assert.equal(plannedRun.budget.usedSteps, 2);
+    assert.equal(plannedRun.budget.usedModelCalls, 0);
+    assert.equal(plannedRun.budget.usedTokens, 0);
+    assert.equal(plannedRun.budget.elapsedMs, 0);
+    assert.equal(plannedRun.budget.startedAt, plannedRun.createdAt);
+    assert.equal(Object.hasOwn(plannedRun.budget, 'criticalPath'), false);
+    assert.equal(Object.hasOwn(plannedRun, 'eta'), false);
+    assert.equal(Object.hasOwn(plannedRun, 'etaMs'), false);
+
+    const advanced = 5 * 60 * 1000;
+    world.clock.advance(advanced);
+    const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
+    assert.equal(dispatched.ok, true, dispatched.error);
+    const running = await world.store.getRun(planned.runId);
+    assert.equal(running.status, 'running');
+    assert.equal(running.budget.elapsedMs, advanced);
+    assert.equal(running.budget.usedSteps, 2);
+    assert.equal(running.budget.usedModelCalls, 0);
+
+    await world.drain();
+    const finished = await world.store.getRun(planned.runId);
+    assert.equal(finished.status, 'done');
+    const steps = await world.store.listSteps(planned.runId);
+    const work = steps.filter((step) => step.workerType !== 'summarize');
+    assert.equal(work.length, 2);
+    assert.equal(finished.budget.usedSteps, 2);
+    assert.ok(world.llm.calls.length > 0);
+    assert.equal(finished.budget.usedModelCalls, world.llm.calls.length);
+    // The fake reports 12 input tokens and 24 output tokens on every chat.
+    assert.equal(finished.budget.usedTokens, finished.budget.usedModelCalls * 36);
+    assert.equal(finished.budget.elapsedMs, advanced);
+    assert.equal(isWithinRunBudget(finished.budget), true);
+    assert.equal(Object.hasOwn(finished.budget, 'criticalPath'), false);
+    assert.equal(Object.hasOwn(finished, 'eta'), false);
+
+    const status = await world.invoke('get-run-status', { runId: planned.runId });
+    assert.equal(status.ok, true);
+    assert.equal(status.run.budget.usedSteps, 2);
+    assert.equal(status.run.budget.usedModelCalls, finished.budget.usedModelCalls);
+    assert.equal(status.run.budget.usedTokens, finished.budget.usedTokens);
+    assert.equal(status.run.budget.elapsedMs, advanced);
+    assert.equal(status.run.budget.maxSteps, RUN_MAX_STEPS);
+    assert.deepEqual(world.fetches, []);
+    assertWithinBudget(world.sdk, 'run-budget');
   } finally {
     await world.close();
   }

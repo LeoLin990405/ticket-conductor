@@ -33,6 +33,7 @@ import { briefForStep } from '../skills/brief.js';
 import { bulletList, doc, heading, paragraph, textNode } from '../worker/adf.js';
 import { fenceUntrusted, clip } from '../worker/guard.js';
 import { completeText } from '../worker/llm.js';
+import { commitRunBudget } from './budget.js';
 import {
   MAX_STEPS,
   MAX_WAVES,
@@ -308,6 +309,8 @@ export async function decideLead(input) {
       system: LEAD_SYSTEM,
       user: buildLeadUserPrompt(input),
       maxTokens: 600,
+      // Run-level meter. Not the spawn budget above, and not a step brief.
+      meter: input.meter,
     },
     input.llm,
   );
@@ -710,6 +713,9 @@ export async function maybeReviewWave(dependencies, run, steps) {
 
   const digest = compressWave(wave, waveRows);
   const prior = Array.isArray(run.ledger?.digests) ? run.ledger.digests : [];
+  // Count the lead's chat separately from the step that just finished.
+  // The step meter was already flushed under this same run lock.
+  const modelMeter = { calls: 0, tokens: 0 };
   const decision = await decideLead({
     goal: run.goal,
     wave,
@@ -718,6 +724,7 @@ export async function maybeReviewWave(dependencies, run, steps) {
     existingSteps: work.length,
     allowLlm: dependencies.allowLeadLlm !== false,
     llm: dependencies.llm,
+    meter: modelMeter,
   });
   const ledger = nextLedger(run, digest, decision);
   const nextStatus = decision.action === 'ask'
@@ -737,6 +744,16 @@ export async function maybeReviewWave(dependencies, run, steps) {
   if (!claimed) {
     return (await dependencies.store.getRun(run.runId)) || run;
   }
+  // The status write above did not include `budget`, so the step counters
+  // are still there. This adds only the lead's chat. A disabled model
+  // leaves the meter at 0 and skips the write.
+  const budgeted = await commitRunBudget(
+    dependencies.store,
+    run.runId,
+    modelMeter,
+    dependencies.now(),
+  );
+  const current = budgeted || claimed;
   if (nextStatus === 'awaiting-review') {
     // One small key per Epic, so a reply comment reads one key instead of
     // the Epic's 20 newest run records.
@@ -783,15 +800,15 @@ export async function maybeReviewWave(dependencies, run, steps) {
     } catch (error) {
       dependencies.logger?.error?.(`WP14 could not spawn wave ${wave + 1}`, error);
     }
-    return (await dependencies.store.getRun(run.runId)) || claimed;
+    return (await dependencies.store.getRun(run.runId)) || current;
   }
   if (decision.action === 'stop') {
     const { ensureSummarizeStep } = await import('./stateMachine.js');
     const latest = await dependencies.store.listSteps(run.runId);
     await ensureSummarizeStep(dependencies, claimed, latest);
-    return (await dependencies.store.getRun(run.runId)) || claimed;
+    return (await dependencies.store.getRun(run.runId)) || current;
   }
-  return claimed;
+  return current;
 }
 
 /**

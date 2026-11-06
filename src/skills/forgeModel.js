@@ -125,6 +125,8 @@ export async function runForgeSkillModel(args) {
       system: SKILL_SYSTEM_PROMPT,
       user: skillUserPrompt(args),
       maxTokens: 800,
+      // Run budget meter. Not the brief's tool-call budget.
+      meter: args.ctx?.modelMeter,
     },
     args.ctx?.llm,
   );

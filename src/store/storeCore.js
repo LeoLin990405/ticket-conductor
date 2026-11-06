@@ -25,6 +25,7 @@ import {
   StoreValidationError,
   ValueTooLargeError,
 } from './errors.js';
+import { applyRunBudget, countAddedWorkSteps, initialRunBudget } from '../run/budget.js';
 import {
   EFFECT_KINDS,
   EFFECT_STATUSES,
@@ -266,6 +267,35 @@ function validateRunRecord(record) {
   });
   if (record.ledger !== undefined) {
     assertPlainObject(record.ledger, 'run.ledger');
+  }
+  // Optional so a row written before the budget attribute existed still loads.
+  // New runs always store it. The shape is one `any` value, not eight attributes.
+  if (record.budget !== undefined) {
+    validateRunBudget(record.budget);
+  }
+}
+
+/**
+ * Caps and counters stored on `run.budget`. Integers only, so a later
+ * compare-and-swap would not need a float condition. This slice does not
+ * compare-and-swap the budget; it is rewritten with the rest of the row.
+ *
+ * @param {unknown} value
+ * @returns {void}
+ */
+function validateRunBudget(value) {
+  const budget = assertPlainObject(value, 'run.budget');
+  for (const field of [
+    'maxSteps',
+    'maxModelCalls',
+    'wallClockMs',
+    'usedSteps',
+    'usedModelCalls',
+    'usedTokens',
+    'elapsedMs',
+    'startedAt',
+  ]) {
+    assertInteger(budget[field], `run.budget.${field}`, { min: 0 });
   }
 }
 
@@ -529,6 +559,9 @@ export function createStoreFromBackend(backend, options = {}) {
       // 0 until the lead reviews wave 1. An integer so the review can
       // compare-and-swap without a float condition.
       reviewedThroughWave: 0,
+      // Caps plus zero usage. The panel reads this object later. It is not
+      // a critical-path ETA, and going over a cap does not change status.
+      budget: initialRunBudget(timestamp),
     });
     validateRunRecord(record);
     validateValueSizes(RUN_ENTITY, record);
@@ -769,7 +802,24 @@ export function createStoreFromBackend(backend, options = {}) {
         return /** @type {import('./types.js').Step} */ ({ stepId, ...record });
       }),
     );
-    return created.filter(Boolean);
+    const stored = created.filter(Boolean);
+    // One write for the whole batch, and only when a work step was added.
+    // Summarize does not count, so the closer does not touch the run again.
+    // A duplicate `putIfAbsent` returns null and is already filtered out.
+    const added = countAddedWorkSteps(stored);
+    if (added > 0) {
+      const run = await getRun(runId);
+      if (run) {
+        await updateRun(runId, {
+          budget: applyRunBudget(run.budget, {
+            steps: added,
+            now: clock(),
+            startedAt: run.createdAt,
+          }),
+        });
+      }
+    }
+    return stored;
   }
 
   /**

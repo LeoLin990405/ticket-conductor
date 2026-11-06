@@ -35,6 +35,7 @@
  * @module worker/llm
  */
 
+import { noteModelResult } from '../run/budget.js';
 import { messageText } from './guard.js';
 
 /**
@@ -207,7 +208,10 @@ async function resolveClient(llm) {
  * The request sent to `chat` is built here. Callers cannot add tools,
  * temperature, or a different role order.
  *
- * @param {{system: string, user: string, maxTokens?: number}} request
+ * @param {{system: string, user: string, maxTokens?: number, meter?: {calls?: number, tokens?: number}}} request
+ *   `meter` is optional. When `chat` actually runs, the call and its token
+ *   usage are added there. A disabled or missing model does not touch it,
+ *   so `CONDUCTOR_LLM=off` does not become a run-budget write.
  * @param {{disabled?: boolean, chat?: Function, list?: Function}|null|undefined} [llm]
  * @returns {Promise<{ok: boolean, text?: string, model?: string, usage?: object|null, reason?: string, message?: string}>}
  */
@@ -221,12 +225,16 @@ export async function completeText(request, llm) {
   }
 
   let model = PREFERRED_MODEL_IDS[0];
+  // Set only after `chat` is the next call. A failure inside model
+  // selection is not a completion and must not spend the run budget.
+  let chatted = false;
   try {
     model = await selectModel(client);
     const maxTokens = Number.isInteger(request.maxTokens) ? request.maxTokens : 800;
     // No `tools`, no `temperature`, no `top_p`. A tool definition would let
     // untrusted ticket text talk the model into a function call. We do not
     // pass one, and a tool_calls field on the reply is ignored below.
+    chatted = true;
     const response = await client.chat({
       model,
       max_completion_tokens: maxTokens,
@@ -237,21 +245,27 @@ export async function completeText(request, llm) {
     });
     const text = messageText(response?.choices?.[0]?.message?.content).trim();
     if (text.length === 0) {
-      return { ok: false, reason: 'empty', model };
+      const empty = { ok: false, reason: 'empty', model };
+      noteModelResult(request?.meter, empty);
+      return empty;
     }
-    return {
+    const ok = {
       ok: true,
       text,
       model,
       usage: response?.usage ?? null,
     };
+    noteModelResult(request?.meter, ok);
+    return ok;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return {
+    const failed = {
       ok: false,
       reason: 'error',
       model,
       message: message.slice(0, 200),
     };
+    if (chatted) noteModelResult(request?.meter, failed);
+    return failed;
   }
 }

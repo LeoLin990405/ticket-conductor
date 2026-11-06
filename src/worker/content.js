@@ -263,6 +263,8 @@ export async function composeResearch(step, ctx) {
       system: SYSTEM_PROMPT,
       user: researchUserPrompt(step, ctx.run, gathered),
       maxTokens: 1024,
+      // Run budget meter. Not `brief.budget`, which caps tool calls.
+      meter: ctx.modelMeter,
     },
     ctx.llm,
   );
@@ -470,6 +472,8 @@ export async function composeDraft(step, ctx) {
       system: SYSTEM_PROMPT,
       user: draftUserPrompt(step, ctx.run, upstream),
       maxTokens: 1400,
+      // Run budget meter. Not `brief.budget`, which caps tool calls.
+      meter: ctx.modelMeter,
     },
     ctx.llm,
   );
@@ -600,6 +604,8 @@ export async function composeDeps(step, ctx) {
       system: SYSTEM_PROMPT,
       user: depsUserPrompt(step, ctx.run, issueKey, links),
       maxTokens: 800,
+      // Run budget meter. Not `brief.budget`, which caps tool calls.
+      meter: ctx.modelMeter,
     },
     ctx.llm,
   );
@@ -787,6 +793,8 @@ export async function composeSummary(step, ctx) {
       system: SYSTEM_PROMPT,
       user: summarizeUserPrompt(step, ctx.run, completed),
       maxTokens: 1000,
+      // Run budget meter. Not `brief.budget`, which caps tool calls.
+      meter: ctx.modelMeter,
     },
     ctx.llm,
   );
