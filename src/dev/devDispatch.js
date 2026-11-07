@@ -7,8 +7,13 @@
  * Body: {"runId": "..."} → startRun, then returns the run and its steps.
  * Body: {"plan": {epicKey, goal, stepsJson}} → planSplit first, then dispatch.
  * Add "statusOnly": true to only read the run.
+ * Body: {"injectFault": {"type": "kill-worker"|"duplicate-effect"|"jira-429"}}
+ * arms one chaos fault and returns. It does not plan or dispatch. The secret
+ * is not enough: the simulation or development fault flag must also be set,
+ * and production or staging (`CONDUCTOR_APP_ENV`) is refused.
  */
 import { planSplit } from '../actions/index.js';
+import { injectFault } from '../chaos/faults.js';
 import { startRun } from '../run/stateMachine.js';
 import { getRun, listSteps } from '../store/index.js';
 
@@ -29,6 +34,15 @@ export async function devDispatchWebtrigger(request) {
   }
   try {
     const body = request?.body ? JSON.parse(request.body) : {};
+    // Chaos faults. The secret above only proves the caller knows the
+    // development webtrigger secret. `injectFault` still refuses unless
+    // the simulation flag or the development environment flag is set, so
+    // a production or staging install that somehow has the secret cannot
+    // arm a kill, a duplicate, or a 429. The reply is the gate result.
+    // This branch does not plan or dispatch.
+    if (body.injectFault && typeof body.injectFault === 'object' && !Array.isArray(body.injectFault)) {
+      return reply(200, injectFault(body.injectFault, process.env));
+    }
     if (body.inspectEffects === true) {
       const { getStore } = await import('../store/index.js');
       const store = getStore();

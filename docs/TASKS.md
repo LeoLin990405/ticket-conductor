@@ -473,3 +473,28 @@ Over means elapsed + critical path `>` `wallClockMs`, or the projected work-step
 ### Acceptance criteria
 
 `npm test` covers the longest chain, the lower-index tie break, a specific duration, done steps, summarize, a waiting gate, a running deadline, an eight-step plan that is not merged, a merge that picks the pair on the critical path, a no-op when nothing would help, a step-cap sibling merge, and a model-call merge. Scenario `critical-path` plans a chain whose longest path includes an approval gate and skips a shorter branch, checks the ETA against the simulator clock, then plans a chain past `wallClockMs` and asserts the two cheap steps were merged, the new path is shorter, and the run stayed `planning`. No production deploy. `CONDUCTOR_LLM` stays off.
+
+## Simulator fault injection (novelty #7, first slice)
+
+No new entity, scope, queue, or attribute. The schedule is an in-memory list in `src/chaos/faults.js`. It is not written to KVS and it is not returned by `get-run-status`. Injected, healed, and duplicate-write counters are the next slice.
+
+```js
+isFaultInjectionEnabled(env) -> boolean
+// True only when CONDUCTOR_FAULT_INJECTION=simulation and CONDUCTOR_SIMULATION is 1 or true,
+// or CONDUCTOR_FAULT_INJECTION=development and CONDUCTOR_APP_ENV=development.
+// CONDUCTOR_APP_ENV of production, staging, or prod is false even if the other variables match.
+
+injectFault({type, stepId?, requestKey?, retryAfterSeconds?}, env) -> {armed: false, reason} | {armed: true, id, type}
+// type is kill-worker, duplicate-effect, or jira-429.
+// A closed gate returns {armed: false, reason: 'disabled'} and stores nothing.
+// One fault is consumed once. stepId limits a kill. requestKey limits a duplicate or a 429.
+// retryAfterSeconds is the Retry-After header (0–60, default 1). It does not change the applier delay.
+
+resetFaultInjection() -> void
+```
+
+`dev-dispatch` accepts `{injectFault: {type, ...}}` after the `x-dev-secret` check. It returns the `injectFault` result and does not plan or dispatch. The step worker installs `ctx.faultCheckpoint` only when the gate is open. Built-in workers call it after they have read their evidence (`after-evidence`). The throw leaves the step `running` and queues no effect. A worker that does not call the checkpoint is killed after its function returns and before `enqueueEffect` (`before-effects`). `enqueueEffect` pushes the same request key a second time when a `duplicate-effect` fault matches and the first push succeeded. The effect applier returns one HTTP 429 for a matching `jira-429` fault and then uses the real `requestJira`. Status 429 stays retryable.
+
+### Acceptance criteria
+
+`npm test` covers a closed gate (missing flag, simulation without `CONDUCTOR_SIMULATION`, development without `CONDUCTOR_APP_ENV`, and production or staging even when the other variables are set), including a worker that still finishes and a Jira call that is not a 429. It also covers each fault: a kill after a Jira read with no queued effect, a duplicate delivery that writes Jira once, and a 429 that retries and then applies. No production deploy. `CONDUCTOR_LLM` stays off.

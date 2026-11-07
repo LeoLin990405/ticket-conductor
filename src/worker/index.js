@@ -32,6 +32,7 @@ import {
 import { resolveDependencies } from '../run/dependencies.js';
 import { withLock } from '../run/locks.js';
 import { recordEvent } from '../recorder/log.js';
+import { isFaultInjectionEnabled, takeKillWorker } from '../chaos/faults.js';
 import { demoHangDelayMs, shouldDemoHang } from '../watchdog/demo.js';
 import { briefForStep } from '../skills/brief.js';
 import { SkillContractError } from '../skills/errors.js';
@@ -436,6 +437,26 @@ export async function stepWorkerHandler(event, overrides) {
       useForgeRetrieval: overrides?.useForgeRetrieval,
       modelMeter,
     };
+    // Chaos kill. Installed only when the simulation or development flag is
+    // on, so a production worker has no `faultCheckpoint` and the composers
+    // skip the hook. The checkpoint runs after the worker has started its
+    // own reads (`after-evidence`). Throwing here leaves the step `running`:
+    // effects are not queued and `reportStep` is not called. The watchdog
+    // retries a running step whose deadline has passed. This is not the
+    // demo hang, which returns before the worker body.
+    if (isFaultInjectionEnabled(dependencies.env)) {
+      ctx.faultCheckpoint = (at) => {
+        const fault = takeKillWorker(claimedStep, dependencies.env);
+        if (!fault) return undefined;
+        const error = new Error(
+          'Fault injection killed this worker mid-step. The step stays running.',
+        );
+        error.name = 'WorkerKilled';
+        error.code = 'FAULT_KILL_WORKER';
+        error.at = typeof at === 'string' && at.length > 0 ? at : 'mid-step';
+        throw error;
+      };
+    }
     if (!ctx.run) {
       return failStep(
         dependencies,
@@ -476,11 +497,34 @@ export async function stepWorkerHandler(event, overrides) {
         result = await handler(claimedStep, ctx);
       }
     } catch (error) {
+      if (error?.code === 'FAULT_KILL_WORKER') {
+        return {
+          status: 'killed',
+          reason: 'fault-injection',
+          fault: 'kill-worker',
+          at: typeof error.at === 'string' ? error.at : 'mid-step',
+          step: claimedStep,
+        };
+      }
       dependencies.logger.error(
         `WP3 worker "${claimedStep.workerType}" failed for step ${step.stepId}`,
         error,
       );
       return failStep(dependencies, claimedStep, error, modelMeter);
+    }
+
+    // A worker that never calls `faultCheckpoint` (a checklist pack, or a
+    // test double) can still be killed here: the body returned, and nothing
+    // has been queued yet. A checkpoint that already consumed the fault
+    // does not reach this line, because it throws.
+    if (isFaultInjectionEnabled(dependencies.env) && takeKillWorker(claimedStep, dependencies.env)) {
+      return {
+        status: 'killed',
+        reason: 'fault-injection',
+        fault: 'kill-worker',
+        at: 'before-effects',
+        step: claimedStep,
+      };
     }
 
     const output = result?.output;
