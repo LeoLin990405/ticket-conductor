@@ -21,6 +21,7 @@
  * @module effects/applier
  */
 
+import { isFaultInjectionEnabled, jira429Response, takeJira429 } from '../chaos/faults.js';
 import { recordEvent } from '../recorder/log.js';
 import { getStore } from '../store/index.js';
 import { EffectValidationError } from './errors.js';
@@ -188,6 +189,44 @@ async function resolveRequestJira(deps) {
     throw new EffectValidationError('effect applier needs requestJira');
   }
   return requestJira;
+}
+
+/**
+ * Environment the fault gate reads. An explicit `env` on this applier wins.
+ * The default applier passes `getEnv`, which reads the simulator's env.
+ * Production leaves both unset, so this is `process.env`, and the gate is
+ * closed unless the development variables are set.
+ *
+ * @param {Record<string, any>} deps
+ * @returns {Record<string, string|undefined>}
+ */
+function faultEnvironment(deps) {
+  if (deps.env && typeof deps.env === 'object') return deps.env;
+  if (typeof deps.getEnv === 'function') {
+    const value = deps.getEnv();
+    if (value && typeof value === 'object') return value;
+  }
+  return process.env;
+}
+
+/**
+ * Return `requestJira` unchanged when the gate is closed. When it is open,
+ * the first call that matches an armed `jira-429` fault returns that
+ * response and does not call Jira. Later calls in the same attempt, and the
+ * retry, call the real client.
+ *
+ * @param {Function} requestJira
+ * @param {Record<string, string|undefined>} env
+ * @param {string} requestKey
+ * @returns {Function}
+ */
+function guardJira429(requestJira, env, requestKey) {
+  if (!isFaultInjectionEnabled(env)) return requestJira;
+  return (path, init) => {
+    const fault = takeJira429(requestKey, env);
+    if (!fault) return requestJira(path, init);
+    return jira429Response(fault.retryAfterSeconds ?? 1);
+  };
 }
 
 /**
@@ -611,7 +650,11 @@ export function createEffectApplier(deps = {}) {
         toApply = { ...effect.payload, issueKey: childKey };
       }
 
-      const requestJira = await resolveRequestJira(deps);
+      const requestJira = guardJira429(
+        await resolveRequestJira(deps),
+        faultEnvironment(deps),
+        requestKey,
+      );
       const attempt = (effect.tries ?? 0) + 1;
       let claimed;
       try {

@@ -26,6 +26,7 @@
  */
 
 import { recordEvent } from '../recorder/log.js';
+import { resetFaultInjection, takeDuplicateEffect } from '../chaos/faults.js';
 import { getStore as getDefaultStore } from '../store/index.js';
 import { EFFECT_KINDS } from '../store/types.js';
 import { createEffectApplier } from './applier.js';
@@ -68,13 +69,14 @@ export { normalizeDiscriminator, requestKeyFor } from './requestKey.js';
 /**
  * Dependency overrides installed by tests or by an embedding application.
  *
- * @type {{store: any, queue: any, requestJira: Function|null, logger: object|null}}
+ * @type {{store: any, queue: any, requestJira: Function|null, logger: object|null, env: Record<string, string|undefined>|null}}
  */
 let overrides = {
   store: null,
   queue: null,
   requestJira: null,
   logger: console,
+  env: null,
 };
 
 /** Lazily-created `effect-queue` adapter. @type {{push: Function}|null} */
@@ -149,6 +151,9 @@ function getDefaultApplier() {
     getRequestJira: configuredRequestJira,
     logger: configuredLogger(),
     now: () => (typeof overrides.now === 'function' ? overrides.now() : Date.now()),
+    // Live read. The simulator sets `env` once in `configureEffects`. A
+    // closed fault-injection gate leaves `requestJira` untouched.
+    getEnv: () => overrides.env ?? process.env,
   });
   return defaultApplier;
 }
@@ -165,6 +170,7 @@ function getDefaultApplier() {
  *   queue?: object|Function,
  *   requestJira?: Function,
  *   logger?: object|null,
+ *   env?: Record<string, string|undefined>|null,
  * }} [config]
  * @returns {void}
  */
@@ -187,6 +193,9 @@ export function configureEffects(config = {}) {
   if (Object.hasOwn(config, 'now')) {
     overrides.now = config.now ?? null;
   }
+  if (Object.hasOwn(config, 'env')) {
+    overrides.env = config.env && typeof config.env === 'object' ? config.env : null;
+  }
   // Rebuild so a changed logger (or a future cached dependency) takes effect.
   defaultApplier = null;
 }
@@ -202,7 +211,11 @@ export function resetEffectDependencies() {
     queue: null,
     requestJira: null,
     logger: console,
+    env: null,
   };
+  // A leftover fault must not ride into the next test that happens to set
+  // the simulator flag. The chaos module holds the schedule in memory.
+  resetFaultInjection();
   forgeQueue = null;
   forgeRequestJiraPromise = null;
   defaultApplier = null;
@@ -303,6 +316,24 @@ export async function enqueueEffect(input, options = {}) {
         requestKey,
         error: String(lastError?.message ?? lastError),
       });
+    } else {
+      // Chaos duplicate. One extra queue message for the same request key,
+      // and only after the first push succeeded. The store row was inserted
+      // once, so the second delivery is the at-least-once case the applier
+      // already dedupes. A closed gate returns null and does not push. A
+      // failed extra push is logged and does not fail the original enqueue.
+      const faultEnv = options.env ?? overrides.env ?? process.env;
+      const duplicate = takeDuplicateEffect(requestKey, faultEnv);
+      if (duplicate) {
+        try {
+          await pushEffectEvent(queue, buildEffectEvent(requestKey));
+        } catch (error) {
+          console.error('[fault-injection] duplicate effect push failed', {
+            requestKey,
+            error: String(error?.message ?? error),
+          });
+        }
+      }
     }
     // Journal the effect under its requestKey as soon as the row exists.
     // Replay looks this key up and will not write it to Jira again once the

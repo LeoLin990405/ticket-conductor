@@ -133,6 +133,22 @@ export function transitionEffect(step, run) {
 }
 
 /**
+ * Chaos checkpoint. Production workers do not have `ctx.faultCheckpoint`,
+ * so this returns null and the caller does not await anything. The step
+ * worker installs the hook only when fault injection is enabled, and the
+ * hook throws after the worker has already read its evidence.
+ *
+ * @param {any} ctx
+ * @param {string} at
+ * @returns {Promise<void>|null}
+ */
+function beginFaultCheckpoint(ctx, at) {
+  const hook = ctx?.faultCheckpoint;
+  if (typeof hook !== 'function') return null;
+  return hook(at);
+}
+
+/**
  * @param {any} ctx
  * @param {string} kind
  * @param {{ok: boolean, reason?: string}} llm
@@ -226,6 +242,8 @@ function renderResearchAdf(output) {
  */
 export async function composeResearch(step, ctx) {
   const gathered = await gatherResearch(step, ctx);
+  const killCheckpoint = beginFaultCheckpoint(ctx, 'after-evidence');
+  if (killCheckpoint) await killCheckpoint;
   const findings = fallbackFindings(gathered.issues, gathered.pages);
   let summary = gathered.issues.length === 0
     ? `No related issues found for "${step.title}".`
@@ -449,6 +467,8 @@ export async function composeDraft(step, ctx) {
   );
   const context = typeof input.context === 'string' ? input.context : '';
   const upstream = await loadUpstream(step, ctx);
+  const killCheckpoint = beginFaultCheckpoint(ctx, 'after-evidence');
+  if (killCheckpoint) await killCheckpoint;
   const markdown = legacySpecMarkdown(summary, description, context, planCriteria);
 
   /** @type {Record<string, any>} */
@@ -568,6 +588,8 @@ export async function composeDeps(step, ctx) {
     ? input.issueKey
     : step.childIssueKey ?? ctx.run?.epicKey;
   const links = normalizeLinks(await ctx.jira.getIssueLinks(issueKey));
+  const killCheckpoint = beginFaultCheckpoint(ctx, 'after-evidence');
+  if (killCheckpoint) await killCheckpoint;
   const doneStatuses = new Set(
     Array.isArray(input.doneStatuses)
       ? input.doneStatuses.map((status) => String(status).toLowerCase())
@@ -765,6 +787,8 @@ function renderSummaryAdf(output) {
  */
 export async function composeSummary(step, ctx) {
   const steps = await ctx.store.listSteps(ctx.run.runId);
+  const killCheckpoint = beginFaultCheckpoint(ctx, 'after-evidence');
+  if (killCheckpoint) await killCheckpoint;
   const completed = steps.filter(
     (candidate) => candidate.status === 'done' && candidate.stepId !== step.stepId,
   );

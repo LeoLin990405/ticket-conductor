@@ -42,6 +42,7 @@ import { resetStore, setStore, createForgeStore } from '../../src/store/index.js
 import { resetLlmCache } from '../../src/worker/llm.js';
 import { resetWorkerTypes, stepWorkerHandler } from '../../src/worker/index.js';
 import { resetSkillModel } from '../../src/skills/index.js';
+import { resetFaultInjection } from '../../src/chaos/faults.js';
 import { childIssueUpdated } from '../../src/triggers/childIssueUpdated.js';
 import { createWatchdog } from '../../src/watchdog/index.js';
 
@@ -95,6 +96,9 @@ export function loadSeed() {
  * @param {Record<string, string>} [options.env]
  */
 export async function createWorld(options = {}) {
+  // Drop a fault left behind by a world that did not close. The schedule is
+  // process memory, and scenarios in this file share one process.
+  resetFaultInjection();
   const seed = loadSeed();
   const clock = createClock();
   const bus = createQueueBus(clock);
@@ -130,6 +134,8 @@ export async function createWorld(options = {}) {
   });
   setStore(store);
 
+  const env = { ...(options.env ?? {}) };
+
   const effectQueue = {
     async push(event) {
       const queue = new bus.Queue({ key: 'effect-queue' });
@@ -142,9 +148,10 @@ export async function createWorld(options = {}) {
     requestJira: jira.requestJira,
     logger: silentLogger,
     now: () => clock.now,
+    // The fault gate reads this object. Scenarios leave it empty, so the
+    // hooks stay off and do not push a second effect or wrap Jira.
+    env,
   });
-
-  const env = { ...(options.env ?? {}) };
 
   /**
    * @param {{runId: string, stepId: string, attempt: number}} payload
@@ -155,7 +162,12 @@ export async function createWorld(options = {}) {
   }
 
   function enqueue(input) {
-    return enqueueEffect(input, { store, queue: effectQueue, sleep: async () => {} });
+    return enqueueEffect(input, {
+      store,
+      queue: effectQueue,
+      sleep: async () => {},
+      env,
+    });
   }
 
   const runtime = {
@@ -332,6 +344,7 @@ export async function createWorld(options = {}) {
       };
     },
     async close() {
+      resetFaultInjection();
       resetWorkerTypes();
       resetLocks();
       resetStore();

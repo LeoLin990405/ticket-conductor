@@ -127,12 +127,21 @@ Implementation: [`src/recorder/`](../src/recorder). Design note: [`flight-record
 | `DEV_WEBTRIGGER_SECRET` | development only, `forge variables set --encrypt` | `dev-dispatch` answers 403 unless `x-dev-secret` matches |
 | `CONDUCTOR_DEMO_STUCK_STEP` | development only | Hangs one step on attempt 0 so the watchdog has something to retry |
 | `CONDUCTOR_LLM` | development | `off`, `0`, or `fallback` forces the deterministic comment path |
+| `CONDUCTOR_FAULT_INJECTION` | simulator or development | `simulation` or `development`. Any other value, including unset, leaves fault injection off |
+| `CONDUCTOR_SIMULATION` | simulator only | `1` is required together with `CONDUCTOR_FAULT_INJECTION=simulation`. A Forge install does not set this |
+| `CONDUCTOR_APP_ENV` | Forge install | `development` is required together with `CONDUCTOR_FAULT_INJECTION=development`. `production` and `staging` close the gate even if the other variables are set |
 
 `forge variables set -e development --encrypt DEV_WEBTRIGGER_SECRET …` is the documented form.
 Setting that variable outside development is forbidden by the repo rules.
 
 The `dev-dispatch` webtrigger accepts `{"runId": "..."}`, `{"plan": {epicKey, goal, stepsJson}}`,
-or either shape with `"statusOnly": true`. Create it with
+or either shape with `"statusOnly": true`. It also accepts
+`{"injectFault": {"type": "kill-worker"|"duplicate-effect"|"jira-429"}}`.
+That body arms one in-memory fault and does not plan or dispatch. Optional
+fields are `stepId`, `requestKey`, and `retryAfterSeconds` (0–60, default 1,
+used as the `Retry-After` header on a 429). The secret check still applies.
+The fault is stored only when the simulation or development flag above is
+on. Create the webtrigger with
 `forge webtrigger create -e development -s <site> -p jira -f dev-dispatch`.
 
 ## Platform limits the design depends on
