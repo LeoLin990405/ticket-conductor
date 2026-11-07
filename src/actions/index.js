@@ -50,6 +50,13 @@ import {
 } from './contract.js';
 import { planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
 import { applyBlastGate } from '../run/approval.js';
+import { readRunBudget } from '../run/budget.js';
+import {
+  applyBudgetReplan,
+  attachStepDuration,
+  resolveScheduleNow,
+  scheduleFor,
+} from '../run/criticalPath.js';
 
 /** Plans stay small enough for one chat confirmation. @constant {number} */
 export const MAX_PLAN_STEPS = 8;
@@ -182,23 +189,33 @@ export function parsePlanSteps(raw) {
         `steps[${index}].workerType must be one of ${[...allowed].sort().join(', ')}`,
       );
     }
+    // A specific duration is optional. It is not a step attribute. The
+    // number is folded into `input` below so KVS keeps it. Omitting it
+    // leaves a string input as a string.
+    const durationMs = Number.isInteger(step.durationMs) && step.durationMs > 0
+      ? step.durationMs
+      : undefined;
     return {
       title,
       workerType,
       input: step.input === undefined ? '' : step.input,
       dependsOn: step.dependsOn,
       idx: index,
+      ...(durationMs ? { durationMs } : {}),
     };
   });
   // Cycles, self-indexes, and indexes past the end of this plan are rejected
   // here, before `planSplit` creates a run. `idx` is the array position,
   // which is also the idx `createSteps` assigns on a new run.
-  return normalizePlanGraph(parsed).map((step) => ({
-    title: step.title,
-    workerType: step.workerType,
-    input: step.input,
-    dependsOn: step.dependsOn,
-  }));
+  return normalizePlanGraph(parsed).map((step) => {
+    const attached = attachStepDuration(step);
+    return {
+      title: attached.title,
+      workerType: attached.workerType,
+      input: attached.input,
+      dependsOn: attached.dependsOn,
+    };
+  });
 }
 
 /**
@@ -206,8 +223,11 @@ export function parsePlanSteps(raw) {
  *
  * @param {Record<string, unknown>} payload
  * @param {Record<string, unknown>} [context]
+ * @param {{now?: () => number}} [overrides] Clock. The simulator passes its
+ *   fake clock here. With no clock, the run's own `createdAt` is used so a
+ *   test store pinned away from `Date.now()` does not look over budget.
  */
-export async function planSplit(payload, context) {
+export async function planSplit(payload, context, overrides) {
   const source = payload && typeof payload === 'object' ? payload : {};
   const epicKey = readString(source, 'epicKey', {
     fallback: jiraContext(source).issueKey,
@@ -245,7 +265,17 @@ export async function planSplit(payload, context) {
     steps: plan.steps,
     planCard: plan.usedLessons.length > 0 ? plan.planCard : '',
   });
-  const drafted = gated.steps.map((step) => prepareStepDraft(step, { goal }));
+  // Join two cheap steps when the critical path (or the step / model-call
+  // caps) is over. This has to happen before `createSteps`: `dependsOn` is
+  // not patched later. A plan that already fits is returned unchanged, so
+  // the usual scenarios do not gain a KVS write. No model call.
+  const now = resolveScheduleNow(overrides, run);
+  const replan = applyBudgetReplan(
+    gated.steps,
+    readRunBudget(run.budget, run.createdAt),
+    now,
+  );
+  const drafted = replan.steps.map((step) => prepareStepDraft(step, { goal }));
   const stored = await createSteps(run.runId, drafted);
   const recalledMemories = await recall({
     projectKey,
@@ -288,6 +318,18 @@ export async function planSplit(payload, context) {
       stepCount: stored.length,
       toolName: 'plan-split',
       usedLessons: plan.usedLessons,
+      // Only when a pair was actually joined. A plan inside the budget
+      // keeps the same detail object it had before this slice, so its
+      // event bytes (and every other scenario's KVS cap) stay put.
+      // This is not the stall `replan` event.
+      ...(replan.applied
+        ? {
+          budgetReplan: {
+            reason: replan.reason,
+            mergedIdxs: replan.mergedIdxs,
+          },
+        }
+        : {}),
     },
   });
   for (const step of stored) {
@@ -317,6 +359,15 @@ export async function planSplit(payload, context) {
     usedLessons: plan.usedLessons,
     planCard: plan.planCard,
     blastRadius,
+    // Ephemeral. The stored run does not grow a critical-path attribute.
+    budgetReplan: {
+      applied: replan.applied,
+      reason: replan.reason,
+      mergedIdxs: replan.mergedIdxs,
+      criticalPath: replan.criticalPath,
+      eta: replan.eta,
+      budgetOutlook: replan.budgetOutlook,
+    },
   };
 }
 
@@ -346,8 +397,11 @@ export async function dispatchRun(payload, _context, overrides) {
 
 /**
  * @param {Record<string, unknown>} payload
+ * @param {Record<string, unknown>} [_context]
+ * @param {{now?: () => number}} [overrides] Clock for the ETA. The simulator
+ *   passes its fake clock. Status does not write the path back to the run.
  */
-export async function getRunStatus(payload) {
+export async function getRunStatus(payload, _context, overrides) {
   const source = payload && typeof payload === 'object' ? payload : {};
   let run = null;
   if (typeof source.runId === 'string' && source.runId.trim()) {
@@ -371,9 +425,21 @@ export async function getRunStatus(payload) {
     steps,
     planCard: planCardFromSteps(steps),
   });
+  // Same steps this handler already loaded. The path and the ETA are not
+  // stored and they do not add a KVS query. A read never merges steps.
+  const schedule = scheduleFor(
+    steps,
+    readRunBudget(run.budget, run.createdAt),
+    resolveScheduleNow(overrides, run),
+  );
   return {
     ok: true,
-    run: publicRun(run),
+    run: {
+      ...publicRun(run),
+      criticalPath: schedule.criticalPath,
+      eta: schedule.eta,
+      budgetOutlook: schedule.budgetOutlook,
+    },
     steps: steps.map(publicStatusStep),
     blastRadius,
   };

@@ -162,7 +162,7 @@ recordDecision({epicKey, text, type}) -> {memId}                // delegates to 
 ```
 Input validation (max 8 steps, allowed workerTypes from WP3 registry). Action input schemas delivered as `src/actions/actions.manifest.yml` for WP9.
 
-Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. `blastRadius` is the recomputed preview card (`previewBlastRadius`). It is not stored and it is not a Jira write. `dispatch-run` includes it only when the run was still `planning`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt, reviewedThroughWave, leadAction, budget}` and each step includes `workerType`, `dependsOn`, and `childIssueKey` (`null` until the child exists). `budget` is the run cap and the measured usage (`maxSteps`, `maxModelCalls`, `wallClockMs`, `usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). It is not a critical-path ETA. `plan-split` also returns `dependsOn` on each step. `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
+Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. `blastRadius` is the recomputed preview card (`previewBlastRadius`). It is not stored and it is not a Jira write. `dispatch-run` includes it only when the run was still `planning`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt, reviewedThroughWave, leadAction, budget, criticalPath, eta, budgetOutlook}` and each step includes `workerType`, `dependsOn`, and `childIssueKey` (`null` until the child exists). `budget` is the stored cap and the measured usage (`maxSteps`, `maxModelCalls`, `wallClockMs`, `usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). `criticalPath` (`indexes`, `keys`, `durationMs`), `eta` (`remainingMs`, `finishAt`), and `budgetOutlook` (`over`, `reasons`) are computed from those steps and are not stored. `plan-split` also returns `dependsOn` on each step and `budgetReplan` (`applied`, `reason`, `mergedIdxs`). `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
 
 ### Acceptance criteria
 
@@ -404,7 +404,7 @@ lessonAsksForPerson(lesson) -> boolean
 
 ## Run budget (novelty #6, first slice)
 
-No new entity, scope, or queue. `run.budget` is one `any` attribute. Do not remove it once deployed. The 2026-11-17 critical path, ETA, and merge-when-over-budget are not this slice.
+No new entity, scope, or queue. `run.budget` is one `any` attribute. Do not remove it once deployed. The critical path and the merge are the next section. This slice only records.
 
 ```js
 initialRunBudget(now) -> Budget
@@ -425,7 +425,7 @@ readRunBudget(budget, startedAt) -> Budget
 // What get-run-status and the panel read. Caps come from the constants.
 
 isWithinRunBudget(budget) -> boolean
-// Read-only. Over budget does not block the run and does not re-plan.
+// Read-only. A false result does not block the run and does not merge.
 ```
 
 `createRun` stores the initial budget. `createSteps` adds one `usedSteps` per new work step in that batch (approval gates count, summarize does not) and skips the write when the batch adds none. `startRun` refreshes `elapsedMs` on the planning→running write. A step worker keeps an in-memory meter and `reportStep` flushes it once under the run lock. The lead flushes its own meter after the wave claim, still under that lock. `usedTokens` sums `usage.total_tokens`, or `input_tokens` plus `output_tokens`, from those chats. There is no run-level token cap; per-call `max_completion_tokens` is unchanged.
@@ -433,3 +433,43 @@ isWithinRunBudget(budget) -> boolean
 ### Acceptance criteria
 
 `npm test` covers: a new run stores the caps and zero usage; summarize does not increment `usedSteps`; a disabled model does not count; a chat that returns usage or throws does; usage past `maxModelCalls` stays on the run and leaves `status` alone. Scenario `run-budget` plans two steps, advances the simulator clock, dispatches, and drains with the scripted model on. It asserts the stored budget, `usedModelCalls` equal to the fake's chat count, token usage, elapsed wall-clock, and that the run stayed inside the caps. No production deploy.
+
+## Critical path and budget re-plan (novelty #6, second slice)
+
+No new entity, scope, queue, or attribute. The path and the ETA are computed from steps the caller already holds, the same way `previewBlastRadius` is. They are not written onto `run.budget`.
+
+```js
+criticalPathOf(steps, now) -> {indexes, keys, durationMs}
+// Longest chain of remaining work. dependsOn runs first; indexes are root-first.
+// Duration is STEP_DEADLINE_MS (12 min) unless the step has a positive integer
+// durationMs on itself or on input.durationMs. input is the existing any attribute.
+// summarize contributes 0 and is omitted. done contributes 0.
+// A waiting approval gate stays on the path. A running step with no specific
+// duration uses the time left until deadlineAt, or one full deadline if that
+// clock has already passed.
+
+scheduleFor(steps, budget, now) -> {criticalPath, eta, budgetOutlook}
+// eta is {remainingMs, finishAt}. finishAt is now + remainingMs.
+// budgetOutlook.reasons is any of 'wall-clock', 'steps', 'model-calls'.
+// Read-only. Does not merge.
+
+applyBudgetReplan(steps, budget, now) -> {steps, applied, reason, mergedIdxs, criticalPath, eta, budgetOutlook}
+// One pair, or none. reason is within-budget, merged, merged-still-over,
+// no-cheap-pair, or merge-would-not-help. Does not call a model.
+// Cheap means planned duration <= 12 min, and the step is not approval,
+// summarize, running, done, failed, or blocked.
+// Prefers the pair that shortens the critical path. Same workerType, then
+// a direct dependsOn edge, then the lowest indexes.
+// The merged step keeps the upstream workerType. Its duration is the longer
+// of the two, not the sum. Title is "left + right".
+// Indexes come back as 0..n-1. Call this before createSteps. dependsOn is
+// not patched after the row exists, so a stored plan is not rewritten.
+```
+
+`plan-split` calls `applyBudgetReplan` after the lesson pass and the blast-radius gate, and before `prepareStepDraft` / `createSteps`. A plan that fits does not change the `plan.created` event. A merge adds `detail.budgetReplan` on that same event. It does not write kind `replan` (that kind is the stall helper in `src/recorder/replan.js`). `get-run-status` and the panel loader call `scheduleFor` on the steps they already loaded.
+
+Over means elapsed + critical path `>` `wallClockMs`, or the projected work-step count `>` `maxSteps`, or `usedModelCalls` plus one call per remaining non-approval step `>` `maxModelCalls`. Equal to a cap is still inside, so eight serial default steps are not merged. Going over does not change `run.status`.
+
+### Acceptance criteria
+
+`npm test` covers the longest chain, the lower-index tie break, a specific duration, done steps, summarize, a waiting gate, a running deadline, an eight-step plan that is not merged, a merge that picks the pair on the critical path, a no-op when nothing would help, a step-cap sibling merge, and a model-call merge. Scenario `critical-path` plans a chain whose longest path includes an approval gate and skips a shorter branch, checks the ETA against the simulator clock, then plans a chain past `wallClockMs` and asserts the two cheap steps were merged, the new path is shorter, and the run stayed `planning`. No production deploy. `CONDUCTOR_LLM` stays off.

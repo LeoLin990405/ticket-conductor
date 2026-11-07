@@ -10,6 +10,8 @@ import { toOtlpJson } from '../recorder/otel.js';
 import * as store from '../store/index.js';
 import { describeRunMemory } from '../memory/lessons.js';
 import { panelModel, planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
+import { readRunBudget } from '../run/budget.js';
+import { resolveScheduleNow, scheduleFor } from '../run/criticalPath.js';
 
 const { getRun, listRunsByEpic, listSteps } = store;
 
@@ -87,6 +89,7 @@ export async function loadRun(runId) {
       planCard: '',
       events: [],
       timeline: [],
+      schedule: null,
     };
   }
   const eventsPromise = typeof store.listEventsByRun === 'function'
@@ -111,6 +114,14 @@ export async function loadRun(runId) {
     planCard,
     appliedRequestKeys,
   }));
+  // Same steps this load already fetched. The panel badge that draws the
+  // path is a later slice; the numbers are here so that badge does not
+  // need a second KVS query. Nothing is written back onto the run.
+  const schedule = scheduleFor(
+    steps,
+    readRunBudget(run.budget, run.createdAt),
+    resolveScheduleNow(undefined, run),
+  );
   return {
     run,
     steps,
@@ -119,6 +130,7 @@ export async function loadRun(runId) {
     events,
     timeline: buildTimeline(events),
     blast,
+    schedule,
   };
 }
 

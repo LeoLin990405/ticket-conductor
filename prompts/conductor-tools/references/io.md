@@ -74,7 +74,10 @@ Success:
       "usedTokens": 0,
       "elapsedMs": 0,
       "startedAt": 1700000000000
-    }
+    },
+    "criticalPath": { "indexes": [0], "keys": ["step-id"], "durationMs": 720000 },
+    "eta": { "remainingMs": 720000, "finishAt": 1700000720000 },
+    "budgetOutlook": { "over": false, "reasons": [] }
   },
   "steps": [
     {
@@ -90,7 +93,7 @@ Success:
 }
 ```
 
-`run` is null and `steps` is empty when the Epic has no run. `status` on a run is `planning`, `running`, `blocked`, `done`, `failed`, or `awaiting-review`. `budget` is the cap (`maxSteps`, `maxModelCalls`, `wallClockMs`) and the measured usage (`usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). It is not a critical-path ETA. `usedTokens` counts provider usage from chats that ran. A disabled model leaves the call and token counters at 0.
+`run` is null and `steps` is empty when the Epic has no run. `status` on a run is `planning`, `running`, `blocked`, `done`, `failed`, or `awaiting-review`. `budget` is the cap (`maxSteps`, `maxModelCalls`, `wallClockMs`) and the measured usage (`usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). It is stored. `criticalPath`, `eta`, and `budgetOutlook` are computed from the steps in this response and the caller's clock. They are not stored. `criticalPath.indexes` is the longest chain of remaining work (`dependsOn`, root first). Each step takes 12 minutes unless that step's `input.durationMs` is a positive integer. `summarize` is not on the path. An approval gate that is not done is. `eta.remainingMs` is that chain. `eta.finishAt` is the clock plus `remainingMs`. `budgetOutlook.reasons` is empty, or any of `wall-clock`, `steps`, and `model-calls`. `usedTokens` counts provider usage from chats that ran. A disabled model leaves the call and token counters at 0.
 
 ## recall-memory
 
