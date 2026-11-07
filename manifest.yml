@@ -306,9 +306,10 @@ app:
           # Digests (about 1 KB each) and the last lead decision. One any value.
           ledger:
             type: any
-          # Novelty #6. Caps and measured usage the panel reads later.
-          # One any value. Do not remove this attribute once it is deployed.
-          # Critical-path ETA is not stored here.
+          # Novelty #6. Caps and measured usage. One any value.
+          # Do not remove this attribute once it is deployed.
+          # Critical path and ETA are computed when status is read.
+          # They are not stored on this attribute.
           budget:
             type: any
         indexes:

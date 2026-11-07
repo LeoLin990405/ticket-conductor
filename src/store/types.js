@@ -200,7 +200,8 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  * @property {object} [budget] Run caps and measured usage (novelty #6).
  *   One `any` value: `maxSteps`, `maxModelCalls`, `wallClockMs`, `usedSteps`,
  *   `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`. Do not remove
- *   this attribute once it is deployed. It is not a critical-path ETA.
+ *   this attribute once it is deployed. The critical path and the ETA are
+ *   computed on read (`src/run/criticalPath.js`). They are not stored here.
  */
 
 /**

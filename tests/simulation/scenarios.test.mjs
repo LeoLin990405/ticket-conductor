@@ -24,6 +24,11 @@ import {
   RUN_WALL_CLOCK_MS,
   isWithinRunBudget,
 } from '../../src/run/budget.js';
+import {
+  REPLAN_MERGED,
+  REPLAN_WITHIN_BUDGET,
+  criticalPathOf,
+} from '../../src/run/criticalPath.js';
 import { approveGate } from '../../src/run/approval.js';
 import { STEP_DEADLINE_MS } from '../../src/run/dependencies.js';
 import { STUCK_QUEUED_MS } from '../../src/store/types.js';
@@ -2123,6 +2128,143 @@ testSerial('a run stores its step, model, and wall-clock budget', async () => {
     assert.equal(status.run.budget.maxSteps, RUN_MAX_STEPS);
     assert.deepEqual(world.fetches, []);
     assertWithinBudget(world.sdk, 'run-budget');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('the critical path, the ETA, and a merge when the budget is over', async () => {
+  // Planning only. No dispatch, so nothing is written to Jira and the model
+  // stays off. The first plan fits. The second is one chain that is longer
+  // than the wall-clock cap until two cheap steps are joined.
+  const world = await createWorld();
+  const longMs = 70 * 60 * 1000;
+  try {
+    const fit = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Find refund issues', workerType: 'research', input: 'refunds', dependsOn: [] },
+        { title: 'Find ledger issues', workerType: 'research', input: 'ledger', dependsOn: [] },
+        { title: 'Draft the refund spec', workerType: 'draft-spec', input: 'spec', dependsOn: [0] },
+        { title: 'Check capture links', workerType: 'check-deps', input: 'links', dependsOn: [2] },
+        { title: 'Approve the spec', workerType: 'approval', input: 'approve', dependsOn: [3] },
+      ],
+    });
+    assert.equal(fit.ok, true, fit.error);
+    assert.equal(fit.budgetReplan.applied, false);
+    assert.equal(fit.budgetReplan.reason, REPLAN_WITHIN_BUDGET);
+    assert.equal(fit.steps.length, 5);
+    assert.equal(fit.steps[4].workerType, 'approval');
+    assert.deepEqual(fit.steps[2].dependsOn, [0]);
+    assert.deepEqual(fit.steps[4].dependsOn, [3]);
+
+    const fitRun = await world.store.getRun(fit.runId);
+    assert.equal(fitRun.status, 'planning');
+    assert.equal(fitRun.budget.usedSteps, 5);
+    assert.equal(Object.hasOwn(fitRun.budget, 'criticalPath'), false);
+    assert.equal(Object.hasOwn(fitRun, 'eta'), false);
+    assert.equal(Object.hasOwn(fitRun, 'criticalPath'), false);
+    const fitEvents = await world.store.listEventsByRun(fit.runId);
+    const fitCreated = fitEvents.find((event) => event.kind === 'plan.created');
+    assert.equal(Object.hasOwn(fitCreated.detail, 'budgetReplan'), false);
+    assert.equal(fitEvents.some((event) => event.kind === 'replan'), false);
+
+    const fitStatus = await world.invoke('get-run-status', { runId: fit.runId });
+    assert.equal(fitStatus.ok, true);
+    // 0 -> 2 -> 3 -> 4. Step 1 is a shorter branch and is not on the path.
+    // The approval gate is waiting-work: it is on the path. Summarize is
+    // not in the plan yet, so it cannot extend the ETA.
+    assert.deepEqual(fitStatus.run.criticalPath.indexes, [0, 2, 3, 4]);
+    assert.equal(fitStatus.run.criticalPath.indexes.includes(1), false);
+    assert.equal(fitStatus.run.criticalPath.durationMs, 4 * STEP_DEADLINE_MS);
+    assert.equal(fitStatus.run.eta.remainingMs, 4 * STEP_DEADLINE_MS);
+    assert.equal(fitStatus.run.eta.finishAt, world.clock.now + fitStatus.run.eta.remainingMs);
+    assert.equal(fitStatus.run.budgetOutlook.over, false);
+    assert.deepEqual(fitStatus.run.budgetOutlook.reasons, []);
+    const fitSteps = await world.store.listSteps(fit.runId);
+    assert.deepEqual(
+      fitStatus.run.criticalPath.keys,
+      [0, 2, 3, 4].map((idx) => fitSteps.find((row) => row.idx === idx).stepId),
+    );
+    assert.equal(fitStatus.run.budget.usedSteps, 5);
+    assert.equal(fitStatus.run.budget.maxSteps, RUN_MAX_STEPS);
+    assert.equal(Object.hasOwn(fitStatus.run.budget, 'criticalPath'), false);
+
+    const advanced = 5 * 60 * 1000;
+    world.clock.advance(advanced);
+    const later = await world.invoke('get-run-status', { runId: fit.runId });
+    assert.equal(later.run.eta.remainingMs, fitStatus.run.eta.remainingMs);
+    assert.equal(later.run.eta.finishAt, fitStatus.run.eta.finishAt + advanced);
+    assert.equal(later.run.eta.finishAt, world.clock.now + later.run.eta.remainingMs);
+    assert.equal(later.run.budget.elapsedMs, 0);
+    assert.equal(later.run.budgetOutlook.over, false);
+
+    const heavy = [
+      { title: 'Scan refund issues', workerType: 'research', input: 'refunds', dependsOn: [] },
+      { title: 'Scan ledger rows', workerType: 'research', input: 'ledger', dependsOn: [0] },
+      {
+        title: 'Write the long spec',
+        workerType: 'draft-spec',
+        input: 'long spec',
+        durationMs: longMs,
+        dependsOn: [1],
+      },
+      { title: 'Check capture links', workerType: 'check-deps', input: 'links', dependsOn: [2] },
+    ];
+    const before = criticalPathOf(heavy.map((row, idx) => ({ ...row, idx })), world.clock.now);
+    assert.deepEqual(before.indexes, [0, 1, 2, 3]);
+    assert.equal(before.durationMs, (3 * STEP_DEADLINE_MS) + longMs);
+    assert.ok(before.durationMs > RUN_WALL_CLOCK_MS);
+
+    const merged = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: `${GOAL} on a long spec`,
+      steps: heavy,
+    });
+    assert.equal(merged.ok, true, merged.error);
+    assert.equal(merged.budgetReplan.applied, true);
+    assert.equal(merged.budgetReplan.reason, REPLAN_MERGED);
+    assert.deepEqual(merged.budgetReplan.mergedIdxs, [0, 1]);
+    assert.equal(merged.steps.length, 3);
+    assert.equal(merged.steps[0].title, 'Scan refund issues + Scan ledger rows');
+    assert.equal(merged.steps[0].workerType, 'research');
+    assert.equal(merged.steps[0].input.merged, true);
+    assert.equal(merged.steps[0].input.durationMs, STEP_DEADLINE_MS);
+    assert.equal(merged.steps[1].title, 'Write the long spec');
+    assert.equal(merged.steps[1].input.durationMs, longMs);
+    assert.deepEqual(merged.steps[1].dependsOn, [0]);
+    assert.equal(merged.steps[2].workerType, 'check-deps');
+    assert.deepEqual(merged.steps[2].dependsOn, [1]);
+
+    const mergedRun = await world.store.getRun(merged.runId);
+    assert.equal(mergedRun.status, 'planning');
+    assert.equal(mergedRun.budget.usedSteps, 3);
+    assert.equal(Object.hasOwn(mergedRun.budget, 'criticalPath'), false);
+    const mergedEvents = await world.store.listEventsByRun(merged.runId);
+    const mergedCreated = mergedEvents.find((event) => event.kind === 'plan.created');
+    assert.deepEqual(mergedCreated.detail.budgetReplan.mergedIdxs, [0, 1]);
+    assert.equal(mergedEvents.some((event) => event.kind === 'replan'), false);
+
+    const mergedStatus = await world.invoke('get-run-status', { runId: merged.runId });
+    const expected = STEP_DEADLINE_MS + longMs + STEP_DEADLINE_MS;
+    assert.deepEqual(mergedStatus.run.criticalPath.indexes, [0, 1, 2]);
+    assert.equal(mergedStatus.run.criticalPath.durationMs, expected);
+    assert.equal(mergedStatus.run.eta.remainingMs, expected);
+    assert.equal(mergedStatus.run.eta.finishAt, world.clock.now + expected);
+    assert.ok(expected <= RUN_WALL_CLOCK_MS);
+    assert.equal(mergedStatus.run.budgetOutlook.over, false);
+    const mergedSteps = await world.store.listSteps(merged.runId);
+    assert.deepEqual(
+      mergedStatus.run.criticalPath.keys,
+      mergedSteps.map((row) => row.stepId),
+    );
+    assert.equal(world.llm.calls.length, 0);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 0);
+    assert.deepEqual(world.fetches, []);
+    assertWithinBudget(world.sdk, 'critical-path');
   } finally {
     await world.close();
   }

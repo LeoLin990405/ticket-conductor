@@ -157,8 +157,9 @@ export function publicRun(run) {
       ? run.reviewedThroughWave
       : 0,
     leadAction: run.ledger?.lastDecision?.action || null,
-    // Caps and measured usage. The panel reads the same object off the
-    // stored run. No critical path and no ETA in this slice.
+    // Caps and measured usage, copied off the stored run. The critical
+    // path and the ETA are computed beside this object by `get-run-status`.
+    // They are not fields of `run.budget` and they are not stored.
     budget: readRunBudget(run.budget, run.createdAt),
   };
 }

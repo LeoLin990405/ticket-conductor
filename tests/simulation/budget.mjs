@@ -62,6 +62,9 @@ export const KVS_BUDGETS = Object.freeze({
   'approval-trigger': { reads: 183_000, writes: 69_000 },
   // Measured reads 263983, writes 93471. Two steps, scripted model, five minutes.
   'run-budget': { reads: 304_000, writes: 108_000 },
+  // Measured reads 33619, writes 22528 on 2026-11-07. Two plans, no dispatch.
+  // The first shows the critical path. The second merges two cheap steps.
+  'critical-path': { reads: 39_000, writes: 26_000 },
 });
 
 /**

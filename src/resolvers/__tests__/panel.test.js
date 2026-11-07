@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { STEP_DEADLINE_MS } from '../../run/dependencies.js';
 import { createMemoryStore, resetStore, setStore } from '../../store/index.js';
 import { issueKeyFrom, loadRun, loadRunsForIssue } from '../panelData.js';
 
@@ -50,6 +51,10 @@ test('loadRunsForIssue and loadRun return the epic run, steps, and effects', asy
     assert.equal(detail.effects.length, 1);
     assert.equal(detail.effects[0].kind, 'comment');
     assert.equal(detail.memories[0].memType, 'decision');
+    assert.deepEqual(detail.schedule.criticalPath.indexes, [0]);
+    assert.equal(detail.schedule.eta.remainingMs, STEP_DEADLINE_MS);
+    assert.equal(detail.schedule.budgetOutlook.over, false);
+    assert.equal(Object.hasOwn(detail.run, 'criticalPath'), false);
     assert.equal(detail.blast.title, 'Blast radius');
     assert.equal(detail.blast.appearance, 'information');
     assert.equal(

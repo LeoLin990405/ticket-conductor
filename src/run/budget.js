@@ -27,10 +27,10 @@
  * `usedTokens` is the sum of `usage.total_tokens`, or `input_tokens` plus
  * `output_tokens`, from chats that actually ran. There is no separate token
  * cap yet: the per-call `max_completion_tokens` already lives on each
- * `completeText` request. The 2026-11-17 slice is the one that reads these
- * numbers, computes a critical path, and merges steps when the run is over
- * budget. This module only records. Going over a cap does not change
- * `run.status` and does not enqueue a re-plan.
+ * `completeText` request. This module only records. Going over a cap does
+ * not change `run.status`. The critical path, the ETA, and the one-pair
+ * merge live in `criticalPath.js` and run from `plan-split` before the
+ * steps are stored. They are not written onto this object.
  *
  * The step brief's `budget` (tool calls, output bytes, one repair) is a
  * different object on the step. Do not mix the two.
@@ -205,8 +205,9 @@ export function applyRunBudget(budget, delta = {}) {
 
 /**
  * True when every measured counter is still inside its cap.
- * A false result is information for the panel and for the 2026-11-17
- * re-plan. Callers must not block the run because of it.
+ * A false result does not block the run and does not merge steps.
+ * The merge (`criticalPath.js`) looks at the projected path as well as
+ * these counters, and only while the plan is still a draft.
  *
  * @param {RunBudget} budget
  * @returns {boolean}
