@@ -68,6 +68,10 @@ export const KVS_BUDGETS = Object.freeze({
   // Measured reads 161912, writes 61097 on 2026-11-08. One duplicate fault,
   // one heal, the child issue created once. Other scenarios did not move.
   'chaos-counters': { reads: 187_000, writes: 71_000 },
+  // Measured reads 262686, writes 80090 on 2026-11-08. Kill, duplicate, and
+  // 429 in one run. Watchdog retry plus the effect retry. Other scenarios
+  // did not move.
+  'chaos-proof': { reads: 303_000, writes: 93_000 },
 });
 
 /**
