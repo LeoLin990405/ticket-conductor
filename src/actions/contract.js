@@ -160,6 +160,8 @@ export function publicRun(run) {
     // Caps and measured usage, copied off the stored run. The critical
     // path and the ETA are computed beside this object by `get-run-status`.
     // They are not fields of `run.budget` and they are not stored.
+    // `budget.chaos` is the three proof counters. The reader fills zeros
+    // when the row has not stored them yet.
     budget: readRunBudget(run.budget, run.createdAt),
   };
 }

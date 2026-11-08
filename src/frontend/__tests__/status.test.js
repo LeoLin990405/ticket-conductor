@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { canRetry, eventAppearance, isRunning, lozengeAppearance, subAgentLines } from '../status.js';
+import { canRetry, chaosSummary, eventAppearance, hasChaosActivity, isRunning, lozengeAppearance, subAgentLines } from '../status.js';
 
 test('lozenge appearance covers run, step, and effect statuses', () => {
   assert.equal(lozengeAppearance('running'), 'inprogress');
@@ -17,6 +17,17 @@ test('flight-recorder markers use a distinct lozenge', () => {
   assert.equal(eventAppearance('replan'), 'new');
   assert.equal(eventAppearance('step.succeeded'), 'success');
   assert.equal(eventAppearance('step.failed'), 'removed');
+});
+
+test('chaos summary stays quiet until a counter moves', () => {
+  assert.equal(chaosSummary(null), '0 injected, 0 healed, 0 duplicate writes');
+  assert.equal(hasChaosActivity(null), false);
+  assert.equal(hasChaosActivity({ injected: 0, healed: 0, duplicateWrites: 0 }), false);
+  assert.equal(
+    chaosSummary({ injected: 3, healed: 3, duplicateWrites: 0 }),
+    '3 injected, 3 healed, 0 duplicate writes',
+  );
+  assert.equal(hasChaosActivity({ injected: 1, healed: 0, duplicateWrites: 0 }), true);
 });
 
 test('retry is offered only for failed and blocked steps', () => {

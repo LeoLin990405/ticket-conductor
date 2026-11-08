@@ -21,6 +21,7 @@
  * @module effects/applier
  */
 
+import { recordDuplicateHealed, recordFaultInjected, recordJiraWrite, safeChaos } from '../chaos/counters.js';
 import { isFaultInjectionEnabled, jira429Response, takeJira429 } from '../chaos/faults.js';
 import { recordEvent } from '../recorder/log.js';
 import { getStore } from '../store/index.js';
@@ -218,13 +219,24 @@ function faultEnvironment(deps) {
  * @param {Function} requestJira
  * @param {Record<string, string|undefined>} env
  * @param {string} requestKey
+ * @param {string} runId Run the counter is stored on. Empty when the effect has none.
+ * @param {any} store
+ * @param {object|null|undefined} logger
  * @returns {Function}
  */
-function guardJira429(requestJira, env, requestKey) {
+function guardJira429(requestJira, env, requestKey, runId, store, logger) {
   if (!isFaultInjectionEnabled(env)) return requestJira;
-  return (path, init) => {
+  return async (path, init) => {
     const fault = takeJira429(requestKey, env);
     if (!fault) return requestJira(path, init);
+    // The 429 is the injection. The heal is the later apply that succeeds.
+    // Count before returning so a retry cannot observe the effect as
+    // retrying with `injected` still at 0.
+    await safeChaos(logger, () => recordFaultInjected(store, {
+      runId,
+      requestKey,
+      kind: 'jira-429',
+    }, env));
     return jira429Response(fault.retryAfterSeconds ?? 1);
   };
 }
@@ -484,6 +496,14 @@ export function createEffectApplier(deps = {}) {
         return null;
       }
       if (effect.status === 'applied' || effect.status === 'failed') {
+        // Dropping an already-applied key is the heal for a duplicate
+        // fault. A closed gate skips the await, so this return is the same
+        // path production already took. `failed` is not a heal: the fault
+        // we count is the one that still applied exactly once.
+        const faultEnv = faultEnvironment(deps);
+        if (effect.status === 'applied' && isFaultInjectionEnabled(faultEnv)) {
+          await safeChaos(logger, () => recordDuplicateHealed(store, effect, faultEnv));
+        }
         return effect;
       }
       // Another invocation already claimed this row. Leave it alone. The
@@ -650,10 +670,14 @@ export function createEffectApplier(deps = {}) {
         toApply = { ...effect.payload, issueKey: childKey };
       }
 
+      const faultEnv = faultEnvironment(deps);
       const requestJira = guardJira429(
         await resolveRequestJira(deps),
-        faultEnvironment(deps),
+        faultEnv,
         requestKey,
+        typeof effect.runId === 'string' ? effect.runId : '',
+        store,
+        logger,
       );
       const attempt = (effect.tries ?? 0) + 1;
       let claimed;
@@ -731,6 +755,12 @@ export function createEffectApplier(deps = {}) {
               result: applied.result,
             },
           });
+        }
+        // The mutation finished once. Remember the key, heal a 429 if this
+        // was its retry, and count a second mutation if this key was
+        // already written. A closed gate does not await.
+        if (isFaultInjectionEnabled(faultEnv)) {
+          await safeChaos(logger, () => recordJiraWrite(store, applied, faultEnv));
         }
         return applied;
       } catch (error) {

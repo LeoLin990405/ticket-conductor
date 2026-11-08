@@ -30,6 +30,37 @@ export function lozengeAppearance(status) {
 }
 
 /**
+ * One line for the chaos proof. The panel shows it only when a counter
+ * has moved. Zeros stay on the data model (`loadRun` and `get-run-status`)
+ * so a later copy pass can always render them.
+ *
+ * @param {{injected?: number, healed?: number, duplicateWrites?: number}|null|undefined} chaos
+ * @returns {string}
+ */
+export function chaosSummary(chaos) {
+  const injected = Number.isInteger(chaos?.injected) && chaos.injected >= 0 ? chaos.injected : 0;
+  const healed = Number.isInteger(chaos?.healed) && chaos.healed >= 0 ? chaos.healed : 0;
+  const duplicateWrites = Number.isInteger(chaos?.duplicateWrites) && chaos.duplicateWrites >= 0
+    ? chaos.duplicateWrites
+    : 0;
+  return `${injected} injected, ${healed} healed, ${duplicateWrites} duplicate writes`;
+}
+
+/**
+ * True when the panel should show the chaos line. A run that never fired
+ * a fault stays visually the same.
+ *
+ * @param {{injected?: number, healed?: number, duplicateWrites?: number}|null|undefined} chaos
+ * @returns {boolean}
+ */
+export function hasChaosActivity(chaos) {
+  if (!chaos || typeof chaos !== 'object') return false;
+  return ['injected', 'healed', 'duplicateWrites'].some((field) => (
+    Number.isInteger(chaos[field]) && chaos[field] > 0
+  ));
+}
+
+/**
  * @param {string|undefined} status
  * @returns {boolean}
  */

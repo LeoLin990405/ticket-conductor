@@ -32,6 +32,16 @@
  * merge live in `criticalPath.js` and run from `plan-split` before the
  * steps are stored. They are not written onto this object.
  *
+ * Chaos counters (novelty #7) share this same `any` value so the panel
+ * does not need a new attribute. `chaos` is `{injected, healed,
+ * duplicateWrites}`. It is absent until a fault actually fires, and the
+ * fault gate is the only writer. A normal run, including production and
+ * staging, keeps the eight fields above and the row stays the same size.
+ * `readRunBudget` still returns zeros so status can render before the
+ * first fault. A later budget write (step count, model calls, elapsed)
+ * copies `chaos` through. Dropping it here would erase the proof the
+ * panel is showing.
+ *
  * The step brief's `budget` (tool calls, output bytes, one repair) is a
  * different object on the step. Do not mix the two.
  *
@@ -92,6 +102,77 @@ export function initialRunBudget(now) {
   };
 }
 
+/** Counter names stored on `budget.chaos`. The panel and get-run-status share this list. */
+export const CHAOS_COUNTER_FIELDS = Object.freeze([
+  'injected',
+  'healed',
+  'duplicateWrites',
+]);
+
+/**
+ * Zeros for a run that has not fired a fault. This object is for readers.
+ * Do not write it back onto the row: that would grow every run.
+ *
+ * @returns {{injected: number, healed: number, duplicateWrites: number}}
+ */
+export function emptyChaosCounters() {
+  return {
+    injected: 0,
+    healed: 0,
+    duplicateWrites: 0,
+  };
+}
+
+/**
+ * Read the three counters. A missing or damaged `chaos` object becomes
+ * zeros. The stored row is not changed.
+ *
+ * @param {unknown} budget
+ * @returns {{injected: number, healed: number, duplicateWrites: number}}
+ */
+export function readChaosCounters(budget) {
+  const counters = emptyChaosCounters();
+  if (!budget || typeof budget !== 'object' || Array.isArray(budget)) return counters;
+  const chaos = /** @type {Record<string, unknown>} */ (budget).chaos;
+  if (!chaos || typeof chaos !== 'object' || Array.isArray(chaos)) return counters;
+  const record = /** @type {Record<string, unknown>} */ (chaos);
+  for (const field of CHAOS_COUNTER_FIELDS) {
+    const value = record[field];
+    if (Number.isInteger(value) && /** @type {number} */ (value) >= 0) {
+      counters[field] = /** @type {number} */ (value);
+    }
+  }
+  return counters;
+}
+
+/**
+ * A stored `chaos` object worth keeping on the next budget write.
+ * Invalid shapes are dropped rather than copied forward. The store
+ * rejects those shapes on the way in, so this is the belt for a writer
+ * that built the object by hand.
+ *
+ * @param {unknown} budget
+ * @returns {{injected: number, healed: number, duplicateWrites: number}|null}
+ */
+function copyStoredChaos(budget) {
+  if (!budget || typeof budget !== 'object' || Array.isArray(budget)) return null;
+  const chaos = /** @type {Record<string, unknown>} */ (budget).chaos;
+  if (!chaos || typeof chaos !== 'object' || Array.isArray(chaos)) return null;
+  const record = /** @type {Record<string, unknown>} */ (chaos);
+  /** @type {Record<string, number>} */
+  const copied = {};
+  for (const field of CHAOS_COUNTER_FIELDS) {
+    const value = record[field];
+    if (!Number.isInteger(value) || /** @type {number} */ (value) < 0) return null;
+    copied[field] = /** @type {number} */ (value);
+  }
+  return {
+    injected: copied.injected,
+    healed: copied.healed,
+    duplicateWrites: copied.duplicateWrites,
+  };
+}
+
 /**
  * @param {unknown} value
  * @returns {value is RunBudget}
@@ -123,7 +204,10 @@ function isRunBudget(value) {
  */
 export function readRunBudget(budget, startedAt) {
   if (!isRunBudget(budget)) {
-    return initialRunBudget(Number.isFinite(startedAt) ? /** @type {number} */ (startedAt) : 0);
+    return {
+      ...initialRunBudget(Number.isFinite(startedAt) ? /** @type {number} */ (startedAt) : 0),
+      chaos: emptyChaosCounters(),
+    };
   }
   return {
     maxSteps: RUN_MAX_STEPS,
@@ -134,6 +218,9 @@ export function readRunBudget(budget, startedAt) {
     usedTokens: budget.usedTokens,
     elapsedMs: budget.elapsedMs,
     startedAt: budget.startedAt,
+    // Always present on the read model. Zeros when the row has no `chaos`
+    // key, which is every run that has not fired a fault.
+    chaos: readChaosCounters(budget),
   };
 }
 
@@ -191,7 +278,11 @@ export function applyRunBudget(budget, delta = {}) {
   const steps = Number.isInteger(delta.steps) && delta.steps > 0 ? delta.steps : 0;
   const calls = Number.isInteger(delta.calls) && delta.calls > 0 ? delta.calls : 0;
   const tokens = Number.isInteger(delta.tokens) && delta.tokens > 0 ? delta.tokens : 0;
-  return {
+  // Same key order as before. `chaos` is appended only when the row
+  // already has it, so a run that never fired a fault serialises to the
+  // same bytes.
+  /** @type {RunBudget} */
+  const next = {
     maxSteps: RUN_MAX_STEPS,
     maxModelCalls: RUN_MAX_MODEL_CALLS,
     wallClockMs: RUN_WALL_CLOCK_MS,
@@ -201,6 +292,9 @@ export function applyRunBudget(budget, delta = {}) {
     elapsedMs: elapsed,
     startedAt,
   };
+  const chaos = copyStoredChaos(budget);
+  if (chaos) next.chaos = chaos;
+  return next;
 }
 
 /**
@@ -272,4 +366,7 @@ export async function commitRunBudget(store, runId, delta, now) {
  * @property {number} usedTokens
  * @property {number} elapsedMs
  * @property {number} startedAt
+ * @property {{injected: number, healed: number, duplicateWrites: number}} [chaos]
+ *   Omitted on a stored budget until a fault counter moves. `readRunBudget`
+ *   always fills it in for the caller.
  */

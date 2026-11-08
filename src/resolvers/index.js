@@ -47,6 +47,7 @@ resolver.define('getRun', async (request) => {
       usedMemory: [],
       usedLessons: [],
       planCard: '',
+      chaos: null,
     };
   }
   return loadRun(runId);

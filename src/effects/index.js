@@ -26,6 +26,7 @@
  */
 
 import { recordEvent } from '../recorder/log.js';
+import { recordFaultInjected, safeChaos } from '../chaos/counters.js';
 import { resetFaultInjection, takeDuplicateEffect } from '../chaos/faults.js';
 import { getStore as getDefaultStore } from '../store/index.js';
 import { EFFECT_KINDS } from '../store/types.js';
@@ -327,6 +328,15 @@ export async function enqueueEffect(input, options = {}) {
       if (duplicate) {
         try {
           await pushEffectEvent(queue, buildEffectEvent(requestKey));
+          // The extra message is on the queue. Count the injection now,
+          // while we still know the run. The applier counts the heal when
+          // it drops the second delivery. A failed counter write does not
+          // fail the original enqueue.
+          await safeChaos(null, () => recordFaultInjected(store, {
+            runId: input.runId,
+            requestKey,
+            kind: 'duplicate-effect',
+          }, faultEnv));
         } catch (error) {
           console.error('[fault-injection] duplicate effect push failed', {
             requestKey,

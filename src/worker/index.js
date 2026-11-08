@@ -32,6 +32,7 @@ import {
 import { resolveDependencies } from '../run/dependencies.js';
 import { withLock } from '../run/locks.js';
 import { recordEvent } from '../recorder/log.js';
+import { recordFaultInjected, safeChaos } from '../chaos/counters.js';
 import { isFaultInjectionEnabled, takeKillWorker } from '../chaos/faults.js';
 import { demoHangDelayMs, shouldDemoHang } from '../watchdog/demo.js';
 import { briefForStep } from '../skills/brief.js';
@@ -498,6 +499,20 @@ export async function stepWorkerHandler(event, overrides) {
       }
     } catch (error) {
       if (error?.code === 'FAULT_KILL_WORKER') {
+        // The fault already fired. Count it on the run, then leave the
+        // step `running` so the watchdog is the thing that retries it.
+        // A counter write must not turn this into a failed step.
+        if (isFaultInjectionEnabled(dependencies.env)) {
+          await safeChaos(dependencies.logger, () => recordFaultInjected(
+            dependencies.store,
+            {
+              runId: claimedStep.runId,
+              stepId: claimedStep.stepId,
+              kind: 'kill-worker',
+            },
+            dependencies.env,
+          ));
+        }
         return {
           status: 'killed',
           reason: 'fault-injection',
@@ -518,6 +533,15 @@ export async function stepWorkerHandler(event, overrides) {
     // has been queued yet. A checkpoint that already consumed the fault
     // does not reach this line, because it throws.
     if (isFaultInjectionEnabled(dependencies.env) && takeKillWorker(claimedStep, dependencies.env)) {
+      await safeChaos(dependencies.logger, () => recordFaultInjected(
+        dependencies.store,
+        {
+          runId: claimedStep.runId,
+          stepId: claimedStep.stepId,
+          kind: 'kill-worker',
+        },
+        dependencies.env,
+      ));
       return {
         status: 'killed',
         reason: 'fault-injection',

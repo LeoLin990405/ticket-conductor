@@ -11,8 +11,10 @@
  *   change the retry delay.
  *
  * The schedule lives in this process only. It is not a Forge entity, not a
- * KVS key, and not a run attribute. A cold start forgets it. The panel
- * counters (injected, healed, duplicate writes) are a later slice.
+ * KVS key, and not a run attribute. A cold start forgets it. Which kill,
+ * duplicate, or 429 is still waiting to heal is the same kind of memory:
+ * the counters themselves are written onto `run.budget.chaos` by
+ * `chaos/counters.js` when one of them moves.
  *
  * The gate is closed unless the caller passes an environment that is
  * explicitly the simulator or the Forge development environment:
@@ -71,13 +73,166 @@ let pending = [];
 let sequence = 0;
 
 /**
- * Drop every armed fault. Tests and the simulator call this when a world
- * closes so one scenario cannot leak into the next.
+ * Outstanding kills, keyed by step id. The watchdog claims the entry when
+ * it retries that step. A cold start forgets it, same as the schedule.
+ *
+ * @type {Map<string, string>}
+ */
+const killedSteps = new Map();
+
+/**
+ * Request keys whose extra queue message has not been dropped yet.
+ * The value is the run the counter belongs to.
+ *
+ * @type {Map<string, string>}
+ */
+const duplicateKeys = new Map();
+
+/**
+ * Request keys that were answered with an injected 429 and have not yet
+ * been applied on the retry.
+ *
+ * @type {Map<string, string>}
+ */
+const rateLimitKeys = new Map();
+
+/**
+ * Request keys that already completed one Jira mutation while the gate
+ * was open. A second successful mutation of the same key is a duplicate
+ * write. The set is process memory. It is not a KVS row.
+ *
+ * @type {Set<string>}
+ */
+const writtenKeys = new Set();
+
+/**
+ * Drop every armed fault and every heal marker. Tests and the simulator
+ * call this when a world closes so one scenario cannot leak into the next.
  *
  * @returns {void}
  */
 export function resetFaultInjection() {
   pending = [];
+  killedSteps.clear();
+  duplicateKeys.clear();
+  rateLimitKeys.clear();
+  writtenKeys.clear();
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is string}
+ */
+function nonEmpty(value) {
+  return typeof value === 'string' && value.length > 0;
+}
+
+/**
+ * Remember a kill so the watchdog can count the retry as a heal.
+ * A closed gate stores nothing.
+ *
+ * @param {string} stepId
+ * @param {string} runId
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {boolean} True when the marker was stored.
+ */
+export function rememberKill(stepId, runId, env = process.env) {
+  if (!isFaultInjectionEnabled(env)) return false;
+  if (!nonEmpty(stepId) || !nonEmpty(runId)) return false;
+  killedSteps.set(stepId, runId);
+  return true;
+}
+
+/**
+ * Take the kill marker for one step. A closed gate returns null and
+ * leaves the marker, so a later open gate can still heal it.
+ *
+ * @param {string} stepId
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {string|null} Run id the kill was recorded against.
+ */
+export function claimKillHeal(stepId, env = process.env) {
+  if (!isFaultInjectionEnabled(env)) return null;
+  if (!nonEmpty(stepId) || !killedSteps.has(stepId)) return null;
+  const runId = killedSteps.get(stepId) ?? null;
+  killedSteps.delete(stepId);
+  return runId;
+}
+
+/**
+ * Remember a duplicate push so the applier can count the drop as a heal.
+ *
+ * @param {string} requestKey
+ * @param {string} runId
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {boolean}
+ */
+export function rememberDuplicate(requestKey, runId, env = process.env) {
+  if (!isFaultInjectionEnabled(env)) return false;
+  if (!nonEmpty(requestKey) || !nonEmpty(runId)) return false;
+  duplicateKeys.set(requestKey, runId);
+  return true;
+}
+
+/**
+ * @param {string} requestKey
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {string|null}
+ */
+export function claimDuplicateHeal(requestKey, env = process.env) {
+  if (!isFaultInjectionEnabled(env)) return null;
+  if (!nonEmpty(requestKey) || !duplicateKeys.has(requestKey)) return null;
+  const runId = duplicateKeys.get(requestKey) ?? null;
+  duplicateKeys.delete(requestKey);
+  return runId;
+}
+
+/**
+ * Remember an injected 429 so the successful retry can count as a heal.
+ *
+ * @param {string} requestKey
+ * @param {string} runId
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {boolean}
+ */
+export function rememberRateLimit(requestKey, runId, env = process.env) {
+  if (!isFaultInjectionEnabled(env)) return false;
+  if (!nonEmpty(requestKey) || !nonEmpty(runId)) return false;
+  rateLimitKeys.set(requestKey, runId);
+  return true;
+}
+
+/**
+ * @param {string} requestKey
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {string|null}
+ */
+export function claimRateLimitHeal(requestKey, env = process.env) {
+  if (!isFaultInjectionEnabled(env)) return null;
+  if (!nonEmpty(requestKey) || !rateLimitKeys.has(requestKey)) return null;
+  const runId = rateLimitKeys.get(requestKey) ?? null;
+  rateLimitKeys.delete(requestKey);
+  return runId;
+}
+
+/**
+ * Note one successful Jira mutation for a request key.
+ *
+ * The first success returns false. A later success for the same key
+ * returns true: that is a duplicate write. A closed gate returns false
+ * and does not remember the key, so production applies do not accumulate
+ * anything in this process.
+ *
+ * @param {string} requestKey
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {boolean} True when this key was already written once.
+ */
+export function rememberJiraWrite(requestKey, env = process.env) {
+  if (!isFaultInjectionEnabled(env)) return false;
+  if (!nonEmpty(requestKey)) return false;
+  if (writtenKeys.has(requestKey)) return true;
+  writtenKeys.add(requestKey);
+  return false;
 }
 
 /**
