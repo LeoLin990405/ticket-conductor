@@ -16,7 +16,10 @@ import test from 'node:test';
 import { defaultStepsJson } from '../../src/actions/handoff.js';
 import { FAULT_INJECTION_ENV, injectFault, SIMULATION_ENV } from '../../src/chaos/faults.js';
 import { accountPreviewWrites, isRollbackResidue, planCompensations, plannedRequestKey, previewBlastRadius } from '../../src/blast/preview.js';
+import { RETRY_BASE_SECONDS } from '../../src/effects/applier.js';
 import { effectApplierHandler, enqueueCompensations } from '../../src/effects/index.js';
+import { requestKeyFor } from '../../src/effects/requestKey.js';
+import { chaosSummary, hasChaosActivity } from '../../src/frontend/status.js';
 import { acceptLesson, addLesson, listLessons } from '../../src/memory/index.js';
 import { DIGEST_BYTE_BUDGET } from '../../src/run/digest.js';
 import {
@@ -2312,6 +2315,161 @@ testSerial('chaos counters record one duplicate and one heal on the run', async 
     assert.deepEqual(panel.chaos, status.run.budget.chaos);
     assert.deepEqual(world.fetches, []);
     assertWithinBudget(world.sdk, 'chaos-counters');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('chaos proof heals a kill, a duplicate, and a 429 in one run', async () => {
+  // One research step, three armed faults, each aimed at a different hook so
+  // the counters cannot hide behind each other:
+  // - duplicate-effect on the child-issue request key (the dispatch push)
+  // - jira-429 on the research-comment request key (the worker's one comment)
+  // - kill-worker on that step, after it has read its evidence
+  // The watchdog is what retries the kill. The effect queue's own delay is
+  // what retries the 429. The duplicate is dropped because the row is already
+  // applied. Jira still mutates each key once.
+  const world = await createWorld({
+    env: {
+      [FAULT_INJECTION_ENV]: 'simulation',
+      [SIMULATION_ENV]: '1',
+    },
+  });
+  try {
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] },
+      ],
+    });
+    assert.equal(planned.ok, true, planned.error);
+    assert.equal(planned.steps.length, 1);
+    const stepId = planned.steps[0].stepId;
+    const childKey = requestKeyFor({
+      runId: planned.runId,
+      stepId,
+      kind: 'createIssue',
+      discriminator: 'child-issue',
+    });
+    const commentKey = requestKeyFor({
+      runId: planned.runId,
+      stepId,
+      kind: 'comment',
+      discriminator: 'research-comment',
+    });
+
+    const before = await world.invoke('get-run-status', { runId: planned.runId });
+    assert.deepEqual(before.run.budget.chaos, { injected: 0, healed: 0, duplicateWrites: 0 });
+    assert.equal(Object.hasOwn((await world.store.getRun(planned.runId)).budget, 'chaos'), false);
+
+    // Arm after the plan and before dispatch. A fault with no target would
+    // hit whichever hook ran first, and the 429 and the duplicate would
+    // land on the same child issue.
+    assert.equal(injectFault({ type: 'duplicate-effect', requestKey: childKey }, world.env).armed, true);
+    assert.equal(injectFault({ type: 'jira-429', requestKey: commentKey }, world.env).armed, true);
+    assert.equal(injectFault({ type: 'kill-worker', stepId }, world.env).armed, true);
+
+    const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
+    assert.equal(dispatched.ok, true, dispatched.error);
+    const killed = await world.drain();
+    assert.equal(killed.length, 1);
+    assert.equal(killed[0].status, 'killed');
+    assert.equal(killed[0].fault, 'kill-worker');
+    assert.equal(killed[0].at, 'after-evidence');
+
+    // The child exists. The comment does not: the kill returned before
+    // enqueueEffect. The second child-issue delivery was dropped.
+    const hung = (await world.store.listSteps(planned.runId)).find((step) => step.stepId === stepId);
+    assert.equal(hung.status, 'running');
+    assert.equal(hung.attempt, 0);
+    assert.equal(typeof hung.childIssueKey, 'string');
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+    assert.equal(
+      world.jira.mutationsOf('comment').filter((comment) => comment.issueKey === hung.childIssueKey).length,
+      0,
+    );
+    const childEffect = await world.store.getEffect(childKey);
+    assert.equal(childEffect.status, 'applied');
+    assert.equal(childEffect.tries, 1);
+    assert.equal(await world.store.getEffect(commentKey), null);
+    const afterKill = await world.invoke('get-run-status', { runId: planned.runId });
+    assert.deepEqual(afterKill.run.budget.chaos, { injected: 2, healed: 1, duplicateWrites: 0 });
+
+    // The deadline has not passed, so the watchdog leaves the killed step.
+    const tooSoon = await world.watchdog.run();
+    assert.equal(tooSoon.retriedSteps.length, 0);
+    assert.equal((await world.store.getStep(stepId)).attempt, 0);
+
+    world.clock.advance(STEP_DEADLINE_MS + 1000);
+    const pass = await world.watchdog.run();
+    assert.equal(pass.retriedSteps.length, 1);
+    assert.equal(pass.retriedSteps[0].stepId, stepId);
+    assert.equal(pass.retriedSteps[0].attempt, 1);
+    const healedKill = await world.invoke('get-run-status', { runId: planned.runId });
+    assert.deepEqual(healedKill.run.budget.chaos, { injected: 2, healed: 2, duplicateWrites: 0 });
+
+    // The retry finishes the step and queues the comment. That comment's
+    // first Jira call is the injected 429, so the effect sits in `retrying`
+    // until the queue delay elapses. The wave report and the memory comment
+    // are different request keys and apply on this same drain.
+    await world.drain();
+    const retrying = await world.store.getEffect(commentKey);
+    assert.equal(retrying.status, 'retrying');
+    assert.equal(retrying.tries, 1);
+    assert.equal(world.bus.ready('effect-queue'), 0);
+    assert.equal(world.bus.size('effect-queue'), 1);
+    assert.equal(
+      world.jira.mutationsOf('comment').filter((comment) => comment.issueKey === hung.childIssueKey).length,
+      0,
+    );
+    const during429 = await world.invoke('get-run-status', { runId: planned.runId });
+    assert.deepEqual(during429.run.budget.chaos, { injected: 3, healed: 2, duplicateWrites: 0 });
+
+    // First failure waits RETRY_BASE_SECONDS. The clock, not a sleep, is
+    // what makes that redelivery ready.
+    world.clock.advance(RETRY_BASE_SECONDS * 1000);
+    await world.drain();
+
+    const finished = await world.store.getRun(planned.runId);
+    assert.equal(finished.status, 'done');
+    const status = await world.invoke('get-run-status', { runId: planned.runId });
+    assert.equal(status.run.status, 'done');
+    assert.deepEqual(status.run.budget.chaos, { injected: 3, healed: 3, duplicateWrites: 0 });
+    assert.deepEqual(finished.budget.chaos, status.run.budget.chaos);
+
+    const steps = await world.store.listSteps(planned.runId);
+    const step = steps.find((item) => item.stepId === stepId);
+    assert.equal(step.status, 'done');
+    assert.equal(step.attempt, 1);
+    assert.equal(step.childIssueKey, hung.childIssueKey);
+    const appliedComment = await world.store.getEffect(commentKey);
+    assert.equal(appliedComment.status, 'applied');
+    assert.equal(appliedComment.tries, 2);
+    assert.equal(typeof appliedComment.result.commentId, 'string');
+    assert.equal((await world.store.getEffect(childKey)).tries, 1);
+
+    const events = await world.store.listEventsByRun(planned.runId);
+    const retried = events.filter((event) => event.kind === 'step.retried' && event.stepId === stepId);
+    assert.equal(retried.length, 1);
+    assert.equal(retried[0].detail.attempt, 1);
+    const selfHeal = events.filter((event) => event.kind === 'watchdog.self-heal' && event.stepId === stepId);
+    assert.equal(selfHeal.length, 1);
+
+    assertOneChildPerWorkStep(world, steps);
+    assertCommentLedger(world, DEMO_KEYS.refundsEpic, { memory: 1, waves: 1 });
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+    assert.equal(world.bus.size('effect-queue'), 0);
+    assert.equal(world.bus.size('step-queue'), 0);
+
+    const panel = await loadRun(planned.runId);
+    assert.deepEqual(panel.chaos, status.run.budget.chaos);
+    assert.equal(hasChaosActivity(panel.chaos), true);
+    assert.equal(chaosSummary(panel.chaos), '3 injected, 3 healed, 0 duplicate writes');
+    assert.equal(world.llm.calls.length, 0);
+    assert.deepEqual(world.fetches, []);
+    assertWithinBudget(world.sdk, 'chaos-proof');
   } finally {
     await world.close();
   }
