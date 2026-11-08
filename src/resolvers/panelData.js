@@ -10,7 +10,7 @@ import { toOtlpJson } from '../recorder/otel.js';
 import * as store from '../store/index.js';
 import { describeRunMemory } from '../memory/lessons.js';
 import { panelModel, planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
-import { readRunBudget } from '../run/budget.js';
+import { readChaosCounters, readRunBudget } from '../run/budget.js';
 import { resolveScheduleNow, scheduleFor } from '../run/criticalPath.js';
 
 const { getRun, listRunsByEpic, listSteps } = store;
@@ -90,6 +90,7 @@ export async function loadRun(runId) {
       events: [],
       timeline: [],
       schedule: null,
+      chaos: null,
     };
   }
   const eventsPromise = typeof store.listEventsByRun === 'function'
@@ -122,6 +123,10 @@ export async function loadRun(runId) {
     readRunBudget(run.budget, run.createdAt),
     resolveScheduleNow(undefined, run),
   );
+  // Same run row this load already fetched. Zeros when no fault has fired,
+  // so the panel can render the line without a second read. The copy is
+  // one sentence; the 2026-11-28 pass is the one that polishes it.
+  const chaos = readChaosCounters(run.budget);
   return {
     run,
     steps,
@@ -131,6 +136,7 @@ export async function loadRun(runId) {
     timeline: buildTimeline(events),
     blast,
     schedule,
+    chaos,
   };
 }
 

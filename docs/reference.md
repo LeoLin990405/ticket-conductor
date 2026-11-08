@@ -141,7 +141,9 @@ That body arms one in-memory fault and does not plan or dispatch. Optional
 fields are `stepId`, `requestKey`, and `retryAfterSeconds` (0–60, default 1,
 used as the `Retry-After` header on a 429). The secret check still applies.
 The fault is stored only when the simulation or development flag above is
-on. Create the webtrigger with
+on. A fired fault writes `injected`, `healed`, and `duplicateWrites` onto
+`run.budget.chaos` (the existing budget attribute). `get-run-status` returns
+that object. A closed gate does not write it. Create the webtrigger with
 `forge webtrigger create -e development -s <site> -p jira -f dev-dispatch`.
 
 ## Platform limits the design depends on

@@ -162,7 +162,7 @@ recordDecision({epicKey, text, type}) -> {memId}                // delegates to 
 ```
 Input validation (max 8 steps, allowed workerTypes from WP3 registry). Action input schemas delivered as `src/actions/actions.manifest.yml` for WP9.
 
-Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. `blastRadius` is the recomputed preview card (`previewBlastRadius`). It is not stored and it is not a Jira write. `dispatch-run` includes it only when the run was still `planning`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt, reviewedThroughWave, leadAction, budget, criticalPath, eta, budgetOutlook}` and each step includes `workerType`, `dependsOn`, and `childIssueKey` (`null` until the child exists). `budget` is the stored cap and the measured usage (`maxSteps`, `maxModelCalls`, `wallClockMs`, `usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). `criticalPath` (`indexes`, `keys`, `durationMs`), `eta` (`remainingMs`, `finishAt`), and `budgetOutlook` (`over`, `reasons`) are computed from those steps and are not stored. `plan-split` also returns `dependsOn` on each step and `budgetReplan` (`applied`, `reason`, `mergedIdxs`). `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
+Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. `blastRadius` is the recomputed preview card (`previewBlastRadius`). It is not stored and it is not a Jira write. `dispatch-run` includes it only when the run was still `planning`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt, reviewedThroughWave, leadAction, budget, criticalPath, eta, budgetOutlook}` and each step includes `workerType`, `dependsOn`, and `childIssueKey` (`null` until the child exists). `budget` is the stored cap and the measured usage (`maxSteps`, `maxModelCalls`, `wallClockMs`, `usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). `budget.chaos` is `{injected, healed, duplicateWrites}`. The reader returns zeros when the row has not stored `chaos`. The object is written only when the fault gate is open and a counter moves. It is not a new attribute. `criticalPath` (`indexes`, `keys`, `durationMs`), `eta` (`remainingMs`, `finishAt`), and `budgetOutlook` (`over`, `reasons`) are computed from those steps and are not stored. `plan-split` also returns `dependsOn` on each step and `budgetReplan` (`applied`, `reason`, `mergedIdxs`). `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
 
 ### Acceptance criteria
 
@@ -476,7 +476,23 @@ Over means elapsed + critical path `>` `wallClockMs`, or the projected work-step
 
 ## Simulator fault injection (novelty #7, first slice)
 
-No new entity, scope, queue, or attribute. The schedule is an in-memory list in `src/chaos/faults.js`. It is not written to KVS and it is not returned by `get-run-status`. Injected, healed, and duplicate-write counters are the next slice.
+No new entity, scope, queue, or attribute. The schedule is an in-memory list in `src/chaos/faults.js`. It is not written to KVS and it is not returned by `get-run-status`.
+
+The counters are the second slice. They share `run.budget` (`any`). `chaos` is omitted until a counter moves, and only while the fault gate is open.
+
+```js
+// Stored on run.budget.chaos. Absent means all three are 0.
+{ injected, healed, duplicateWrites }
+
+// injected: the fault fired (kill stopped the worker, the extra effect
+//   message was pushed, or the applier returned the injected 429).
+// healed: the watchdog retried that killed step, the applier dropped that
+//   duplicate request key, or the retry after that 429 applied.
+// duplicateWrites: a Jira mutation completed twice for one request key.
+//   The duplicate-effect path keeps this at 0.
+```
+
+`get-run-status` returns `budget.chaos` (zeros when the row has no `chaos` key). The panel loader returns the same three numbers as `chaos`. A closed gate does not read or write them.
 
 ```js
 isFaultInjectionEnabled(env) -> boolean
@@ -497,4 +513,4 @@ resetFaultInjection() -> void
 
 ### Acceptance criteria
 
-`npm test` covers a closed gate (missing flag, simulation without `CONDUCTOR_SIMULATION`, development without `CONDUCTOR_APP_ENV`, and production or staging even when the other variables are set), including a worker that still finishes and a Jira call that is not a 429. It also covers each fault: a kill after a Jira read with no queued effect, a duplicate delivery that writes Jira once, and a 429 that retries and then applies. No production deploy. `CONDUCTOR_LLM` stays off.
+`npm test` covers a closed gate (missing flag, simulation without `CONDUCTOR_SIMULATION`, development without `CONDUCTOR_APP_ENV`, and production or staging even when the other variables are set), including a worker that still finishes and a Jira call that is not a 429. It also covers each fault: a kill after a Jira read with no queued effect, a duplicate delivery that writes Jira once, and a 429 that retries and then applies. The counters move only while the gate is open: one `injected` per fired fault, one `healed` for the watchdog retry, the dropped duplicate, or the 429 retry, and `duplicateWrites` only when Jira mutates one request key twice. A closed gate leaves `budget.chaos` absent. Scenario `chaos-counters` is one duplicate and one heal. No production deploy. `CONDUCTOR_LLM` stays off.

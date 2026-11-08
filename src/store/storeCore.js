@@ -279,6 +279,7 @@ function validateRunRecord(record) {
  * Caps and counters stored on `run.budget`. Integers only, so a later
  * compare-and-swap would not need a float condition. This slice does not
  * compare-and-swap the budget; it is rewritten with the rest of the row.
+ * `chaos`, when present, is three more integers on that same object.
  *
  * @param {unknown} value
  * @returns {void}
@@ -296,6 +297,21 @@ function validateRunBudget(value) {
     'startedAt',
   ]) {
     assertInteger(budget[field], `run.budget.${field}`, { min: 0 });
+  }
+  // Optional. A run that has not fired a fault omits `chaos`, so the stored
+  // row is the same size as before this object existed. When it is present
+  // it is the three proof counters and nothing else.
+  if (budget.chaos !== undefined) {
+    const chaos = assertPlainObject(budget.chaos, 'run.budget.chaos');
+    const allowed = new Set(['injected', 'healed', 'duplicateWrites']);
+    for (const key of Object.keys(chaos)) {
+      if (!allowed.has(key)) {
+        throw new StoreValidationError(`run.budget.chaos.${key} is not a chaos counter`);
+      }
+    }
+    for (const field of allowed) {
+      assertInteger(chaos[field], `run.budget.chaos.${field}`, { min: 0 });
+    }
   }
 }
 

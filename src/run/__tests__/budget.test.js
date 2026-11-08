@@ -22,6 +22,7 @@ import {
   initialRunBudget,
   isWithinRunBudget,
   noteModelResult,
+  readRunBudget,
 } from '../budget.js';
 
 const STARTED = 1_700_000_000_000;
@@ -146,6 +147,27 @@ test('usage past the model-call cap does not change the run', async () => {
   assert.equal(moved.usedSteps, 0);
 });
 
+test('applyRunBudget keeps chaos counters and does not invent them', () => {
+  const budget = initialRunBudget(STARTED);
+  const plain = applyRunBudget(budget, { steps: 1, now: STARTED });
+  assert.equal(Object.hasOwn(plain, 'chaos'), false);
+  assert.deepEqual(readRunBudget(budget, STARTED).chaos, {
+    injected: 0,
+    healed: 0,
+    duplicateWrites: 0,
+  });
+  const withChaos = {
+    ...budget,
+    chaos: { injected: 2, healed: 1, duplicateWrites: 0 },
+  };
+  const next = applyRunBudget(withChaos, { steps: 1, now: STARTED + 1000 });
+  assert.equal(next.usedSteps, 1);
+  assert.equal(next.elapsedMs, 1000);
+  assert.deepEqual(next.chaos, { injected: 2, healed: 1, duplicateWrites: 0 });
+  assert.equal(Object.keys(next).at(-1), 'chaos');
+  assert.deepEqual(readRunBudget(next, STARTED).chaos, next.chaos);
+});
+
 test('a budget missing a counter is rejected', async () => {
   const store = createMemoryStore({ now: () => STARTED });
   const run = await store.createRun(runInput());
@@ -153,4 +175,22 @@ test('a budget missing a counter is rejected', async () => {
     store.updateRun(run.runId, { budget: { maxSteps: 8 } }),
     { name: 'StoreValidationError' },
   );
+  await assert.rejects(
+    store.updateRun(run.runId, {
+      budget: { ...run.budget, chaos: { injected: 1 } },
+    }),
+    { name: 'StoreValidationError' },
+  );
+  const stored = await store.updateRun(run.runId, {
+    budget: {
+      ...run.budget,
+      chaos: { injected: 1, healed: 1, duplicateWrites: 0 },
+    },
+  });
+  assert.deepEqual(stored.budget.chaos, { injected: 1, healed: 1, duplicateWrites: 0 });
+  const kept = await store.updateRun(run.runId, {
+    budget: applyRunBudget(stored.budget, { steps: 1, now: STARTED }),
+  });
+  assert.equal(kept.budget.usedSteps, 1);
+  assert.deepEqual(kept.budget.chaos, stored.budget.chaos);
 });

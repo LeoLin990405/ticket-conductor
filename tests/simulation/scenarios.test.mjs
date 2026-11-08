@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { defaultStepsJson } from '../../src/actions/handoff.js';
+import { FAULT_INJECTION_ENV, injectFault, SIMULATION_ENV } from '../../src/chaos/faults.js';
 import { accountPreviewWrites, isRollbackResidue, planCompensations, plannedRequestKey, previewBlastRadius } from '../../src/blast/preview.js';
 import { effectApplierHandler, enqueueCompensations } from '../../src/effects/index.js';
 import { acceptLesson, addLesson, listLessons } from '../../src/memory/index.js';
@@ -32,6 +33,7 @@ import {
 import { approveGate } from '../../src/run/approval.js';
 import { STEP_DEADLINE_MS } from '../../src/run/dependencies.js';
 import { STUCK_QUEUED_MS } from '../../src/store/types.js';
+import { loadRun } from '../../src/resolvers/panelData.js';
 import { childIssueUpdated } from '../../src/triggers/childIssueUpdated.js';
 import { untrustedTagCounts } from '../../src/worker/guard.js';
 import { markActive, shouldScan } from '../../src/watchdog/gate.js';
@@ -2265,6 +2267,51 @@ testSerial('the critical path, the ETA, and a merge when the budget is over', as
     assert.equal(world.jira.mutationsOf('createIssue').length, 0);
     assert.deepEqual(world.fetches, []);
     assertWithinBudget(world.sdk, 'critical-path');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('chaos counters record one duplicate and one heal on the run', async () => {
+  // The gate is open for this world only. Other scenarios leave `env` empty,
+  // so their runs do not grow a chaos object.
+  const world = await createWorld({
+    env: {
+      [FAULT_INJECTION_ENV]: 'simulation',
+      [SIMULATION_ENV]: '1',
+    },
+  });
+  try {
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] },
+      ],
+    });
+    assert.equal(planned.ok, true, planned.error);
+    const before = await world.invoke('get-run-status', { runId: planned.runId });
+    assert.deepEqual(before.run.budget.chaos, { injected: 0, healed: 0, duplicateWrites: 0 });
+    assert.equal(Object.hasOwn((await world.store.getRun(planned.runId)).budget, 'chaos'), false);
+
+    // After the plan, before dispatch. The first push is the child issue.
+    // A second message for that same request key is the injected fault.
+    assert.equal(injectFault({ type: 'duplicate-effect' }, world.env).armed, true);
+    const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
+    assert.equal(dispatched.ok, true, dispatched.error);
+    await world.drain();
+
+    const status = await world.invoke('get-run-status', { runId: planned.runId });
+    assert.equal(status.run.status, 'done');
+    assert.deepEqual(status.run.budget.chaos, { injected: 1, healed: 1, duplicateWrites: 0 });
+    const stored = await world.store.getRun(planned.runId);
+    assert.deepEqual(stored.budget.chaos, { injected: 1, healed: 1, duplicateWrites: 0 });
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+    const panel = await loadRun(planned.runId);
+    assert.deepEqual(panel.chaos, status.run.budget.chaos);
+    assert.deepEqual(world.fetches, []);
+    assertWithinBudget(world.sdk, 'chaos-counters');
   } finally {
     await world.close();
   }

@@ -26,6 +26,8 @@
  * @module watchdog/watchdog
  */
 
+import { recordKillHealed, safeChaos } from '../chaos/counters.js';
+import { isFaultInjectionEnabled } from '../chaos/faults.js';
 import { isApprovalGate } from '../run/approval.js';
 import { recordEvent } from '../recorder/log.js';
 import { buildPartialReplan, STALL_REPLAN_THRESHOLD } from '../recorder/replan.js';
@@ -450,6 +452,15 @@ export function createWatchdog(dependencies) {
           },
         ],
       };
+    }
+
+    // A kill leaves the step `running` with no new status. The marker is
+    // process memory from the worker. A stuck step that was not killed
+    // does not match, and a closed gate does not enter this block, so a
+    // normal retry does not read the run again.
+    if (isFaultInjectionEnabled(env)) {
+      const healed = await safeChaos(logger, () => recordKillHealed(store, step, env));
+      if (healed) runCache.delete(step.runId);
     }
 
     await noteWatchdogLesson(store, step, 'watchdog-retry', {

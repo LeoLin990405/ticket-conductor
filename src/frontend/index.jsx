@@ -33,7 +33,7 @@ import { invoke, router, view } from '@forge/bridge';
 
 import { scrubTo } from '../recorder/timeline.js';
 import { dependencyIndent, layoutDependencyGraph } from './graph.js';
-import { canRetry, eventAppearance, isRunning, lozengeAppearance, subAgentLines } from './status.js';
+import { canRetry, chaosSummary, eventAppearance, hasChaosActivity, isRunning, lozengeAppearance, subAgentLines } from './status.js';
 
 /**
  * @param {string} issueKey
@@ -677,6 +677,7 @@ function App() {
     <Stack space="space.200">
       <Heading size="small">{run?.goal || runs[0].goal}</Heading>
       <StatusLozenge status={run?.status || runs[0].status} />
+      {hasChaosActivity(detail?.chaos) ? <Text>{chaosSummary(detail.chaos)}</Text> : null}
       <Button onClick={refresh}>Refresh</Button>
       {error ? (
         <SectionMessage appearance="warning" title="The panel could not refresh">

@@ -202,6 +202,9 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  *   `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`. Do not remove
  *   this attribute once it is deployed. The critical path and the ETA are
  *   computed on read (`src/run/criticalPath.js`). They are not stored here.
+ *   Novelty #7 adds an optional `chaos` object on this same value
+ *   (`injected`, `healed`, `duplicateWrites`). It is omitted until a fault
+ *   fires, and only while the fault gate is open.
  */
 
 /**

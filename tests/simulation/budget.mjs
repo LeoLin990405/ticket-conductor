@@ -65,6 +65,9 @@ export const KVS_BUDGETS = Object.freeze({
   // Measured reads 33619, writes 22528 on 2026-11-07. Two plans, no dispatch.
   // The first shows the critical path. The second merges two cheap steps.
   'critical-path': { reads: 39_000, writes: 26_000 },
+  // Measured reads 161912, writes 61097 on 2026-11-08. One duplicate fault,
+  // one heal, the child issue created once. Other scenarios did not move.
+  'chaos-counters': { reads: 187_000, writes: 71_000 },
 });
 
 /**
