@@ -70,7 +70,14 @@ export { normalizeDiscriminator, requestKeyFor } from './requestKey.js';
 /**
  * Dependency overrides installed by tests or by an embedding application.
  *
- * @type {{store: any, queue: any, requestJira: Function|null, logger: object|null, env: Record<string, string|undefined>|null}}
+ * @type {{
+ *   store: any,
+ *   queue: any,
+ *   requestJira: Function|null,
+ *   logger: object|null,
+ *   env: Record<string, string|undefined>|null,
+ *   now: (() => number)|null,
+ * }}
  */
 let overrides = {
   store: null,
@@ -78,6 +85,9 @@ let overrides = {
   requestJira: null,
   logger: console,
   env: null,
+  // Null until a test installs the simulator clock. Production reads
+  // `Date.now()` when this stays null. See `getDefaultApplier`.
+  now: null,
 };
 
 /** Lazily-created `effect-queue` adapter. @type {{push: Function}|null} */
@@ -163,14 +173,15 @@ function getDefaultApplier() {
  * Install test/application dependency overrides.
  *
  * Any omitted key is left unchanged. Setting an explicit `null` clears a
- * previous override for `store`, `queue`, or `requestJira`; `logger: null`
- * disables logging.
+ * previous override for `store`, `queue`, `requestJira`, or `now` (the
+ * simulator clock). `logger: null` disables logging.
  *
  * @param {{
  *   store?: any,
  *   queue?: object|Function,
  *   requestJira?: Function,
  *   logger?: object|null,
+ *   now?: (() => number)|null,
  *   env?: Record<string, string|undefined>|null,
  * }} [config]
  * @returns {void}
@@ -213,6 +224,10 @@ export function resetEffectDependencies() {
     requestJira: null,
     logger: console,
     env: null,
+    // The simulator clock is a function closed over one world's `clock.now`.
+    // Drop it with the other overrides so the next world cannot apply an
+    // effect against the previous world's time.
+    now: null,
   };
   // A leftover fault must not ride into the next test that happens to set
   // the simulator flag. The chaos module holds the schedule in memory.
@@ -220,6 +235,28 @@ export function resetEffectDependencies() {
   forgeQueue = null;
   forgeRequestJiraPromise = null;
   defaultApplier = null;
+}
+
+/**
+ * Names of effect dependencies a previous test left installed.
+ * An empty list means the next caller gets the Forge defaults, not the
+ * previous scenario's store, queue, Jira client, or clock.
+ * The simulator checks this between scenarios.
+ *
+ * @returns {string[]}
+ */
+export function leftoverEffectDependencies() {
+  /** @type {string[]} */
+  const leftover = [];
+  if (overrides.store) leftover.push('store');
+  if (overrides.queue) leftover.push('queue');
+  if (overrides.requestJira) leftover.push('requestJira');
+  if (overrides.env) leftover.push('env');
+  if (typeof overrides.now === 'function') leftover.push('clock');
+  if (forgeQueue) leftover.push('forgeQueue');
+  if (forgeRequestJiraPromise) leftover.push('requestJiraPromise');
+  if (defaultApplier) leftover.push('applier');
+  return leftover;
 }
 
 /**

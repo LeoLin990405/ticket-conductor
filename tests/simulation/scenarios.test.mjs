@@ -6,15 +6,27 @@
  * fakes in `./fakes.mjs`. No test contacts Atlassian, and none of them read
  * a secret.
  *
- * The cases share one Node process (the store singleton), so they run
- * through `testSerial`. `node --test` gives this file its own process.
+ * The cases share one Node process (the store singleton, the fault
+ * schedule, the effect clock), so they run through `testSerial` and must
+ * not overlap. `node --test` gives this file its own process.
+ *
+ * Order is not significant. `SIM_SCENARIO_ORDER=reverse` runs the queue
+ * backwards. `SIM_SCENARIO_ORDER=shuffle` and `SIM_SCENARIO_SEED` (default
+ * `20261121`) run a seeded shuffle. `startSerialScenarios()` at the bottom
+ * of this file is what registers those cases with the runner.
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { defaultStepsJson } from '../../src/actions/handoff.js';
-import { FAULT_INJECTION_ENV, injectFault, SIMULATION_ENV } from '../../src/chaos/faults.js';
+import {
+  FAULT_INJECTION_ENV,
+  faultInjectionResidue,
+  injectFault,
+  resetFaultInjection,
+  SIMULATION_ENV,
+} from '../../src/chaos/faults.js';
 import { accountPreviewWrites, isRollbackResidue, planCompensations, plannedRequestKey, previewBlastRadius } from '../../src/blast/preview.js';
 import { RETRY_BASE_SECONDS } from '../../src/effects/applier.js';
 import { effectApplierHandler, enqueueCompensations } from '../../src/effects/index.js';
@@ -41,7 +53,15 @@ import { childIssueUpdated } from '../../src/triggers/childIssueUpdated.js';
 import { untrustedTagCounts } from '../../src/worker/guard.js';
 import { markActive, shouldScan } from '../../src/watchdog/gate.js';
 
-import { assertWithinBudget } from './budget.mjs';
+import {
+  assertWithinBudget,
+  buildHeadroomRow,
+  formatHeadroomReport,
+  headroomFailures,
+  headroomWarnings,
+  KVS_HEADROOM_WARN_RATIO,
+  scenarioHeadroom,
+} from './budget.mjs';
 import {
   createSimulationKvs,
   DEMO_KEYS,
@@ -49,7 +69,13 @@ import {
   KVS_BYTE_FLOOR,
   PROMPT_INJECTION,
 } from './fakes.mjs';
-import { createWorld, testSerial } from './world.mjs';
+import {
+  createWorld,
+  orderSerialCases,
+  scenarioOrderDescription,
+  startSerialScenarios,
+  testSerial,
+} from './world.mjs';
 
 const GOAL = 'Ship payment refunds';
 // Medium effort: the lead may add two follow-ups, so wave 2 can run in parallel.
@@ -339,6 +365,51 @@ test('KVS fake bills query pages and the 1 KiB floor', async () => {
   assert.equal(empty.results.length, 0);
   assert.equal(sdk.usage().reads - beforeEmpty, KVS_BYTE_FLOOR);
   assert.ok(sdk.usage().queries >= 2);
+});
+
+test('scenario order reverse and shuffle do not depend on the clock', () => {
+  const cases = ['a', 'b', 'c', 'd'].map((name) => ({ name, fn: async () => {} }));
+  assert.deepEqual(
+    orderSerialCases(cases, 'source', 1).map((item) => item.name),
+    ['a', 'b', 'c', 'd'],
+  );
+  assert.deepEqual(
+    orderSerialCases(cases, 'reverse', 1).map((item) => item.name),
+    ['d', 'c', 'b', 'a'],
+  );
+  // Source order is a copy. Reversing the result must not reverse the input.
+  assert.deepEqual(cases.map((item) => item.name), ['a', 'b', 'c', 'd']);
+  const once = orderSerialCases(cases, 'shuffle', 20261121).map((item) => item.name);
+  const twice = orderSerialCases(cases, 'shuffle', 20261121).map((item) => item.name);
+  assert.deepEqual(once, twice);
+  assert.equal(once.length, 4);
+  assert.deepEqual([...once].sort(), ['a', 'b', 'c', 'd']);
+});
+
+test('KVS headroom warns above 90 percent and fails only past the cap', () => {
+  const cap = { reads: 1000, writes: 1000 };
+  // 90% exactly is the boundary the warning does not cross.
+  assert.equal(KVS_HEADROOM_WARN_RATIO, 0.9);
+  assert.equal(buildHeadroomRow('exact', { reads: 900, writes: 900 }, cap).status, 'ok');
+  assert.equal(buildHeadroomRow('just-over', { reads: 901, writes: 100 }, cap).status, 'warn');
+  // Equal to the cap is still inside assertWithinBudget, and it is above 90%.
+  assert.equal(buildHeadroomRow('at-cap', { reads: 1000, writes: 100 }, cap).status, 'warn');
+  assert.equal(buildHeadroomRow('past', { reads: 1001, writes: 100 }, cap).status, 'over');
+  assert.equal(buildHeadroomRow('idle', { reads: 0, writes: 100 }, cap).status, 'idle');
+  assert.equal(buildHeadroomRow('missing', null, cap).status, 'missing');
+
+  const rows = [
+    buildHeadroomRow('zeta', { reads: 901, writes: 100 }, cap),
+    buildHeadroomRow('alpha', { reads: 100, writes: 100 }, cap),
+  ];
+  const text = formatHeadroomReport(rows, { order: 'reverse' });
+  const names = text.split('\n').filter((line) => line.startsWith('alpha') || line.startsWith('zeta'));
+  assert.equal(names[0].startsWith('alpha'), true);
+  assert.equal(names[1].startsWith('zeta'), true);
+  assert.equal(text.includes('order: reverse'), true);
+  assert.deepEqual(headroomWarnings(rows).map((line) => line.includes('zeta')), [true]);
+  assert.deepEqual(headroomFailures(rows), []);
+  assert.equal(headroomFailures([buildHeadroomRow('past', { reads: 1001, writes: 100 }, cap)]).length, 1);
 });
 
 testSerial('lead loop plans a goal into a DAG and runs parallel waves', async () => {
@@ -1038,8 +1109,9 @@ testSerial('duplicate dispatch and a redelivered queue message do not write agai
     }
     assert.equal(writeDelta, 0, `redelivery wrote ${writeDelta} KVS bytes`);
     assert.ok(readDelta > 0, 'redelivery should re-read the effect rows');
-    // Measured reads 31174 on this redelivery (gets of applied rows, no sets).
-    // The cap is that measurement plus about 15 percent.
+    // Remeasured 2026-11-09: 31,327 read bytes, 0 write bytes. The same
+    // total in source order, reverse order, and a seeded shuffle. The cap
+    // stays 36,000 (the earlier 31,174 measurement plus about 15%).
     assert.ok(readDelta <= 36_000, `redelivery read ${readDelta} KVS bytes`);
 
     const appliedAfter = await world.store.listEffectsByRun(planned.runId);
@@ -2473,4 +2545,52 @@ testSerial('chaos proof heals a kill, a duplicate, and a 429 in one run', async 
   } finally {
     await world.close();
   }
+});
+
+testSerial('a reset fault schedule starts the next id at fault-1', async () => {
+  // The id counter is process memory, the same way the armed list is.
+  // This case runs in the serial queue, in whatever order the harness
+  // picked, and the previous scenario's close() must already have left
+  // the counter at 0. Arming here must not change the next scenario's
+  // first id either.
+  const gate = {
+    [FAULT_INJECTION_ENV]: 'simulation',
+    [SIMULATION_ENV]: '1',
+  };
+  assert.equal(faultInjectionResidue(), null);
+  try {
+    const first = injectFault({ type: 'kill-worker' }, gate);
+    const second = injectFault({ type: 'duplicate-effect' }, gate);
+    assert.equal(first.armed, true);
+    assert.equal(second.armed, true);
+    if (first.armed) assert.equal(first.id, 'fault-1');
+    if (second.armed) assert.equal(second.id, 'fault-2');
+    assert.equal(faultInjectionResidue(), '2 armed, id counter 2');
+  } finally {
+    resetFaultInjection();
+  }
+  assert.equal(faultInjectionResidue(), null);
+});
+
+// Register the queued scenarios now that every testSerial call has run.
+// The headroom test waits on the same chain, so its table includes a
+// scenario that failed its own cap check.
+const scenariosFinished = startSerialScenarios();
+
+test('KVS headroom report', async () => {
+  await scenariosFinished;
+  const rows = scenarioHeadroom();
+  const text = formatHeadroomReport(rows, { order: scenarioOrderDescription() });
+  console.log(`\n${text}`);
+  for (const warning of headroomWarnings(rows)) {
+    console.warn(warning);
+  }
+  const failures = headroomFailures(rows);
+  assert.equal(
+    failures.length,
+    0,
+    failures.length === 0
+      ? text
+      : `${failures.map((row) => `${row.name} ${row.status}`).join(', ')}\n${text}`,
+  );
 });

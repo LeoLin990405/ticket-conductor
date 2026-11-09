@@ -66,3 +66,14 @@ export function withLock(key, task) {
 export function resetLocks() {
   tails.clear();
 }
+
+/**
+ * How many lock keys still have a tail. The simulator expects 0 between
+ * scenarios. A non-zero count means a previous run is still queued on a
+ * shared key such as `run:<runId>`, and the next scenario would wait on it.
+ *
+ * @returns {number}
+ */
+export function pendingLockCount() {
+  return tails.size;
+}

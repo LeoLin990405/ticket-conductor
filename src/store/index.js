@@ -128,6 +128,18 @@ export function setStore(store) {
  */
 export function resetStore() {
   activeStore = null;
+  activeIsForge = false;
+}
+
+/**
+ * True when a store is installed, either by `setStore` or by a lazy
+ * `getStore`. The simulator checks this between scenarios so one world's
+ * rows cannot be read by the next world. Production code does not call it.
+ *
+ * @returns {boolean}
+ */
+export function storeIsInstalled() {
+  return activeStore !== null;
 }
 
 /**

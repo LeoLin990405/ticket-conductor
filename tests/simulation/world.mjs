@@ -34,15 +34,16 @@ import {
   configureEffects,
   effectApplierHandler,
   enqueueEffect,
+  leftoverEffectDependencies,
   resetEffectDependencies,
 } from '../../src/effects/index.js';
-import { resetMemory } from '../../src/memory/index.js';
-import { resetLocks } from '../../src/run/locks.js';
-import { resetStore, setStore, createForgeStore } from '../../src/store/index.js';
-import { resetLlmCache } from '../../src/worker/llm.js';
-import { resetWorkerTypes, stepWorkerHandler } from '../../src/worker/index.js';
-import { resetSkillModel } from '../../src/skills/index.js';
-import { resetFaultInjection } from '../../src/chaos/faults.js';
+import { memoryServiceIsCached, resetMemory } from '../../src/memory/index.js';
+import { pendingLockCount, resetLocks } from '../../src/run/locks.js';
+import { resetStore, setStore, createForgeStore, storeIsInstalled } from '../../src/store/index.js';
+import { hasCachedLlmModel, resetLlmCache } from '../../src/worker/llm.js';
+import { listWorkerTypes, resetWorkerTypes, stepWorkerHandler } from '../../src/worker/index.js';
+import { hasSkillModel, resetSkillModel } from '../../src/skills/index.js';
+import { faultInjectionResidue, resetFaultInjection } from '../../src/chaos/faults.js';
 import { childIssueUpdated } from '../../src/triggers/childIssueUpdated.js';
 import { createWatchdog } from '../../src/watchdog/index.js';
 
@@ -95,9 +96,70 @@ export function loadSeed() {
  *   not call `chat`. Omit it for the same default.
  * @param {Record<string, string>} [options.env]
  */
+/**
+ * `fetch` as this process found it. A world replaces it so a stray network
+ * call fails the scenario, and `close()` puts this function back. The next
+ * world checks the replacement is gone. Scenarios share one process, so a
+ * leftover replacement would make a later scenario's network guard the
+ * previous world's function.
+ */
+const originalFetch = globalThis.fetch;
+
+/**
+ * Built-in worker names, sorted the same way `listWorkerTypes` sorts.
+ * A scenario that registers a temporary type and forgets to reset would
+ * otherwise still be registered when a later scenario plans a step.
+ */
+const BUILTIN_WORKERS = Object.freeze([
+  'approval',
+  'check-deps',
+  'draft-spec',
+  'research',
+  'summarize',
+]);
+
+/**
+ * Fail when a previous scenario left process-wide state behind.
+ *
+ * Each world has its own KVS, clock, and Jira fake. The schedule, the
+ * effect clock, the store singleton, and the lock map do not. `close()`
+ * clears them. This check runs before the new world resets anything, so
+ * a leak fails here instead of being wiped and then showing up as a
+ * budget change or a flaky assertion in some other order.
+ *
+ * @returns {void}
+ */
+function assertNoScenarioResidue() {
+  /** @type {string[]} */
+  const problems = [];
+  const faults = faultInjectionResidue();
+  if (faults) problems.push(`fault injection (${faults})`);
+  const effects = leftoverEffectDependencies();
+  if (effects.length > 0) problems.push(`effect dependencies (${effects.join(', ')})`);
+  if (storeIsInstalled()) problems.push('store singleton');
+  const locks = pendingLockCount();
+  if (locks > 0) problems.push(`${locks} in-process lock(s)`);
+  if (memoryServiceIsCached()) problems.push('cached memory service');
+  if (hasCachedLlmModel()) problems.push('cached LLM model id');
+  if (!hasSkillModel()) problems.push('skill model hook');
+  const workers = listWorkerTypes();
+  const workersMatch = workers.length === BUILTIN_WORKERS.length
+    && workers.every((name, index) => name === BUILTIN_WORKERS[index]);
+  if (!workersMatch) problems.push(`worker registry (${workers.join(', ')})`);
+  if (globalThis.fetch !== originalFetch) problems.push('global fetch');
+  if (problems.length === 0) return;
+  throw new Error(
+    `a previous scenario left process state behind: ${problems.join('; ')}. ` +
+      'close() clears the fault schedule, the fake clock, and the in-memory fakes. ' +
+      'A later scenario must not depend on running after a particular neighbour to stay clean.',
+  );
+}
+
 export async function createWorld(options = {}) {
-  // Drop a fault left behind by a world that did not close. The schedule is
-  // process memory, and scenarios in this file share one process.
+  // Refuse a leak before wiping it. The resets below still run so a world
+  // that is the first caller in a fresh process starts from the same
+  // baseline as a world that followed a careful close().
+  assertNoScenarioResidue();
   resetFaultInjection();
   const seed = loadSeed();
   const clock = createClock();
@@ -358,14 +420,155 @@ export async function createWorld(options = {}) {
 }
 
 /**
- * Queue scenarios so they do not overlap the process-wide store singleton.
+ * One scenario queued by {@link testSerial}. The function runs only after
+ * {@link startSerialScenarios} orders the queue.
+ *
+ * @typedef {{name: string, fn: () => Promise<void>}} SerialCase
+ */
+
+/** @type {SerialCase[]} */
+const serialCases = [];
+
+let serialStarted = false;
+
+/** Settles when every queued scenario function has finished, pass or fail. */
+let serialDone = Promise.resolve();
+
+/**
+ * Queue one scenario. The store, the fault schedule, and the effect clock
+ * are process-wide, so the cases must not overlap. Call
+ * {@link startSerialScenarios} once after the last `testSerial`.
+ *
+ * Order is not part of the contract. `SIM_SCENARIO_ORDER=reverse` runs the
+ * queue backwards. `SIM_SCENARIO_ORDER=shuffle` with `SIM_SCENARIO_SEED`
+ * (default `20261121`) runs a seeded shuffle. The default is source order,
+ * which is what `node --test` prints. A failure that appears in only one
+ * of those orders is a leak, not a reason to pin the order.
  *
  * @param {string} name
  * @param {() => Promise<void>} fn
+ * @returns {void}
  */
-let chain = Promise.resolve();
 export function testSerial(name, fn) {
-  const run = chain.then(() => fn());
-  chain = run.then(() => {}, () => {});
-  test(name, () => run);
+  if (serialStarted) {
+    throw new Error(`testSerial(${JSON.stringify(name)}) ran after startSerialScenarios`);
+  }
+  serialCases.push({ name, fn });
+}
+
+/**
+ * @param {number} seed
+ * @returns {() => number} A function that returns a number in `[0, 1)`.
+ */
+function mulberry32(seed) {
+  let state = seed >>> 0;
+  return function next() {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let value = Math.imul(state ^ (state >>> 15), state | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Copy `cases` into the order the harness should run.
+ * `source` keeps registration order. `reverse` flips it. `shuffle` is a
+ * seeded Fisher-Yates, so the same seed is the same order every run.
+ *
+ * @param {SerialCase[]} cases
+ * @param {string} mode `source`, `reverse`, or `shuffle`
+ * @param {number} seed Used only for `shuffle`
+ * @returns {SerialCase[]}
+ */
+export function orderSerialCases(cases, mode, seed) {
+  if (mode === 'source') return cases.slice();
+  if (mode === 'reverse') return cases.slice().reverse();
+  if (mode === 'shuffle') {
+    const copy = cases.slice();
+    const next = mulberry32(seed);
+    for (let index = copy.length - 1; index > 0; index -= 1) {
+      const swap = Math.floor(next() * (index + 1));
+      const held = copy[index];
+      copy[index] = copy[swap];
+      copy[swap] = held;
+    }
+    return copy;
+  }
+  throw new Error(`SIM_SCENARIO_ORDER must be source, reverse, or shuffle (got ${mode})`);
+}
+
+/**
+ * @returns {'source'|'reverse'|'shuffle'|string}
+ */
+function readOrderMode() {
+  const raw = process.env.SIM_SCENARIO_ORDER;
+  if (raw === undefined || raw === '' || raw === 'source') return 'source';
+  return raw;
+}
+
+/**
+ * @returns {number}
+ */
+function readOrderSeed() {
+  const raw = process.env.SIM_SCENARIO_SEED;
+  if (raw === undefined || raw === '') return 20261121;
+  if (!/^-?\d+$/.test(raw)) {
+    throw new Error(`SIM_SCENARIO_SEED must be an integer (got ${raw})`);
+  }
+  return Number(raw);
+}
+
+/**
+ * Short label for the headroom report. Source order prints `source`.
+ * A shuffle includes the seed so the log says which order produced the
+ * table. The rows themselves are sorted by scenario name.
+ *
+ * @returns {string}
+ */
+export function scenarioOrderDescription() {
+  const mode = readOrderMode();
+  if (mode === 'shuffle') return `shuffle seed ${readOrderSeed()}`;
+  return mode;
+}
+
+/**
+ * Register the queued scenarios with `node:test` and start them.
+ *
+ * The promise chain starts during this call, which the scenario file
+ * makes at the end of its evaluation. Each `test()` callback only waits
+ * on its place in the chain, so `node --test` still lists the cases and
+ * they still cannot overlap. A thrown scenario does not cancel the rest:
+ * the headroom report needs every measurement, including a breach.
+ *
+ * @returns {Promise<void>} Resolves when every scenario function has settled.
+ */
+export function startSerialScenarios() {
+  if (serialStarted) return serialDone;
+  serialStarted = true;
+  const mode = readOrderMode();
+  const seed = mode === 'shuffle' ? readOrderSeed() : 0;
+  const ordered = orderSerialCases(serialCases, mode, seed);
+  let chain = Promise.resolve();
+  for (const item of ordered) {
+    const run = chain.then(() => item.fn());
+    chain = run.then(
+      () => {},
+      () => {},
+    );
+    test(item.name, () => run);
+  }
+  serialDone = chain.then(() => {});
+  return serialDone;
+}
+
+/**
+ * The promise {@link startSerialScenarios} returns. The headroom report
+ * waits on it. Before that call, the promise is already resolved and the
+ * report would see an empty measurement table, so the scenario file calls
+ * `startSerialScenarios` first.
+ *
+ * @returns {Promise<void>}
+ */
+export function serialScenariosDone() {
+  return serialDone;
 }
