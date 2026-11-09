@@ -25,12 +25,14 @@ import { startRun } from '../run/stateMachine.js';
 import { listSkillNames } from '../skills/library.js';
 import { prepareStepDraft } from '../skills/brief.js';
 import { listSkillIndex } from '../skills/index.js';
+import { combineEffectMetrics } from '../effects/metrics.js';
 import {
   StoreValidationError,
   createRun,
   createSteps,
   getRun,
   getStore,
+  listEffectsByRun,
   listRunsByEpic,
   listSteps,
 } from '../store/index.js';
@@ -418,8 +420,14 @@ export async function getRunStatus(payload, _context, overrides) {
     return { ok: true, run: null, steps: [] };
   }
   const steps = await listSteps(run.runId);
+  // Effect rows this handler did not already hold. The query is a read.
+  // `applied` and `retried` are counted from `status` and `tries`, so the
+  // happy path does not write a counter. `deduped` adds the in-process
+  // tally and anything a previous budget write already flushed.
+  const effects = await listEffectsByRun(run.runId);
+  const effectMetrics = combineEffectMetrics(effects, run.budget, run.runId);
   // Same steps this handler already loaded. `publicStatusStep` drops
-  // `input`, so the card is built first. No extra KVS query, no Jira call.
+  // `input`, so the card is built first. No Jira call.
   const blastRadius = previewBlastRadius({
     run,
     steps,
@@ -439,6 +447,7 @@ export async function getRunStatus(payload, _context, overrides) {
       criticalPath: schedule.criticalPath,
       eta: schedule.eta,
       budgetOutlook: schedule.budgetOutlook,
+      effectMetrics,
     },
     steps: steps.map(publicStatusStep),
     blastRadius,

@@ -15,7 +15,6 @@ import {
   effectApplierHandler,
   enqueueEffect,
   resetEffectDependencies,
-  retryDelaySeconds,
 } from '../../effects/index.js';
 import { loadRun } from '../../resolvers/panelData.js';
 import { createMemoryStore, resetStore, setStore } from '../../store/index.js';
@@ -395,13 +394,19 @@ test('duplicate-effect delivers one request key twice and Jira writes once', asy
     assert.equal(second.status, 'applied');
     assert.equal(second.requestKey, first.requestKey);
     assert.equal(calls.length, 1);
-    const counters = (await store.getRun(run.runId)).budget.chaos;
+    const stored = await store.getRun(run.runId);
+    const counters = stored.budget.chaos;
     assert.deepEqual(counters, { injected: 1, healed: 1, duplicateWrites: 0 });
+    // The heal write already updates the budget. The dedupe tally rides
+    // on that write. It is not a second KVS update.
+    assert.deepEqual(stored.budget.effects, { deduped: 1 });
     const status = await getRunStatus({ runId: run.runId });
     assert.deepEqual(status.run.budget.chaos, counters);
+    assert.deepEqual(status.run.effectMetrics, { applied: 1, deduped: 1, retried: 0 });
     const panel = await loadRun(run.runId);
     assert.deepEqual(panel.chaos, counters);
     assert.equal(panel.chaos.duplicateWrites, 0);
+    assert.deepEqual(panel.effectMetrics, status.run.effectMetrics);
   } finally {
     resetEffectDependencies();
     resetStore();
@@ -454,7 +459,8 @@ test('jira-429 is returned once and the retry then applies the effect', async ()
     assert.equal(calls.length, 0);
     assert.equal(queue.events.length, 2);
     assert.equal(queue.events[1].body.requestKey, requestKey);
-    assert.equal(queue.events[1].delayInSeconds, retryDelaySeconds(1));
+    // Retry-After was 2. That replaces the 5 second backoff.
+    assert.equal(queue.events[1].delayInSeconds, 2);
     const logged = warnings.find((details) => details?.error?.status === 429);
     assert.ok(logged);
     assert.equal(logged.error.status, 429);

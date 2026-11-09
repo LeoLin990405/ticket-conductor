@@ -10,6 +10,7 @@ import { toOtlpJson } from '../recorder/otel.js';
 import * as store from '../store/index.js';
 import { describeRunMemory } from '../memory/lessons.js';
 import { panelModel, planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
+import { combineEffectMetrics } from '../effects/metrics.js';
 import { readChaosCounters, readRunBudget } from '../run/budget.js';
 import { resolveScheduleNow, scheduleFor } from '../run/criticalPath.js';
 
@@ -91,6 +92,7 @@ export async function loadRun(runId) {
       timeline: [],
       schedule: null,
       chaos: null,
+      effectMetrics: { applied: 0, deduped: 0, retried: 0 },
     };
   }
   const eventsPromise = typeof store.listEventsByRun === 'function'
@@ -127,6 +129,9 @@ export async function loadRun(runId) {
   // so the panel can render the line without a second read. The copy is
   // one sentence; the 2026-11-28 pass is the one that polishes it.
   const chaos = readChaosCounters(run.budget);
+  // Same effect rows and the same run row this load already fetched.
+  // Counting them does not query KVS again and does not write.
+  const effectMetrics = combineEffectMetrics(effects, run.budget, runId);
   return {
     run,
     steps,
@@ -137,6 +142,7 @@ export async function loadRun(runId) {
     blast,
     schedule,
     chaos,
+    effectMetrics,
   };
 }
 

@@ -313,6 +313,18 @@ function validateRunBudget(value) {
       assertInteger(chaos[field], `run.budget.chaos.${field}`, { min: 0 });
     }
   }
+  // Optional. Omitted until a dedupe tally piggybacks on a budget write.
+  // `applied` and `retried` are not stored; they are counted from effect rows.
+  if (budget.effects !== undefined) {
+    const effects = assertPlainObject(budget.effects, 'run.budget.effects');
+    const allowed = new Set(['deduped']);
+    for (const key of Object.keys(effects)) {
+      if (!allowed.has(key)) {
+        throw new StoreValidationError(`run.budget.effects.${key} is not an effect counter`);
+      }
+    }
+    assertInteger(effects.deduped, 'run.budget.effects.deduped', { min: 0 });
+  }
 }
 
 /**

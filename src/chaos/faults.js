@@ -408,8 +408,9 @@ export function takeJira429(requestKey, env = process.env) {
  * A `fetch` Response with status 429 and a `Retry-After` header.
  *
  * The effect applier already treats status 429 as retryable. The header is
- * recorded on the response so the fault looks like Jira's rate limit. The
- * applier's own backoff still chooses `delayInSeconds`.
+ * what the retry waits on, capped at the queue maximum of 900 seconds. The
+ * fault's own `retryAfterSeconds` stays in 0–60. A 429 with no header still
+ * uses the applier's exponential backoff.
  *
  * @param {number} retryAfterSeconds
  * @returns {Response}

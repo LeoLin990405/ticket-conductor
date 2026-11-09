@@ -139,7 +139,8 @@ or either shape with `"statusOnly": true`. It also accepts
 `{"injectFault": {"type": "kill-worker"|"duplicate-effect"|"jira-429"}}`.
 That body arms one in-memory fault and does not plan or dispatch. Optional
 fields are `stepId`, `requestKey`, and `retryAfterSeconds` (0–60, default 1,
-used as the `Retry-After` header on a 429). The secret check still applies.
+used as the `Retry-After` header on a 429). The effect retry waits that
+long, capped at 900 seconds. A 429 with no header keeps the backoff. The secret check still applies.
 The fault is stored only when the simulation or development flag above is
 on. A fired fault writes `injected`, `healed`, and `duplicateWrites` onto
 `run.budget.chaos` (the existing budget attribute). `get-run-status` returns

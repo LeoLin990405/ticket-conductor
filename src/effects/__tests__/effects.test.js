@@ -12,8 +12,12 @@ import {
   enqueueEffect,
   requestKeyFor,
   resetEffectDependencies,
+  retryDelayForFailure,
   retryDelaySeconds,
   MAX_EFFECT_TRIES,
+  MAX_RETRY_DELAY_SECONDS,
+  parseRetryAfterSeconds,
+  combineEffectMetrics,
 } from '../index.js';
 
 /**
@@ -713,6 +717,109 @@ test('retryDelaySeconds uses bounded exponential backoff', () => {
   assert.equal(retryDelaySeconds(3), 20);
   assert.equal(retryDelaySeconds(4), 40);
   assert.equal(retryDelaySeconds(100), 900);
+});
+
+test('Retry-After on a 429 replaces the backoff and is capped at 900 seconds', () => {
+  const now = 1_700_000_000_000;
+  const rateLimit = { status: 429, retryAfter: '30' };
+  assert.equal(retryDelayForFailure(1, rateLimit, now), 30);
+  // Shorter than the 5 second backoff. The header still wins.
+  assert.equal(retryDelayForFailure(1, { status: 429, retryAfter: '2' }, now), 2);
+  assert.equal(retryDelayForFailure(1, { status: 429, retryAfter: '0' }, now), 0);
+  assert.equal(
+    retryDelayForFailure(1, { status: 429, retryAfter: '5000' }, now),
+    MAX_RETRY_DELAY_SECONDS,
+  );
+  // No header, or a header we cannot read, keeps the backoff.
+  assert.equal(retryDelayForFailure(1, { status: 429 }, now), 5);
+  assert.equal(retryDelayForFailure(1, { status: 429, retryAfter: 'soon' }, now), 5);
+  // A 500 may carry the header. It is not a rate-limit delay.
+  assert.equal(retryDelayForFailure(1, { status: 500, retryAfter: '30' }, now), 5);
+  const later = new Date(now + 45_000).toUTCString();
+  assert.equal(parseRetryAfterSeconds(later, now), 45);
+  assert.equal(retryDelayForFailure(2, { status: 429, retryAfter: later }, now), 45);
+  // A date in the past means retry immediately, not the 10 second backoff.
+  const earlier = new Date(now - 5_000).toUTCString();
+  assert.equal(retryDelayForFailure(2, { status: 429, retryAfter: earlier }, now), 0);
+});
+
+test('a Jira 429 with Retry-After waits that long and then applies', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira((_path, _init, callNumber) => (
+    callNumber === 1
+      ? new Response(JSON.stringify({ errorMessages: ['slow down'] }), {
+        status: 429,
+        headers: {
+          'Content-Type': 'application/json',
+          'Retry-After': '30',
+        },
+      })
+      : jsonResponse({ id: '10011' })
+  ));
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+  try {
+    const { runId, stepId } = await seedStep(store);
+    const { requestKey } = await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'comment',
+      payload: { issueKey: 'TC-2', bodyText: 'rate limited' },
+      discriminator: 'retry-after',
+    });
+    const retrying = await effectApplierHandler(queue.events[0]);
+    assert.equal(retrying.status, 'retrying');
+    assert.equal(retrying.tries, 1);
+    assert.equal(queue.events[1].delayInSeconds, 30);
+    assert.equal(Object.hasOwn((await store.getRun(runId)).budget, 'effects'), false);
+
+    const applied = await effectApplierHandler(queue.events[1]);
+    assert.equal(applied.status, 'applied');
+    assert.equal(applied.tries, 2);
+    const metrics = combineEffectMetrics(
+      await store.listEffectsByRun(runId),
+      (await store.getRun(runId)).budget,
+      runId,
+    );
+    assert.deepEqual(metrics, { applied: 1, deduped: 0, retried: 1 });
+  } finally {
+    teardown();
+  }
+});
+
+test('a duplicate delivery counts as deduped and does not write the run', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ key: 'TC-12' }));
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+  try {
+    const { runId, stepId } = await seedStep(store);
+    await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'createIssue',
+      payload: {
+        projectKey: 'TC',
+        parentKey: 'TC-1',
+        summary: 'Once',
+        issueType: 'Sub-task',
+      },
+      discriminator: 'child-issue',
+    });
+    await effectApplierHandler(queue.events[0]);
+    const before = await store.getRun(runId);
+    await effectApplierHandler(queue.events[0]);
+    const after = await store.getRun(runId);
+    assert.equal(after.updatedAt, before.updatedAt);
+    assert.equal(Object.hasOwn(after.budget, 'effects'), false);
+    assert.equal(jira.calls.length, 1);
+    const metrics = combineEffectMetrics(
+      await store.listEffectsByRun(runId),
+      after.budget,
+      runId,
+    );
+    assert.deepEqual(metrics, { applied: 1, deduped: 1, retried: 0 });
+  } finally {
+    teardown();
+  }
 });
 
 test('createForgeQueue lazily builds the effect queue and pushes the event', async () => {

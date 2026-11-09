@@ -56,6 +56,7 @@ test('loadRunsForIssue and loadRun return the epic run, steps, and effects', asy
     assert.equal(detail.schedule.budgetOutlook.over, false);
     assert.equal(Object.hasOwn(detail.run, 'criticalPath'), false);
     assert.deepEqual(detail.chaos, { injected: 0, healed: 0, duplicateWrites: 0 });
+    assert.deepEqual(detail.effectMetrics, { applied: 0, deduped: 0, retried: 0 });
     assert.equal(Object.hasOwn(detail.run.budget, 'chaos'), false);
     assert.equal(detail.blast.title, 'Blast radius');
     assert.equal(detail.blast.appearance, 'information');

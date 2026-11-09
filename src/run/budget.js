@@ -174,6 +174,40 @@ function copyStoredChaos(budget) {
 }
 
 /**
+ * The dedupe tally a chaos (or other budget) write already flushed.
+ * Absent, or any shape that is not `{deduped: <integer>}`, reads as 0.
+ * Readers must not write the 0 back: that would grow every run.
+ *
+ * @param {unknown} budget
+ * @returns {number}
+ */
+export function readStoredEffectDeduped(budget) {
+  const copied = copyStoredEffectDeduped(budget);
+  return copied ? copied.deduped : 0;
+}
+
+/**
+ * A stored `effects` object worth keeping on the next budget write.
+ * Invalid shapes are dropped. The only field is `deduped`. `applied` and
+ * `retried` are derived from effect rows and are not stored here.
+ *
+ * @param {unknown} budget
+ * @returns {{deduped: number}|null}
+ */
+function copyStoredEffectDeduped(budget) {
+  if (!budget || typeof budget !== 'object' || Array.isArray(budget)) return null;
+  const effects = /** @type {Record<string, unknown>} */ (budget).effects;
+  if (effects === undefined) return null;
+  if (!effects || typeof effects !== 'object' || Array.isArray(effects)) return null;
+  const record = /** @type {Record<string, unknown>} */ (effects);
+  const keys = Object.keys(record);
+  if (keys.length !== 1 || keys[0] !== 'deduped') return null;
+  const deduped = record.deduped;
+  if (!Number.isInteger(deduped) || /** @type {number} */ (deduped) < 0) return null;
+  return { deduped: /** @type {number} */ (deduped) };
+}
+
+/**
  * @param {unknown} value
  * @returns {value is RunBudget}
  */
@@ -280,7 +314,8 @@ export function applyRunBudget(budget, delta = {}) {
   const tokens = Number.isInteger(delta.tokens) && delta.tokens > 0 ? delta.tokens : 0;
   // Same key order as before. `chaos` is appended only when the row
   // already has it, so a run that never fired a fault serialises to the
-  // same bytes.
+  // same bytes. `effects` follows `chaos` and is omitted until a dedupe
+  // tally has been flushed onto an existing budget write.
   /** @type {RunBudget} */
   const next = {
     maxSteps: RUN_MAX_STEPS,
@@ -294,6 +329,8 @@ export function applyRunBudget(budget, delta = {}) {
   };
   const chaos = copyStoredChaos(budget);
   if (chaos) next.chaos = chaos;
+  const effectDeduped = copyStoredEffectDeduped(budget);
+  if (effectDeduped) next.effects = effectDeduped;
   return next;
 }
 
@@ -369,4 +406,7 @@ export async function commitRunBudget(store, runId, delta, now) {
  * @property {{injected: number, healed: number, duplicateWrites: number}} [chaos]
  *   Omitted on a stored budget until a fault counter moves. `readRunBudget`
  *   always fills it in for the caller.
+ * @property {{deduped: number}} [effects]
+ *   Omitted until a dedupe tally is flushed onto a budget write that was
+ *   already going to happen. Not part of the public read model.
  */

@@ -31,7 +31,7 @@ import { accountPreviewWrites, isRollbackResidue, planCompensations, plannedRequ
 import { RETRY_BASE_SECONDS } from '../../src/effects/applier.js';
 import { effectApplierHandler, enqueueCompensations } from '../../src/effects/index.js';
 import { requestKeyFor } from '../../src/effects/requestKey.js';
-import { chaosSummary, hasChaosActivity } from '../../src/frontend/status.js';
+import { chaosSummary, effectMetricsSummary, hasChaosActivity, hasEffectMetrics } from '../../src/frontend/status.js';
 import { acceptLesson, addLesson, listLessons } from '../../src/memory/index.js';
 import { DIGEST_BYTE_BUDGET } from '../../src/run/digest.js';
 import {
@@ -2499,9 +2499,13 @@ testSerial('chaos proof heals a kill, a duplicate, and a 429 in one run', async 
     const during429 = await world.invoke('get-run-status', { runId: planned.runId });
     assert.deepEqual(during429.run.budget.chaos, { injected: 3, healed: 2, duplicateWrites: 0 });
 
-    // First failure waits RETRY_BASE_SECONDS. The clock, not a sleep, is
-    // what makes that redelivery ready.
-    world.clock.advance(RETRY_BASE_SECONDS * 1000);
+    // The injected 429 sends Retry-After: 1, the fault default. The queue
+    // waits that long. RETRY_BASE_SECONDS (5) is the backoff used only when
+    // the header is missing. One millisecond early, the comment is still held.
+    world.clock.advance(1000 - 1);
+    assert.equal(world.bus.ready('effect-queue'), 0);
+    world.clock.advance(1);
+    assert.equal(world.bus.ready('effect-queue'), 1);
     await world.drain();
 
     const finished = await world.store.getRun(planned.runId);
@@ -2539,9 +2543,139 @@ testSerial('chaos proof heals a kill, a duplicate, and a 429 in one run', async 
     assert.deepEqual(panel.chaos, status.run.budget.chaos);
     assert.equal(hasChaosActivity(panel.chaos), true);
     assert.equal(chaosSummary(panel.chaos), '3 injected, 3 healed, 0 duplicate writes');
+    // The duplicate child-issue delivery is the one dedupe. The comment is
+    // the one retry (tries 2). Both surfaces read the same object. The
+    // dedupe tally was flushed on the chaos heal write, so it is on the row.
+    assert.equal(hasEffectMetrics(panel.effectMetrics), true);
+    assert.equal(panel.effectMetrics.deduped, 1);
+    assert.equal(panel.effectMetrics.retried, 1);
+    assert.deepEqual(status.run.effectMetrics, panel.effectMetrics);
+    assert.equal(finished.budget.effects.deduped, 1);
+    assert.equal(effectMetricsSummary(panel.effectMetrics), panel.effectMetrics.applied + ' applied, 1 deduped, 1 retried');
     assert.equal(world.llm.calls.length, 0);
     assert.deepEqual(world.fetches, []);
     assertWithinBudget(world.sdk, 'chaos-proof');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('a 429 Retry-After is waited out and the effect counters match', async () => {
+  // One research step. The child-issue key is duplicated. The research
+  // comment returns one 429 whose Retry-After is 30 seconds, longer than
+  // the 5 second backoff. The gate is open so the duplicate can ride on
+  // the chaos heal write. No live Jira call.
+  const retryAfterSeconds = 30;
+  const world = await createWorld({
+    env: {
+      [FAULT_INJECTION_ENV]: 'simulation',
+      [SIMULATION_ENV]: '1',
+    },
+  });
+  try {
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] },
+      ],
+    });
+    assert.equal(planned.ok, true, planned.error);
+    const stepId = planned.steps[0].stepId;
+    const childKey = requestKeyFor({
+      runId: planned.runId,
+      stepId,
+      kind: 'createIssue',
+      discriminator: 'child-issue',
+    });
+    const commentKey = requestKeyFor({
+      runId: planned.runId,
+      stepId,
+      kind: 'comment',
+      discriminator: 'research-comment',
+    });
+    assert.equal(injectFault({
+      type: 'duplicate-effect',
+      requestKey: childKey,
+    }, world.env).armed, true);
+    assert.equal(injectFault({
+      type: 'jira-429',
+      requestKey: commentKey,
+      retryAfterSeconds,
+    }, world.env).armed, true);
+
+    const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
+    assert.equal(dispatched.ok, true, dispatched.error);
+    await world.drain();
+
+    const retrying = await world.store.getEffect(commentKey);
+    assert.equal(retrying.status, 'retrying');
+    assert.equal(retrying.tries, 1);
+    assert.equal(world.bus.ready('effect-queue'), 0);
+    assert.equal(world.bus.size('effect-queue'), 1);
+    const during = await world.invoke('get-run-status', { runId: planned.runId });
+    assert.equal(during.run.effectMetrics.retried, 1);
+    assert.equal(during.run.effectMetrics.deduped, 1);
+    assert.equal((await world.store.getRun(planned.runId)).budget.effects.deduped, 1);
+
+    // Five seconds is the backoff. The header said 30, so the comment is
+    // still held and Jira has not taken it.
+    world.clock.advance(RETRY_BASE_SECONDS * 1000);
+    await world.drain();
+    assert.equal((await world.store.getEffect(commentKey)).status, 'retrying');
+    assert.equal(world.bus.ready('effect-queue'), 0);
+    assert.equal(
+      world.jira.mutationsOf('comment').filter((comment) => comment.issueKey !== DEMO_KEYS.refundsEpic).length,
+      0,
+    );
+
+    world.clock.advance((retryAfterSeconds - RETRY_BASE_SECONDS) * 1000 - 1);
+    assert.equal(world.bus.ready('effect-queue'), 0);
+    world.clock.advance(1);
+    assert.equal(world.bus.ready('effect-queue'), 1);
+    await world.drain();
+
+    const finished = await world.store.getRun(planned.runId);
+    assert.equal(finished.status, 'done');
+    const appliedComment = await world.store.getEffect(commentKey);
+    assert.equal(appliedComment.status, 'applied');
+    assert.equal(appliedComment.tries, 2);
+    assert.equal((await world.store.getEffect(childKey)).tries, 1);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+
+    const status = await world.invoke('get-run-status', { runId: planned.runId });
+    const rows = await world.store.listEffectsByRun(planned.runId);
+    assert.equal(status.run.effectMetrics.applied, rows.filter((row) => row.status === 'applied').length);
+    assert.equal(status.run.effectMetrics.retried, 1);
+    assert.equal(status.run.effectMetrics.deduped, 1);
+    assert.deepEqual(status.run.budget.chaos, { injected: 2, healed: 2, duplicateWrites: 0 });
+    assert.equal(finished.budget.effects.deduped, 1);
+    const panel = await loadRun(planned.runId);
+    assert.deepEqual(panel.effectMetrics, status.run.effectMetrics);
+    assert.equal(hasEffectMetrics(panel.effectMetrics), true);
+    assert.equal(
+      effectMetricsSummary(panel.effectMetrics),
+      `${panel.effectMetrics.applied} applied, 1 deduped, 1 retried`,
+    );
+
+    // An ordinary redelivery is not a chaos heal. It must not write KVS.
+    // The same process still counts the drop. The stored tally stays 1
+    // until some later budget write, which this path does not do.
+    const writesBefore = world.sdk.usage().writes;
+    await effectApplierHandler({ body: { requestKey: childKey } });
+    assert.equal(world.sdk.usage().writes, writesBefore);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+    const afterDrop = await world.invoke('get-run-status', { runId: planned.runId });
+    assert.equal(afterDrop.run.effectMetrics.deduped, 2);
+    assert.equal(afterDrop.run.effectMetrics.applied, status.run.effectMetrics.applied);
+    assert.equal(afterDrop.run.effectMetrics.retried, 1);
+    assert.equal((await world.store.getRun(planned.runId)).budget.effects.deduped, 1);
+    const panelAfter = await loadRun(planned.runId);
+    assert.deepEqual(panelAfter.effectMetrics, afterDrop.run.effectMetrics);
+    assert.equal(world.llm.calls.length, 0);
+    assert.deepEqual(world.fetches, []);
+    assertWithinBudget(world.sdk, 'effect-throughput');
   } finally {
     await world.close();
   }
