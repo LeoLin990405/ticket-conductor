@@ -28,6 +28,7 @@
 import { recordEvent } from '../recorder/log.js';
 import { recordFaultInjected, safeChaos } from '../chaos/counters.js';
 import { resetFaultInjection, takeDuplicateEffect } from '../chaos/faults.js';
+import { hasPendingEffectMetrics, noteEffectDeduped, resetEffectMetrics } from './metrics.js';
 import { getStore as getDefaultStore } from '../store/index.js';
 import { EFFECT_KINDS } from '../store/types.js';
 import { createEffectApplier } from './applier.js';
@@ -45,9 +46,21 @@ export {
   createEffectApplier,
   extractRequestKey,
   MAX_EFFECT_TRIES,
+  MAX_RETRY_DELAY_SECONDS,
+  parseRetryAfterSeconds,
+  retryDelayForFailure,
   retryDelaySeconds,
   serializeError,
 } from './applier.js';
+export {
+  combineEffectMetrics,
+  effectMetricsFromEffects,
+  hasPendingEffectMetrics,
+  noteEffectDeduped,
+  pendingEffectDeduped,
+  resetEffectMetrics,
+} from './metrics.js';
+export { readRetryAfterHeader } from './jira.js';
 export {
   EffectApplyError,
   EffectError,
@@ -232,6 +245,9 @@ export function resetEffectDependencies() {
   // A leftover fault must not ride into the next test that happens to set
   // the simulator flag. The chaos module holds the schedule in memory.
   resetFaultInjection();
+  // A dedupe tally is process memory, like the fault schedule. The next
+  // scenario must not inherit the previous run's drops.
+  resetEffectMetrics();
   forgeQueue = null;
   forgeRequestJiraPromise = null;
   defaultApplier = null;
@@ -256,6 +272,7 @@ export function leftoverEffectDependencies() {
   if (forgeQueue) leftover.push('forgeQueue');
   if (forgeRequestJiraPromise) leftover.push('requestJiraPromise');
   if (defaultApplier) leftover.push('applier');
+  if (hasPendingEffectMetrics()) leftover.push('effectMetrics');
   return leftover;
 }
 
@@ -410,6 +427,10 @@ export async function enqueueEffect(input, options = {}) {
     return { requestKey, created, pushed };
   }
 
+  // The row already existed. No second push and no KVS write. The drop is
+  // a dedupe. It stays in process memory until a budget write that is
+  // already happening can store it.
+  noteEffectDeduped(input.runId);
   return { requestKey, created };
 }
 

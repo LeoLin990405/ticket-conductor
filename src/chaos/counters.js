@@ -33,8 +33,9 @@
  * @module chaos/counters
  */
 
+import { noteEffectDeduped, takePendingEffectDeduped } from '../effects/metrics.js';
 import { withLock } from '../run/locks.js';
-import { applyRunBudget, readChaosCounters } from '../run/budget.js';
+import { applyRunBudget, readChaosCounters, readStoredEffectDeduped } from '../run/budget.js';
 import {
   claimDuplicateHeal,
   claimKillHeal,
@@ -90,18 +91,32 @@ export async function bumpChaosCounter(store, runId, field, env) {
   return withLock(`chaos:${runId}`, async () => {
     const run = await store.getRun(runId);
     if (!run) return null;
-    const chaos = readChaosCounters(run.budget);
-    chaos[field] += 1;
-    // Keep the caps and the usage counters. `now` is omitted on purpose:
-    // this write must not move `elapsedMs`. The simulator clock is not
-    // available in every hook, and a wall clock here would jump the budget.
-    const budget = applyRunBudget(run.budget, { startedAt: run.createdAt });
-    budget.chaos = {
-      injected: chaos.injected,
-      healed: chaos.healed,
-      duplicateWrites: chaos.duplicateWrites,
-    };
-    return store.updateRun(runId, { budget });
+    // Take the dedupe tally only once we know the run exists. A failed
+    // write puts it back, so a lost chaos update does not lose the count.
+    const pending = takePendingEffectDeduped(runId);
+    try {
+      const chaos = readChaosCounters(run.budget);
+      chaos[field] += 1;
+      // Keep the caps and the usage counters. `now` is omitted on purpose:
+      // this write must not move `elapsedMs`. The simulator clock is not
+      // available in every hook, and a wall clock here would jump the budget.
+      const budget = applyRunBudget(run.budget, { startedAt: run.createdAt });
+      budget.chaos = {
+        injected: chaos.injected,
+        healed: chaos.healed,
+        duplicateWrites: chaos.duplicateWrites,
+      };
+      // Same write as the chaos counter. A run with no dropped duplicate
+      // leaves `effects` off the object, so the stored bytes stay the same.
+      const deduped = readStoredEffectDeduped(run.budget) + pending;
+      if (deduped > 0) {
+        budget.effects = { deduped };
+      }
+      return await store.updateRun(runId, { budget });
+    } catch (error) {
+      if (pending > 0) noteEffectDeduped(runId, pending);
+      throw error;
+    }
   });
 }
 

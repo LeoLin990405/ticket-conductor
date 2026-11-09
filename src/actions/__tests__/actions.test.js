@@ -218,6 +218,7 @@ test('getRunStatus returns the latest run for an epic', async () => {
     assert.equal(status.steps[0].input, undefined);
     assert.equal(status.blastRadius.phase, 'preview');
     assert.equal(status.blastRadius.counts.issues, 1);
+    assert.deepEqual(status.run.effectMetrics, { applied: 0, deduped: 0, retried: 0 });
   } finally {
     resetStore();
   }

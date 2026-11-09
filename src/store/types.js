@@ -204,7 +204,10 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  *   computed on read (`src/run/criticalPath.js`). They are not stored here.
  *   Novelty #7 adds an optional `chaos` object on this same value
  *   (`injected`, `healed`, `duplicateWrites`). It is omitted until a fault
- *   fires, and only while the fault gate is open.
+ *   fires, and only while the fault gate is open. An optional `effects`
+ *   object (`deduped` only) is the flushed duplicate-drop tally. It is
+ *   omitted until that number piggybacks on a budget write. `applied` and
+ *   `retried` are not stored.
  */
 
 /**

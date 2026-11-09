@@ -165,7 +165,26 @@ test('applyRunBudget keeps chaos counters and does not invent them', () => {
   assert.equal(next.elapsedMs, 1000);
   assert.deepEqual(next.chaos, { injected: 2, healed: 1, duplicateWrites: 0 });
   assert.equal(Object.keys(next).at(-1), 'chaos');
+  assert.equal(Object.hasOwn(next, 'effects'), false);
   assert.deepEqual(readRunBudget(next, STARTED).chaos, next.chaos);
+});
+
+test('applyRunBudget keeps a flushed dedupe tally and does not invent one', () => {
+  const budget = initialRunBudget(STARTED);
+  const plain = applyRunBudget(budget, { steps: 1, now: STARTED });
+  assert.equal(Object.hasOwn(plain, 'effects'), false);
+  const withEffects = {
+    ...budget,
+    chaos: { injected: 1, healed: 1, duplicateWrites: 0 },
+    effects: { deduped: 2 },
+  };
+  const next = applyRunBudget(withEffects, { steps: 1, now: STARTED + 1000 });
+  assert.deepEqual(next.effects, { deduped: 2 });
+  assert.equal(Object.keys(next).at(-1), 'effects');
+  assert.deepEqual(next.chaos, withEffects.chaos);
+  // A broken tally is dropped rather than copied onto the next write.
+  const broken = applyRunBudget({ ...budget, effects: { deduped: 1, applied: 4 } }, { now: STARTED });
+  assert.equal(Object.hasOwn(broken, 'effects'), false);
 });
 
 test('a budget missing a counter is rejected', async () => {

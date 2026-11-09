@@ -92,7 +92,7 @@ Kinds and payloads:
 - `closeIssue` `{issueKey, toStatusName, label}` -> transition to Done, then add the label. Never deletes the issue. Optional `dependsOnKeys` waits until those effects are `applied`.
 - `recordRemovedComment` `{issueKey, commentId}` -> delete that comment. A 404 (already gone) is applied. The effect row is the record.
 - `restoreStatus` `{issueKey, toStatusName, expectedStatusName}` -> transition back only when the issue is still at `expectedStatusName`.
-Retries: up to 5 tries with re-push (delay via queue `delayInSeconds`), then status `failed` and step -> `blocked`. A compensation whose `dependsOnKeys` are not yet `applied` is re-pushed without spending a try.
+Retries: up to 5 tries with re-push (delay via queue `delayInSeconds`), then status `failed` and step -> `blocked`. The delay is the exponential backoff (5s, 10s, 20s, 40s, capped at 900s). A Jira 429 that includes `Retry-After` waits that long instead, still capped at 900s. Delta-seconds and an HTTP-date are both accepted. A 429 with no usable header keeps the backoff. A compensation whose `dependsOnKeys` are not yet `applied` is re-pushed without spending a try.
 
 ### Acceptance criteria
 
@@ -157,12 +157,15 @@ Handlers (each returns in <55 s, never calls Jira mutations directly):
 planSplit({epicKey, goal, steps:[{title, workerType, input}]}, ctx) -> {runId, steps, recalledMemories, blastRadius}
 dispatchRun({runId, confirm:true}) -> {runId, status, blastRadius}  // calls stateMachine.startRun; dedupe via idem:dispatch key. blastRadius is present on the planning transition only
 getRunStatus({runId?|epicKey}) -> {run, steps:[{idx,title,status,childIssueKey,attempt}], blastRadius}
+// run.effectMetrics is {applied, deduped, retried}. applied and retried are
+// counted from effect rows (status, tries). deduped is the in-process tally
+// plus run.budget.effects.deduped when a budget write has already flushed it.
 recallMemory({projectKey, query}) -> {memories:[...]}           // delegates to WP6
 recordDecision({epicKey, text, type}) -> {memId}                // delegates to WP6
 ```
 Input validation (max 8 steps, allowed workerTypes from WP3 registry). Action input schemas delivered as `src/actions/actions.manifest.yml` for WP9.
 
-Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. `blastRadius` is the recomputed preview card (`previewBlastRadius`). It is not stored and it is not a Jira write. `dispatch-run` includes it only when the run was still `planning`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt, reviewedThroughWave, leadAction, budget, criticalPath, eta, budgetOutlook}` and each step includes `workerType`, `dependsOn`, and `childIssueKey` (`null` until the child exists). `budget` is the stored cap and the measured usage (`maxSteps`, `maxModelCalls`, `wallClockMs`, `usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). `budget.chaos` is `{injected, healed, duplicateWrites}`. The reader returns zeros when the row has not stored `chaos`. The object is written only when the fault gate is open and a counter moves. It is not a new attribute. `criticalPath` (`indexes`, `keys`, `durationMs`), `eta` (`remainingMs`, `finishAt`), and `budgetOutlook` (`over`, `reasons`) are computed from those steps and are not stored. `plan-split` also returns `dependsOn` on each step and `budgetReplan` (`applied`, `reason`, `mergedIdxs`). `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
+Reusable-tool extension (Conductor called by other agents): the same four handlers `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory` are the tools a second agent and `rovo:mcp` invoke. Success objects include `ok: true`. `blastRadius` is the recomputed preview card (`previewBlastRadius`). It is not stored and it is not a Jira write. `dispatch-run` includes it only when the run was still `planning`. The Forge boundary returns `{ok:false, error, code}` on failure. `getRunStatus` returns `run` as `{runId, epicKey, projectKey, goal, status, summary, createdAt, updatedAt, reviewedThroughWave, leadAction, budget, criticalPath, eta, budgetOutlook, effectMetrics}` and each step includes `workerType`, `dependsOn`, and `childIssueKey` (`null` until the child exists). `budget` is the stored cap and the measured usage (`maxSteps`, `maxModelCalls`, `wallClockMs`, `usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). `budget.chaos` is `{injected, healed, duplicateWrites}`. The reader returns zeros when the row has not stored `chaos`. The object is written only when the fault gate is open and a counter moves. It is not a new attribute. `run.effectMetrics` is `{applied, deduped, retried}`. `applied` and `retried` are counted from the effect rows (`status`, `tries`) when status is read, which adds one `listEffectsByRun` read and no write. `deduped` is drops this process has not flushed, plus `run.budget.effects.deduped` when a budget write that was already happening carried the tally (the chaos counter write). A pure redelivery still writes 0 KVS bytes and does not grow `budget.effects`. The panel loader returns the same object from the effects it already loaded. `criticalPath` (`indexes`, `keys`, `durationMs`), `eta` (`remainingMs`, `finishAt`), and `budgetOutlook` (`over`, `reasons`) are computed from those steps and are not stored. `plan-split` also returns `dependsOn` on each step and `budgetReplan` (`applied`, `reason`, `mergedIdxs`). `record-decision` stays on the supervisor. Contract: `src/actions/contract.js` and `docs/spike-rovo-skill-mcp.md`.
 
 ### Acceptance criteria
 
@@ -504,7 +507,8 @@ injectFault({type, stepId?, requestKey?, retryAfterSeconds?}, env) -> {armed: fa
 // type is kill-worker, duplicate-effect, or jira-429.
 // A closed gate returns {armed: false, reason: 'disabled'} and stores nothing.
 // One fault is consumed once. stepId limits a kill. requestKey limits a duplicate or a 429.
-// retryAfterSeconds is the Retry-After header (0–60, default 1). It does not change the applier delay.
+// retryAfterSeconds is the Retry-After header (0–60, default 1). The applier
+// waits that many seconds, capped at 900. A 429 with no header keeps the backoff.
 
 resetFaultInjection() -> void
 ```

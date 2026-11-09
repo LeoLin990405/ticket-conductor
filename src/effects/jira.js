@@ -178,11 +178,49 @@ async function assertJiraOk(response, operation, kind) {
   }
   const status = typeof response?.status === 'number' ? response.status : undefined;
   const body = await readErrorBody(response);
+  /** @type {{status?: number, kind?: string, body?: string, retryAfter?: string}} */
+  const details = { status, kind, body };
+  // Only a 429 carries the header the applier waits on. A 500 keeps the
+  // exponential backoff even if a proxy attached Retry-After.
+  if (status === 429) {
+    const retryAfter = readRetryAfterHeader(response);
+    if (retryAfter !== undefined) details.retryAfter = retryAfter;
+  }
   throw new EffectApplyError(
     `Jira ${operation} failed with status ${String(status)}` +
       (body ? `: ${body}` : ''),
-    { status, kind, body },
+    details,
   );
+}
+
+/**
+ * The raw `Retry-After` header, if the response has one.
+ *
+ * Fetch `Headers.get` is case-insensitive. A hand-written test fake may
+ * pass a plain object instead, so those keys are compared ignoring case.
+ * The value is not parsed here. The applier owns the clock.
+ *
+ * @param {Response|object|null|undefined} response
+ * @returns {string|undefined}
+ */
+export function readRetryAfterHeader(response) {
+  const headers = response && typeof response === 'object'
+    ? /** @type {{headers?: unknown}} */ (response).headers
+    : undefined;
+  if (!headers) return undefined;
+  if (typeof /** @type {{get?: unknown}} */ (headers).get === 'function') {
+    const value = /** @type {{get: (name: string) => string|null}} */ (headers).get('retry-after');
+    if (value != null && String(value).trim().length > 0) return String(value).trim();
+  }
+  if (typeof headers === 'object') {
+    for (const [key, value] of Object.entries(/** @type {Record<string, unknown>} */ (headers))) {
+      if (key.toLowerCase() !== 'retry-after') continue;
+      if (value == null) return undefined;
+      const text = String(value).trim();
+      return text.length > 0 ? text : undefined;
+    }
+  }
+  return undefined;
 }
 
 /**

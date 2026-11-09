@@ -61,6 +61,33 @@ export function hasChaosActivity(chaos) {
 }
 
 /**
+ * One line for effect throughput. The panel shows it once a counter has
+ * moved, the same way the chaos line stays quiet at zero.
+ *
+ * @param {{applied?: number, deduped?: number, retried?: number}|null|undefined} metrics
+ * @returns {string}
+ */
+export function effectMetricsSummary(metrics) {
+  const applied = Number.isInteger(metrics?.applied) && metrics.applied >= 0 ? metrics.applied : 0;
+  const deduped = Number.isInteger(metrics?.deduped) && metrics.deduped >= 0 ? metrics.deduped : 0;
+  const retried = Number.isInteger(metrics?.retried) && metrics.retried >= 0 ? metrics.retried : 0;
+  return `${applied} applied, ${deduped} deduped, ${retried} retried`;
+}
+
+/**
+ * True when the panel should show the throughput line.
+ *
+ * @param {{applied?: number, deduped?: number, retried?: number}|null|undefined} metrics
+ * @returns {boolean}
+ */
+export function hasEffectMetrics(metrics) {
+  if (!metrics || typeof metrics !== 'object') return false;
+  return ['applied', 'deduped', 'retried'].some((field) => (
+    Number.isInteger(metrics[field]) && metrics[field] > 0
+  ));
+}
+
+/**
  * @param {string|undefined} status
  * @returns {boolean}
  */

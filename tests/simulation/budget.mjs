@@ -36,8 +36,9 @@ export const KVS_BUDGETS = Object.freeze({
   lessons: { reads: 88_000, writes: 62_000 },
   // Measured reads 484498, writes 162887. Run, replay, fork.
   recorder: { reads: 558_000, writes: 188_000 },
-  // Measured reads 338781, writes 119009. Tool handoff of a three-step chain.
-  handoff: { reads: 390_000, writes: 137_000 },
+  // Measured reads 340568, writes 119009 on 2026-11-09. The status call
+  // inside the handoff now lists effect rows. Writes did not move.
+  handoff: { reads: 392_000, writes: 137_000 },
   // Measured reads 140867, writes 62190. Model throws.
   'llm-throw': { reads: 162_000, writes: 72_000 },
   // Measured reads 129314, writes 62190. Empty model message.
@@ -67,18 +68,23 @@ export const KVS_BUDGETS = Object.freeze({
   // Measured reads 158354, writes 59948. Gate stays waiting, then the child
   // transition approves it and the draft finishes. Includes one redelivery.
   'approval-trigger': { reads: 183_000, writes: 69_000 },
-  // Measured reads 263983, writes 93471. Two steps, scripted model, five minutes.
-  'run-budget': { reads: 304_000, writes: 108_000 },
-  // Measured reads 33619, writes 22528 on 2026-11-07. Two plans, no dispatch.
-  // The first shows the critical path. The second merges two cheap steps.
-  'critical-path': { reads: 39_000, writes: 26_000 },
-  // Measured reads 161912, writes 61097 on 2026-11-08. One duplicate fault,
-  // one heal, the child issue created once. Other scenarios did not move.
-  'chaos-counters': { reads: 187_000, writes: 71_000 },
-  // Measured reads 262686, writes 80090 on 2026-11-08. Kill, duplicate, and
-  // 429 in one run. Watchdog retry plus the effect retry. Other scenarios
-  // did not move.
-  'chaos-proof': { reads: 303_000, writes: 93_000 },
+  // Measured reads 272847, writes 93471 on 2026-11-09. The finishing status
+  // call lists the effect rows. Writes stayed 93,471.
+  'run-budget': { reads: 314_000, writes: 108_000 },
+  // Measured reads 36691, writes 22528 on 2026-11-09. Two plans, no dispatch.
+  // Each status call reads an empty effect page (1 KiB floor). Writes did not move.
+  'critical-path': { reads: 43_000, writes: 26_000 },
+  // Measured reads 170410, writes 61121 on 2026-11-09. One duplicate fault,
+  // one heal, the child issue created once. The status calls list effects,
+  // and the heal write carries `budget.effects.deduped`.
+  'chaos-counters': { reads: 196_000, writes: 71_000 },
+  // Measured reads 280602, writes 80138 on 2026-11-09. Kill, duplicate, and
+  // 429 in one run. The comment retry waits on Retry-After: 1. Status calls
+  // list effects. The duplicate's heal write stores the dedupe tally.
+  'chaos-proof': { reads: 323_000, writes: 93_000 },
+  // Measured reads 267717, writes 70880 on 2026-11-09. One research step,
+  // a duplicate child issue, and a comment 429 with Retry-After 30.
+  'effect-throughput': { reads: 308_000, writes: 82_000 },
 });
 
 /**

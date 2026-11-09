@@ -10,8 +10,10 @@
  *   in-process per-key lock serialises concurrent deliveries of the same key
  *   inside one function instance.
  * - Failures increment `tries`, move the effect to `retrying`, and re-push the
- *   same `{ requestKey }` message with a platform `delayInSeconds`. After five
- *   attempts the effect becomes `failed` and its step becomes `blocked`.
+ *   same `{ requestKey }` message with a platform `delayInSeconds`. A Jira
+ *   429 that includes `Retry-After` waits that long (capped at 900 seconds,
+ *   the queue maximum) instead of the fixed backoff. After five attempts the
+ *   effect becomes `failed` and its step becomes `blocked`.
  *
  * Cross-instance races use `updateEffect(..., { expectedStatus })`. That
  * compare-and-set moves `pending` or `retrying` to `applying` before Jira is
@@ -27,6 +29,7 @@ import { recordEvent } from '../recorder/log.js';
 import { getStore } from '../store/index.js';
 import { EffectValidationError } from './errors.js';
 import { applyJiraEffect } from './jira.js';
+import { noteEffectDeduped } from './metrics.js';
 import { buildEffectEvent, pushEffectEvent } from './queue.js';
 
 /**
@@ -70,6 +73,60 @@ export function retryDelaySeconds(failedAttempt) {
     MAX_RETRY_DELAY_SECONDS,
     RETRY_BASE_SECONDS * 2 ** (attempt - 1),
   );
+}
+
+/**
+ * Turn a `Retry-After` header into whole seconds, or `undefined` when the
+ * header is missing or not a delay this applier understands.
+ *
+ * Delta-seconds (`"30"`) is what Jira Cloud sends. An HTTP-date is the
+ * other form the HTTP spec allows. The date is compared with `nowMs`,
+ * which is the simulator clock when a test installed one, so a header of
+ * "30 seconds from the fake now" does not depend on the wall clock.
+ * A date in the past means the caller may retry immediately (`0`).
+ *
+ * @param {unknown} raw Header value copied onto the apply error.
+ * @param {number} nowMs Clock the date form is measured against.
+ * @returns {number|undefined}
+ */
+export function parseRetryAfterSeconds(raw, nowMs) {
+  if (typeof raw !== 'string') return undefined;
+  const text = raw.trim();
+  if (text.length === 0) return undefined;
+  if (/^\d+$/.test(text)) {
+    const seconds = Number(text);
+    return Number.isSafeInteger(seconds) ? seconds : undefined;
+  }
+  const parsed = Date.parse(text);
+  if (Number.isNaN(parsed)) return undefined;
+  const deltaMs = parsed - nowMs;
+  if (!Number.isFinite(deltaMs)) return undefined;
+  if (deltaMs <= 0) return 0;
+  return Math.ceil(deltaMs / 1000);
+}
+
+/**
+ * Delay for one failed attempt.
+ *
+ * A 429 with a usable `Retry-After` waits that long, capped at
+ * {@link MAX_RETRY_DELAY_SECONDS}. The header replaces the backoff,
+ * including when it is shorter: Jira is telling us when the next call is
+ * allowed. A 429 with no header, a header we cannot parse, or any other
+ * status keeps {@link retryDelaySeconds}.
+ *
+ * @param {number} failedAttempt 1-based number of the attempt that failed.
+ * @param {unknown} error The error `applyJiraEffect` threw.
+ * @param {number} [nowMs] Clock for an HTTP-date `Retry-After`.
+ * @returns {number} Delay in whole seconds, from 0 through 900.
+ */
+export function retryDelayForFailure(failedAttempt, error, nowMs = Date.now()) {
+  const backoff = retryDelaySeconds(failedAttempt);
+  if (!error || typeof error !== 'object') return backoff;
+  const source = /** @type {Record<string, unknown>} */ (error);
+  if (source.status !== 429) return backoff;
+  const header = parseRetryAfterSeconds(source.retryAfter, nowMs);
+  if (header === undefined) return backoff;
+  return Math.min(MAX_RETRY_DELAY_SECONDS, Math.max(0, header));
 }
 
 /**
@@ -389,11 +446,12 @@ async function recordChildIssueKey(store, effect, result, logger) {
  *   effect: import('../store/types.js').Effect,
  *   attempt: number,
  *   error: unknown,
+ *   now?: () => number,
  * }} input
  * @returns {Promise<import('../store/types.js').Effect>}
  */
 async function handleFailure(input) {
-  const { store, queue, logger, effect, attempt, error } = input;
+  const { store, queue, logger, effect, attempt, error, now } = input;
   const terminal = attempt >= MAX_EFFECT_TRIES;
   const status = terminal ? 'failed' : 'retrying';
   const serialized = serializeError(error);
@@ -434,7 +492,8 @@ async function handleFailure(input) {
     return updated;
   }
 
-  const delayInSeconds = retryDelaySeconds(attempt);
+  const nowMs = typeof now === 'function' ? now() : Date.now();
+  const delayInSeconds = retryDelayForFailure(attempt, error, nowMs);
   try {
     await pushEffectEvent(
       queue,
@@ -496,6 +555,11 @@ export function createEffectApplier(deps = {}) {
         return null;
       }
       if (effect.status === 'applied' || effect.status === 'failed') {
+        // The row is already terminal. This delivery does not call Jira
+        // and does not write the effect. The dedupe tally stays in process
+        // memory unless a chaos counter write, which already updates the
+        // run, can carry it. A closed gate skips that write.
+        noteEffectDeduped(effect.runId);
         // Dropping an already-applied key is the heal for a duplicate
         // fault. A closed gate skips the await, so this return is the same
         // path production already took. `failed` is not a heal: the fault
@@ -689,6 +753,10 @@ export function createEffectApplier(deps = {}) {
         );
       } catch (error) {
         if (error?.code === 'CONFLICT' || error?.name === 'ConflictError') {
+          // Another delivery already claimed this row. That delivery is
+          // the one that may call Jira. This one is a dedupe, and it does
+          // not write.
+          noteEffectDeduped(effect.runId);
           return store.getEffect(requestKey);
         }
         throw error;
@@ -772,6 +840,7 @@ export function createEffectApplier(deps = {}) {
           effect: claimed,
           attempt,
           error,
+          now: deps.now,
         });
       }
     });

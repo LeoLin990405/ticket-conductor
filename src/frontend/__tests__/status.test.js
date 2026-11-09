@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { canRetry, chaosSummary, eventAppearance, hasChaosActivity, isRunning, lozengeAppearance, subAgentLines } from '../status.js';
+import { canRetry, chaosSummary, effectMetricsSummary, eventAppearance, hasChaosActivity, hasEffectMetrics, isRunning, lozengeAppearance, subAgentLines } from '../status.js';
 
 test('lozenge appearance covers run, step, and effect statuses', () => {
   assert.equal(lozengeAppearance('running'), 'inprogress');
@@ -28,6 +28,17 @@ test('chaos summary stays quiet until a counter moves', () => {
     '3 injected, 3 healed, 0 duplicate writes',
   );
   assert.equal(hasChaosActivity({ injected: 1, healed: 0, duplicateWrites: 0 }), true);
+});
+
+test('effect metrics stay quiet until a counter moves', () => {
+  assert.equal(effectMetricsSummary(null), '0 applied, 0 deduped, 0 retried');
+  assert.equal(hasEffectMetrics(null), false);
+  assert.equal(hasEffectMetrics({ applied: 0, deduped: 0, retried: 0 }), false);
+  assert.equal(
+    effectMetricsSummary({ applied: 4, deduped: 1, retried: 1 }),
+    '4 applied, 1 deduped, 1 retried',
+  );
+  assert.equal(hasEffectMetrics({ applied: 0, deduped: 0, retried: 1 }), true);
 });
 
 test('retry is offered only for failed and blocked steps', () => {
