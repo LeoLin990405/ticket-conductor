@@ -62,6 +62,17 @@ export function resetLlmCache() {
 }
 
 /**
+ * True when `list()` has already chosen a model id for this process.
+ * The simulator expects this to be false between scenarios so one world's
+ * catalogue cannot pick the next world's model.
+ *
+ * @returns {boolean}
+ */
+export function hasCachedLlmModel() {
+  return cachedModel !== null;
+}
+
+/**
  * @param {unknown} listed `list()` payload, or a bare model array.
  * @returns {string|null}
  */

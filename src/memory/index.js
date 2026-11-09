@@ -1022,3 +1022,14 @@ export function resetMemory() {
   moduleEffects = null;
   defaultService = null;
 }
+
+/**
+ * True when the module-level memory service or effects stub is still
+ * cached. That cache closes over the store it first saw. The simulator
+ * checks this between scenarios and expects `false` after `resetMemory`.
+ *
+ * @returns {boolean}
+ */
+export function memoryServiceIsCached() {
+  return defaultService !== null || moduleEffects !== null;
+}

@@ -18,6 +18,7 @@
   "scripts": {
     "lint": "forge lint",
     "test": "node --test",
-    "test:simulation": "node --test --test-reporter=spec tests/simulation/*.test.mjs"
+    "test:simulation": "node --test --test-reporter=spec tests/simulation/*.test.mjs",
+    "test:headroom": "node --test --test-reporter=spec tests/simulation/scenarios.test.mjs"
   }
 }

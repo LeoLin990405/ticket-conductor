@@ -106,17 +106,40 @@ const rateLimitKeys = new Map();
 const writtenKeys = new Set();
 
 /**
- * Drop every armed fault and every heal marker. Tests and the simulator
- * call this when a world closes so one scenario cannot leak into the next.
+ * Drop every armed fault, every heal marker, and the id counter.
+ * Tests and the simulator call this when a world closes so one scenario
+ * cannot leak into the next. The id counter is process memory, same as
+ * the schedule. Leaving it to climb made the next scenario's first fault
+ * id depend on how many faults the earlier scenarios had armed.
  *
  * @returns {void}
  */
 export function resetFaultInjection() {
   pending = [];
+  sequence = 0;
   killedSteps.clear();
   duplicateKeys.clear();
   rateLimitKeys.clear();
   writtenKeys.clear();
+}
+
+/**
+ * What the last scenario left in the in-process schedule.
+ * `null` means the next scenario starts from an empty schedule and
+ * `fault-1`. The simulator checks this before it builds a world, so a
+ * missed `close()` fails the next scenario instead of changing its ids.
+ *
+ * @returns {string|null}
+ */
+export function faultInjectionResidue() {
+  const parts = [];
+  if (pending.length > 0) parts.push(`${pending.length} armed`);
+  if (killedSteps.size > 0) parts.push(`${killedSteps.size} kill marker(s)`);
+  if (duplicateKeys.size > 0) parts.push(`${duplicateKeys.size} duplicate marker(s)`);
+  if (rateLimitKeys.size > 0) parts.push(`${rateLimitKeys.size} rate-limit marker(s)`);
+  if (writtenKeys.size > 0) parts.push(`${writtenKeys.size} written key(s)`);
+  if (sequence !== 0) parts.push(`id counter ${sequence}`);
+  return parts.length === 0 ? null : parts.join(', ');
 }
 
 /**
