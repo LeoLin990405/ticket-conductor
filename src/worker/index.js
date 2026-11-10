@@ -39,6 +39,7 @@ import { briefForStep } from '../skills/brief.js';
 import { SkillContractError } from '../skills/errors.js';
 import { tryLoadSkill } from '../skills/library.js';
 import { runSubAgent } from '../skills/runSubAgent.js';
+import { coalesceCommentEffects } from '../effects/commentBatch.js';
 import { transitionEffect } from './content.js';
 import { isApprovalGate } from '../run/approval.js';
 import {
@@ -577,9 +578,18 @@ export async function stepWorkerHandler(event, overrides) {
       const effectsToQueue = plannedTransitions.length > 0
         ? [...rawEffects, ...plannedTransitions]
         : rawEffects;
-      const enqueued = [];
+      // One completion, one list. Comments that name the same child become
+      // one effect before any of them is pushed. A transition stays its own
+      // effect. A comment that is already the only one for its issue is
+      // returned unchanged, so its request key does not move.
+      const normalized = [];
       for (let index = 0; index < effectsToQueue.length; index += 1) {
-        const effect = normalizeEffect(effectsToQueue[index], index);
+        normalized.push(normalizeEffect(effectsToQueue[index], index));
+      }
+      const coalesced = coalesceCommentEffects(normalized, latest);
+      const enqueued = [];
+      for (let index = 0; index < coalesced.length; index += 1) {
+        const effect = coalesced[index];
         const queued = await dependencies.enqueueEffect({
           runId: claimedStep.runId,
           stepId: claimedStep.stepId,

@@ -85,6 +85,9 @@ export const KVS_BUDGETS = Object.freeze({
   // Measured reads 267717, writes 70880 on 2026-11-09. One research step,
   // a duplicate child issue, and a comment 429 with Retry-After 30.
   'effect-throughput': { reads: 308_000, writes: 82_000 },
+  // Measured reads 147835, writes 66225 on 2026-11-10. One child, two
+  // comment parts, one POST, then undo. Other scenarios did not move.
+  'comment-batching': { reads: 171_000, writes: 77_000 },
 });
 
 /**
