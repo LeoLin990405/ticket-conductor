@@ -10,7 +10,7 @@ Target submit: **Sun Dec 20**. Dec 21 and Dec 22 are buffer only. Development en
 |---|-----------|-----|--------|
 | M1 | Core loop + simulation harness green | Sun Nov 8 | Done |
 | M2 | Novelty #4–#7 from docs/novelty.md complete in simulation | Sun Nov 22 | Done |
-| M3 | Architecture freeze + docs | Mon Nov 30 | — |
+| M3 | Architecture freeze + docs | Mon Nov 30 | In progress |
 | M4 | Live end-to-end + Rovo UI pass + fixes | Sat Dec 12 | — |
 | M5 | Demo data cleanup + video with the LLM on | Wed Dec 16 | — |
 | M6 | Devpost copy, YouTube public, install link | Sat Dec 19 | — |
@@ -53,7 +53,7 @@ Still no live Jira, no live Rovo, and `CONDUCTOR_LLM=off`. Every new behaviour g
 
 No new entities, scopes, or queue names after the freeze. Docs describe the code the simulator runs.
 
-- **2026-11-23** — Freeze module boundaries. Write the freeze note: what is in, and what waits until after Codegeist.
+- **2026-11-23** — Done. Freeze note is [docs/freeze.md](freeze.md), taken from main at PR #62. Scopes, queues, action keys, module keys, and the five entities with their attributes, types, and indexes are listed there. `src/__tests__/architectureFreeze.test.js` fails `npm test` if one of those moves, and it requires `src/store/entities.manifest.yml` to match the root manifest. No new entity, scope, queue, or attribute. Nothing deployed. `CONDUCTOR_LLM` stays off.
 - **2026-11-24** — Update docs/superagent-architecture.md so the lead loop, lessons, flight recorder, and skill briefs match the simulator.
 - **2026-11-25** — Update docs/DESIGN.md for blast radius, approval gates, the run budget, and chaos mode. Review the manifest. Do not deploy.
 - **2026-11-26** — Rewrite the docs/VIDEO.md shot list against the frozen flows: replay, lesson before/after, approval gate, undo, chaos counters.
@@ -101,6 +101,8 @@ The model is on only for the recording. Turn it off again when the file is expor
 - **2026-12-22** — Deadline 12:00 Pacific. Buffer only.
 
 ## Status log
+
+- **2026-11-10** — Architecture freeze (the 2026-11-23 item), ahead of the calendar. The note is docs/freeze.md. It inventories the module map, the seven actions and who may call them, the two queues, the four scopes, and the `run`, `step`, `effect`, `memory`, and `event` attributes as they are on main after PR #62. What waits is Teamwork Graph routing, learned playbooks, a lesson entity, issue delete, `setFields` / `restoreFields`, the `blast.previewed` and `run.undone` event kinds, a lead-inserted approval gate, per-worker deadlines, a run-level token cap, `rovo:agentConnector`, Custom UI, Marketplace publish, and Forge SQL. M3 and M4 may still land bug fixes, docs, copy, and tests. The guard test reads manifest.yml. Comment batching from earlier today is inside the freeze. No new entity, scope, queue, or attribute. Simulation only. No live Jira or Rovo. `CONDUCTOR_LLM` stays off. `npm test`: 361 pass, 1 skipped, 0 fail (was 357 pass, 1 skipped, 0 fail). `npm run test:headroom`: 31 pass, warnings none. Closest is still `blast-preview` reads 348,690/401,000 (87.0%).
 
 - **2026-11-10** — Comment batching (optimisation item 4, the open half, before the M3 freeze). A step that returns more than one comment for the same child enqueues one effect. The step worker folds that list before `enqueueEffect`. The discriminator is `batch:` plus the part names sorted, so a retry hashes to the same request key and does not push a second message. One Jira POST, one comment id. Undo deletes that id, which removes every part. A single comment is not rewritten, so `research-comment` and the chaos 429 on it stay the same key. Replay looks the batch up under the key the applier stored. A merged payload that would not fit in the 64 KiB effect field is left as separate comments. Epic comments are not folded: the plan citation, the wave report, the memory comment, and the watchdog failure note are different issues or different times, and the wave report has to be visible before a person replies. A watchdog retry and a chaos heal do not post another comment on the child. Built-in workers already return one comment, so those runs did not change. No new scope, queue, entity, or attribute. `payload.batchedFrom` sits on the existing effect `any` value. Scenario `comment-batching` returns a worker output and a status note for one child. One comment POST carries both texts. Redelivering the applied effect adds 0 Jira calls and 0 KVS writes. `replay-run` reports `duplicateWrites` 0. Undo removes the comment and the board matches the seed. `chaos-proof` is unchanged at injected 3, healed 3, duplicateWrites 0. Measured KVS reads 147,835, writes 66,225. Cap reads 171,000, writes 77,000. Every other scenario matched its locked measurement. Closest is still `blast-preview` reads 348,690/401,000 (87.0%). No scenario is above 90%. `npm test`: 357 pass, 1 skipped, 0 fail (was 346 pass, 1 skipped, 0 fail). `npm run test:headroom`: 31 pass, warnings none. Simulation only. No live Jira or Rovo. `CONDUCTOR_LLM` stays off.
 
