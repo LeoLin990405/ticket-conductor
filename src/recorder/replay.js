@@ -27,6 +27,7 @@
  * @module recorder/replay
  */
 
+import { coalesceCommentEffects } from '../effects/commentBatch.js';
 import { requestKeyFor } from '../effects/requestKey.js';
 import { lessonsAt } from '../memory/lessons.js';
 import { NotFoundError } from '../store/index.js';
@@ -158,9 +159,14 @@ export async function replayRun(runId, overrides = {}) {
             llm: { disabled: true },
           });
         replayOutput = result?.output ?? null;
+        // The same fold the step worker uses before enqueue. A child that
+        // received one batched comment is looked up under that batch key,
+        // which is the row the applier stored. Looking up each part instead
+        // would report those keys as missing even though the text was written.
         const proposed = Array.isArray(result?.effects) ? result.effects : [];
-        for (let index = 0; index < proposed.length; index += 1) {
-          const effect = proposed[index];
+        const coalesced = coalesceCommentEffects(proposed, step);
+        for (let index = 0; index < coalesced.length; index += 1) {
+          const effect = coalesced[index];
           if (!effect || typeof effect.kind !== 'string') {
             continue;
           }

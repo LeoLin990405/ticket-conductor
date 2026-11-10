@@ -200,6 +200,64 @@ test('stale attempt exits before running the worker or emitting effects', async 
   assert.equal(harness.enqueuedEffects.filter((e) => e.kind === 'comment').length, 0);
 });
 
+test('two comments for one child are enqueued as one effect and the transition stays', async () => {
+  const harness = createHarness();
+  registerWorkerType('note-pair', async (step) => {
+    const target = step.childIssueKey
+      ? { issueKey: step.childIssueKey }
+      : { childOfStepId: step.stepId };
+    return {
+      output: { summary: 'paired notes for the refund spec' },
+      effects: [
+        {
+          kind: 'comment',
+          discriminator: 'worker-output',
+          payload: { ...target, bodyText: 'WORKER-OUTPUT the refund notes' },
+        },
+        {
+          kind: 'comment',
+          discriminator: 'status-note',
+          payload: { ...target, bodyText: 'STATUS-NOTE the step finished' },
+        },
+      ],
+    };
+  });
+
+  const run = await harness.createRun();
+  const [step] = await harness.createSteps(run.runId, [
+    {
+      title: 'Pair the refund notes',
+      workerType: 'note-pair',
+      input: { transitionTo: 'Done' },
+    },
+  ]);
+  await startRun(run.runId, harness.dependencies);
+  const result = await harness.processNext();
+  assert.equal(result.status, 'done');
+
+  const childKey = (await harness.store.getStep(step.stepId)).childIssueKey;
+  // The harness gives the first child the same key as the Epic, so a wave
+  // report can share that key. It is enqueued later, by the lead, and is
+  // not part of this step's comment list. The two worker comments are.
+  const onStep = harness.enqueuedEffects.filter((effect) => (
+    effect.stepId === step.stepId && effect.kind === 'comment'
+  ));
+  const batched = onStep.filter((effect) => effect.discriminator === 'batch:status-note+worker-output');
+  assert.equal(batched.length, 1);
+  assert.equal(onStep.some((effect) => effect.discriminator === 'worker-output'), false);
+  assert.equal(onStep.some((effect) => effect.discriminator === 'status-note'), false);
+  assert.equal(batched[0].payload.issueKey, childKey);
+  assert.match(batched[0].payload.bodyText, /WORKER-OUTPUT the refund notes/);
+  assert.match(batched[0].payload.bodyText, /STATUS-NOTE the step finished/);
+  assert.deepEqual(batched[0].payload.batchedFrom, ['worker-output', 'status-note']);
+
+  const transitions = harness.enqueuedEffects.filter((effect) => (
+    effect.stepId === step.stepId && effect.kind === 'transition'
+  ));
+  assert.equal(transitions.length, 1);
+  assert.equal(transitions[0].discriminator, 'transition:Done');
+});
+
 test('an unknown worker type fails the step and blocks the run', async () => {
   const harness = createHarness();
   const run = await harness.createRun();

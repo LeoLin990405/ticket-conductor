@@ -50,7 +50,9 @@ import { STEP_DEADLINE_MS } from '../../src/run/dependencies.js';
 import { STUCK_QUEUED_MS } from '../../src/store/types.js';
 import { loadRun } from '../../src/resolvers/panelData.js';
 import { childIssueUpdated } from '../../src/triggers/childIssueUpdated.js';
+import { doc, paragraph, textNode } from '../../src/worker/adf.js';
 import { untrustedTagCounts } from '../../src/worker/guard.js';
+import { registerWorkerType } from '../../src/worker/index.js';
 import { markActive, shouldScan } from '../../src/watchdog/gate.js';
 
 import {
@@ -2676,6 +2678,191 @@ testSerial('a 429 Retry-After is waited out and the effect counters match', asyn
     assert.equal(world.llm.calls.length, 0);
     assert.deepEqual(world.fetches, []);
     assertWithinBudget(world.sdk, 'effect-throughput');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('two comments for one child are one Jira write and undo removes that comment', async () => {
+  // The worker returns two comment effects for its own child: the output
+  // and a status note. They share the step completion, so they must land
+  // as one POST. The Epic wave report and the memory comment are different
+  // issues and different times, and they stay separate writes.
+  const world = await createWorld();
+  try {
+    const epicKey = DEMO_KEYS.refundsEpic;
+    const seedBoard = cloneIssueMap(world.jira);
+    registerWorkerType('note-pair', async (step) => {
+      const target = step.childIssueKey
+        ? { issueKey: step.childIssueKey }
+        : { childOfStepId: step.stepId };
+      return {
+        output: { summary: 'paired notes for the refund spec' },
+        effects: [
+          {
+            kind: 'comment',
+            discriminator: 'worker-output',
+            payload: {
+              ...target,
+              bodyText: 'WORKER-OUTPUT the refund notes',
+              bodyAdf: doc([
+                paragraph([textNode('WORKER-OUTPUT')]),
+                paragraph([textNode('the refund notes')]),
+              ]),
+            },
+          },
+          {
+            kind: 'comment',
+            discriminator: 'status-note',
+            payload: {
+              ...target,
+              bodyText: 'STATUS-NOTE the step finished',
+              bodyAdf: doc([
+                paragraph([textNode('STATUS-NOTE')]),
+                paragraph([textNode('the step finished')]),
+              ]),
+            },
+          },
+        ],
+      };
+    });
+
+    const planned = await world.invoke('plan-split', {
+      epicKey,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        {
+          title: 'Pair the refund notes',
+          workerType: 'note-pair',
+          input: 'refunds',
+          dependsOn: [],
+        },
+      ],
+    });
+    assert.equal(planned.ok, true, planned.error);
+    assert.equal(planned.steps.length, 1);
+    assert.equal(planned.steps[0].workerType, 'note-pair');
+    assert.equal(planned.blastRadius.gate.insert, false);
+    const stepId = planned.steps[0].stepId;
+    const batchKey = requestKeyFor({
+      runId: planned.runId,
+      stepId,
+      kind: 'comment',
+      discriminator: 'batch:status-note+worker-output',
+    });
+
+    const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
+    assert.equal(dispatched.ok, true, dispatched.error);
+    await world.drain();
+
+    const finished = await world.store.getRun(planned.runId);
+    assert.equal(finished.status, 'done');
+    const steps = await world.store.listSteps(planned.runId);
+    const step = steps.find((item) => item.stepId === stepId);
+    assert.equal(step.status, 'done');
+    assert.equal(typeof step.childIssueKey, 'string');
+    assertOneChildPerWorkStep(world, steps);
+    assertCommentLedger(world, epicKey, { memory: 1, waves: 1 });
+    await assertChildEffectsOnce(world, planned.runId, steps, epicKey);
+
+    const childPosts = world.jira.mutationsOf('comment').filter((comment) => (
+      comment.issueKey === step.childIssueKey
+    ));
+    assert.equal(childPosts.length, 1, 'the child received one comment POST');
+    assert.match(childPosts[0].bodyText, /WORKER-OUTPUT/);
+    assert.match(childPosts[0].bodyText, /the refund notes/);
+    assert.match(childPosts[0].bodyText, /STATUS-NOTE/);
+    assert.match(childPosts[0].bodyText, /the step finished/);
+
+    const batched = await world.store.getEffect(batchKey);
+    assert.equal(batched.status, 'applied');
+    assert.equal(batched.tries, 1);
+    assert.equal(batched.result.commentId, childPosts[0].commentId);
+    assert.equal(batched.payload.issueKey, step.childIssueKey);
+    assert.deepEqual(batched.payload.batchedFrom, ['worker-output', 'status-note']);
+    assert.match(batched.payload.bodyText, /WORKER-OUTPUT the refund notes/);
+    assert.match(batched.payload.bodyText, /STATUS-NOTE the step finished/);
+    for (const discriminator of ['worker-output', 'status-note']) {
+      const partKey = requestKeyFor({
+        runId: planned.runId,
+        stepId,
+        kind: 'comment',
+        discriminator,
+      });
+      assert.equal(await world.store.getEffect(partKey), null, discriminator);
+    }
+
+    const epicPosts = world.jira.mutationsOf('comment').filter((comment) => (
+      comment.issueKey === epicKey
+    ));
+    assert.equal(epicPosts.length, 2);
+    assert.equal(epicPosts.some((comment) => comment.bodyText.startsWith('[Conductor wave]')), true);
+    assert.equal(epicPosts.some((comment) => comment.bodyText.startsWith('[Conductor memory]')), true);
+
+    const callsBefore = world.jira.calls.length;
+    const mutationsBefore = world.jira.mutations.length;
+    const writesBefore = world.sdk.usage().writes;
+    await effectApplierHandler({ body: { requestKey: batchKey } });
+    assert.equal(world.jira.calls.length, callsBefore, 'redelivered comment called Jira');
+    assert.equal(world.jira.mutations.length, mutationsBefore, 'redelivered comment mutated Jira');
+    assert.equal(world.sdk.usage().writes, writesBefore, 'redelivered comment wrote KVS');
+    assert.equal((await world.store.getEffect(batchKey)).tries, 1);
+
+    const jiraWritesBeforeReplay = jiraWriteCount(world);
+    const writesBeforeReplay = world.sdk.usage().writes;
+    const replay = await world.invoke('replay-run', { runId: planned.runId });
+    assert.equal(replay.ok, true, replay.error);
+    assert.equal(replay.duplicateWrites, 0);
+    assert.equal(jiraWriteCount(world), jiraWritesBeforeReplay);
+    assert.equal(world.sdk.usage().writes, writesBeforeReplay, 'replay wrote KVS');
+    const replayed = replay.effects.find((effect) => effect.requestKey === batchKey);
+    assert.equal(replayed.verdict, 'already-applied-skipped');
+    assert.equal(replay.effects.some((effect) => effect.verdict === 'would-apply'), false);
+
+    const forward = await world.store.listEffectsByRun(planned.runId);
+    const plan = planCompensations(forward);
+    assert.deepEqual(plan.cannotUndo.map((item) => item.reason), []);
+    const removals = plan.compensations.filter((item) => item.kind === 'recordRemovedComment');
+    const childRemoval = removals.find((item) => item.payload.commentId === childPosts[0].commentId);
+    assert.ok(childRemoval, 'undo did not plan a delete for the batched comment');
+    assert.equal(childRemoval.payload.issueKey, step.childIssueKey);
+    const close = plan.compensations.find((item) => (
+      item.kind === 'closeIssue' && item.payload.issueKey === step.childIssueKey
+    ));
+    assert.ok(close, 'undo did not plan to close the child');
+    assert.ok(close.dependsOnKeys.includes(childRemoval.requestKey));
+
+    const enqueued = await enqueueCompensations(plan);
+    assert.ok(enqueued.length > 0);
+    assert.ok(enqueued.every((item) => item.created === true));
+    await world.drain();
+
+    /** @type {string[]} */
+    const residue = [];
+    for (const [key, issue] of world.jira.issues) {
+      if (seedBoard.has(key)) {
+        assert.deepEqual(JSON.parse(JSON.stringify(issue)), seedBoard.get(key), key);
+        assert.equal(commentCount(issue), 0, `${key} still has a comment`);
+      } else {
+        residue.push(key);
+        assert.equal(isRollbackResidue(issue), true, `${key} was not closed and labelled`);
+        assert.equal(commentCount(issue), 0, `${key} still has a comment`);
+      }
+    }
+    assert.deepEqual(residue, [step.childIssueKey]);
+
+    const callsBeforeUndo = world.jira.calls.length;
+    const mutationsBeforeUndo = world.jira.mutations.length;
+    const writesBeforeUndo = world.sdk.usage().writes;
+    await effectApplierHandler({ body: { requestKey: childRemoval.requestKey } });
+    assert.equal(world.jira.calls.length, callsBeforeUndo, 'redelivered undo called Jira');
+    assert.equal(world.jira.mutations.length, mutationsBeforeUndo, 'redelivered undo mutated Jira');
+    assert.equal(world.sdk.usage().writes, writesBeforeUndo, 'redelivered undo wrote KVS');
+
+    assert.equal(world.llm.calls.length, 0);
+    assert.deepEqual(world.fetches, []);
+    assertWithinBudget(world.sdk, 'comment-batching');
   } finally {
     await world.close();
   }
