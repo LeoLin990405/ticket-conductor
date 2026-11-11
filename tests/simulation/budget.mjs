@@ -30,7 +30,10 @@ export const KVS_BUDGETS = Object.freeze({
   'dag-waves': { reads: 794_000, writes: 240_000 },
   // Measured reads 177579, writes 67229. One hang and one retry.
   watchdog: { reads: 205_000, writes: 78_000 },
-  // Measured reads 258845, writes 100523. Pause, resume, one follow-up.
+  // Measured reads 260893, writes 100523 on 2026-11-11. Resume is 12
+  // minutes after plan-split, so the one-minute memory-list cache misses
+  // and the lead's lesson check reads two empty pools (1 KiB floor each).
+  // Writes did not move. The cap still covers the new reads.
   approval: { reads: 298_000, writes: 116_000 },
   // Measured reads 76005, writes 53317. Fail, accept, second plan.
   lessons: { reads: 88_000, writes: 62_000 },
@@ -65,6 +68,10 @@ export const KVS_BUDGETS = Object.freeze({
   'approval-blast': { reads: 134_000, writes: 71_000 },
   // Measured reads 338645, writes 121831. Lesson inserts one gate; research finishes first.
   'approval-lesson': { reads: 390_000, writes: 141_000 },
+  // Measured reads 344623, writes 119647. One research step, a spawned
+  // draft that transitions the Epic, one inserted gate, then the child
+  // Done trigger. Cap is that measurement plus about 15%.
+  'approval-lead-loop': { reads: 397_000, writes: 138_000 },
   // Measured reads 158354, writes 59948. Gate stays waiting, then the child
   // transition approves it and the draft finishes. Includes one redelivery.
   'approval-trigger': { reads: 183_000, writes: 69_000 },

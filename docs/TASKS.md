@@ -353,7 +353,7 @@ resumeAwaitingRun({issueKey, event, listRuns, dependencies}) -> {status, action,
 // A comment that contains `[Conductor wave]` is ignored.
 ```
 
-`plan-split` still stores the caller's steps as wave 1 (`step.wave`, default 1). After that wave finishes, the lead may append steps whose `dependsOn` lists the finished wave. Those steps receive `input.waveDigest` and a `dependencyContext` built from the digest. Full outputs stay on the step and the child issue.
+`plan-split` still stores the caller's steps as wave 1 (`step.wave`, default 1). After that wave finishes, the lead may append steps whose `dependsOn` lists the finished wave. Those steps receive `input.waveDigest` and a `dependencyContext` built from the digest. Full outputs stay on the step and the child issue. Before the rows are stored, `gateLeadDrafts` applies the same approval-gate rule as `plan-split` (see Approval gates).
 
 `run.ledger` (any) holds `{digests:[{wave, text, bytes, stepIdxs}], lastDecision, resume}`. Each digest is at most 1024 UTF-8 bytes. `run.status` `awaiting-review` pauses the run. The watchdog skips steps in that run. The issue trigger resumes it. The trigger passes `allowLeadLlm: false` so the short invocation uses the deterministic rules. The step worker may call `@forge/llm`; the same `<untrusted>` fence wraps the digest.
 
@@ -401,6 +401,16 @@ lessonAsksForPerson(lesson) -> boolean
 // applyMemoriesToPlan then appends one approval step and points only the
 // named step at it. It does not prepend check-deps. A plan already at 8
 // steps is not grown; the citation is written onto the target input.
+
+gateLeadDrafts({run, existingSteps, predecessors, suggestions, wave, digestText, store, now})
+  -> {drafts, ungated, blocked, reason}
+// The lead calls this before createSteps. Same order as plan-split:
+// a person lesson, then applyBlastGate (previewBlastRadius + gateInsertion).
+// Done steps add no points. blocked is true when a gate is required and
+// the run is already at 8 work steps. The lead then asks instead of spawning.
+// conductor continue stores `ungated` (no ninth issue). Otherwise `drafts`
+// is what createSteps stores. A gate and its dependents are waiting and are
+// not pushed. approveGate / the child-issue Done trigger releases them.
 ```
 
 `startRun` creates the gate's child (`createIssue`, discriminator `child-issue`) and stores the gate as `waiting`. It does not push `step-queue`. `releaseWaitingSteps` does not release a gate. The watchdog does not retry one.

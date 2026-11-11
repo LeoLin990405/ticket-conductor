@@ -31,7 +31,7 @@ The claim is a compare-and-swap on that integer, not on `run.updatedAt`. A new r
 - Follow-ups that do not fit choose `ask`.
 - A quiet wave chooses `stop`.
 
-Those phrases are matched on the short summary, not on an issue list. Ticket text cannot add `output.followUps` or `output.askHuman`. "Needs approval" here is a pause. It does not insert an `approval` step. See [Approval gates](#approval-gates).
+Those phrases are matched on the short summary, not on an issue list. Ticket text cannot add `output.followUps` or `output.askHuman`. "Needs approval" in that summary is the `ask` pause. It does not insert an `approval` step. A spawned wave grows a gate only through `gateLeadDrafts`. See [Approval gates](#approval-gates).
 
 Caps live in `src/run/digest.js`. `MAX_WAVES` is 3. `MAX_STEPS` is 8 work steps. `effortScale` reads the goal: small, medium, or large. `spawnBudget` allows 1, 2, or 3 follow-ups for those three, and never more than the room under `MAX_STEPS`. A next wave past `MAX_WAVES` may not spawn. This cap is not `run.budget`. The lead does not call `isWithinRunBudget`, `criticalPathOf`, or `applyBudgetReplan`.
 
@@ -43,7 +43,7 @@ The workers a spawn may name are research, draft-spec, check-deps, test-plan, an
 
 On a successful claim the lead appends `digest_written` and `lead_decision` through `recordEvent` in `src/recorder/log.js`, then posts one Epic comment. `buildWaveReport` starts with `WAVE_REPORT_HEADER` (`[Conductor wave]`). The effect is `comment` with discriminator `wave-report:<wave>`. `previewBlastRadius` lists that comment under omitted template `wave-report`. It is not a scored row on the card.
 
-- `spawn` creates the next wave. Each new step's `step.dependsOn` is the finished wave's indexes. `input.waveDigest` is the digest text. `briefForStep` runs after that digest is copied onto `step.dependencyContext`, so the brief quotes the digest rather than the full output. The child issue is the usual createIssue effect with discriminator `child-issue`, then the step is pushed to `step-queue`. Events: `step.queued` and `wave_started`. This path does not call `applyMemoriesToPlan`, `applyBlastGate`, `gateInsertion`, or `applyBudgetReplan`.
+- `spawn` creates the next wave. Each new step's `step.dependsOn` starts as the finished wave's indexes. `input.waveDigest` is the digest text. `briefForStep` runs after that digest is copied onto `step.dependencyContext`, so the brief quotes the digest rather than the full output. The child issue is the usual createIssue effect with discriminator `child-issue`. A step that is ready is pushed to `step-queue`. Events: `step.queued` and `wave_started`. Before the rows are stored, `maybeReviewWave` calls `gateLeadDrafts` in `src/run/approval.js`. That applies an accepted person lesson, then `applyBlastGate` (`previewBlastRadius` and `gateInsertion`) on the stored steps plus the new drafts. Done steps add no points. A quiet follow-up stays under `BLAST_THRESHOLD` and is stored as decided. A transition of the Epic, or enough new writes to reach the threshold, appends one `approval` step. That gate, and any draft that lists it, is stored `waiting` and is not pushed. `gateLeadDrafts` does not call `applyBudgetReplan`. When the card wants a gate and the run is already at `MAX_STEPS` work steps, this decision becomes `ask` and nothing is stored.
 - `stop` sets the run to `done` and the state machine appends the summarize step.
 - `ask` sets the run to `awaiting-review`. The report tells the reader the three commands below. The watchdog in `src/watchdog/watchdog.js` does not retry a step while the run is `awaiting-review`.
 
@@ -54,12 +54,12 @@ After the claim, `commitRunBudget` adds the lead's own chat to `run.budget`. The
 `resumeAwaitingRun` handles one `awaiting-review` run on the Epic. `childIssueUpdated` calls it when the updated issue is not a step's child. `parseHumanCommand` ignores any comment that contains `WAVE_REPORT_HEADER`, so the wave report cannot unpause the run.
 
 - `conductor stop`, or a transition to a Done-like status (`parseTransitionCommand`: done, closed, resolved, complete, completed), sets the run `done` and appends summarize.
-- `conductor continue`, or a transition to In Progress or In Review, spawns the steps stored on the ledger's lastDecision.
+- `conductor continue`, or a transition to In Progress or In Review, spawns the steps stored on the ledger's lastDecision. When the pause was a gate that would not fit, `gateLeadDrafts` stores the ungated drafts: the person already answered, so there is no `approval` step and no second pause.
 - `conductor spawn: <worker> | <title>` spawns that one step, still limited to the workers listed above.
 
 The status write is a compare-and-swap on `awaiting-review`, so two replies cannot both spawn. The human reply is a second `lead_decision` whose generator is `human`, with the actor and whether it arrived as a comment or a transition. A continue with no suggestion stops instead of spawning an empty wave.
 
-Simulator: `dag-waves` in `tests/simulation/scenarios.test.mjs` plans three steps, runs the two ready ones together, and asserts a wave-2 spawn with digest context. `approval` in the same file pauses on `ask`, shows the watchdog retrying nothing, then resumes on `conductor continue`. The follow-up's `input.waveDigest` stays inside `DIGEST_BYTE_BUDGET` and does not carry the full output marker. Caps for both names are in `tests/simulation/budget.mjs`.
+Simulator: `dag-waves` in `tests/simulation/scenarios.test.mjs` plans three steps, runs the two ready ones together, and asserts a wave-2 spawn with digest context. `approval` in the same file pauses on `ask`, shows the watchdog retrying nothing, then resumes on `conductor continue`. The follow-up's `input.waveDigest` stays inside `DIGEST_BYTE_BUDGET` and does not carry the full output marker. `approval-lead-loop` plans one research step, spawns a draft that transitions the Epic, and holds that draft on an `approval` step until the gate's child moves to Done. Caps for these names are in `tests/simulation/budget.mjs`.
 
 ## Skill briefs
 
@@ -86,11 +86,11 @@ Simulator: `brief-tool` refuses searchIssues when the brief's tool list is empty
 
 Lessons are rows on the `memory` entity, not their own entity. The envelope (votes, status, confidence, tier, scope, validity) sits in the text. Attributes stay the ones in [docs/freeze.md](freeze.md). `GLOBAL_PROJECT_KEY` in `src/memory/lessonText.js` is `__global__`. A global lesson is stored as scope project with that project key.
 
-`planSplit` calls `applyMemoriesToPlan` in `src/memory/lessons.js` before `createRun`, and before the blast gate, the budget merge, and `createSteps`. The lead does not call it. A wave spawned later is not passed through it.
+`planSplit` calls `applyMemoriesToPlan` in `src/memory/lessons.js` before `createRun`, and before the blast gate, the budget merge, and `createSteps`. `gateLeadDrafts` calls it again for a wave the lead is about to store. A prepended `check-deps` is not kept on that wave: shifting indexes would rewrite `step.dependsOn` on rows that already exist. Only a person gate, and the new drafts that point at it, are kept.
 
 Only an accepted lesson with votes at least 1, a scope, no expiry, and keyword overlap with the goal is injected. Proposed, rejected, expired, and zero-vote lessons are not. A project lesson ranks above a global one. The same Epic ranks higher still. Citations stop at `RECALL_BUDGET_BYTES` (1536). The usual change is a leading `check-deps` whose `step.dependsOn` is empty. Later steps shift up by one and gain a dependency on that new step. A plan already at `MAX_PLAN_STEPS` (8) is not grown; the citation is written onto an existing step.
 
-`lessonAsksForPerson` is true when `PERSON_GATE_PATTERN` matches the lesson text: "needs a person", "needs approval", "human approval", or "ask a person". That path does not prepend `check-deps`. It appends one `approval` step and points only the named step at it. Existing indexes do not move. A plan already at 8 steps, or a gate that would cycle, gets the citation and no new step. A failure lesson whose text is "missing access to billing-api" does not match the pattern, so it still prepends `check-deps`.
+`lessonAsksForPerson` is true when `PERSON_GATE_PATTERN` matches the lesson text: "needs a person", "needs approval", "human approval", or "ask a person". That path does not prepend `check-deps`. It appends one `approval` step and points only the named step at it. Existing indexes do not move. A plan already at 8 steps, or a gate that would cycle, gets the citation and no new step. A failure lesson whose text is "missing access to billing-api" does not match the pattern, so `planSplit` still prepends `check-deps`. On a spawned wave the same failure lesson does not prepend `check-deps` and does not insert a gate. The lead gate's index is the next free index after the new drafts.
 
 `recordFailureLesson` stores a proposed lesson. `reportStep` calls it when a step fails or is blocked. The effect applier and the watchdog call it on their failure and retry paths. Identical text on a live head is a no-op. `acceptLesson` is what makes the next `planSplit` apply it. `rejectLesson` does not delete the row.
 
@@ -136,7 +136,7 @@ Blast-radius preview, approval gates, the run budget, the critical path, and the
 
 `planSplit` then recomputes `previewBlastRadius` from the stored rows and returns it. `startRun` computes it again before the first createIssue effect and attaches it to the object it returns. A second dispatch is a no-op and has no card. `getRunStatus` recomputes from the steps it already loaded.
 
-The lead's spawn path does not call `previewBlastRadius`, `applyBlastGate`, or `gateInsertion`. A wave the lead adds cannot grow an approval gate, even when the comment on `gateInsertion` mentions a spawned wave. That comment is ahead of the code.
+`maybeReviewWave` calls `gateLeadDrafts` before it claims a `spawn`, and again when a stored spawn still has no next-wave rows. `gateLeadDrafts` calls `applyBlastGate`, which is `previewBlastRadius` then `gateInsertion`, on the stored steps plus the new drafts. Done steps are in that list and add no points, so a follow-up with no transition stays under `BLAST_THRESHOLD`. The comment on `gateInsertion` that names a spawned wave is this path. The lead still does not call `applyBudgetReplan`, and it does not enqueue undo.
 
 Undo is `planCompensations` and `enqueueCompensations`. The kinds are closeIssue, recordRemovedComment, and restoreStatus, on the existing effect queue. The lead does not enqueue them. closeIssue transitions the child to Done and adds the rollback label. It does not delete the issue.
 
@@ -150,12 +150,13 @@ An approval gate is a normal step whose worker type is `approval`. `isApprovalGa
 
 `approveGate` reports the gate `done` through `reportStep`, which releases dependents. The stored output is `gateApprovalOutput`: `approved`, an actor, a note, and generator `human`. A second call, once the gate is `done`, returns `duplicate` and does not release dependents again. `childIssueUpdated` calls `approveGate` when the gate's child moves to a Done-like status. A non-approval child still gets a bare `done`. A direct `approveGate` call is the in-process stand-in used when a test does not move the issue.
 
-The lead and the gate meet in two places, and they are different:
+The lead and the gate meet in three places, and they are different:
 
 - A waiting gate is a work step, so `maybeReviewWave` does not run until `approveGate` has marked it `done`.
 - `collectSignals` choosing `ask` sets `awaiting-review`. That pause is not an `approval` step, and the spawn list cannot name `approval`.
+- `gateLeadDrafts` inserts one `approval` step on a spawned wave when an accepted lesson says the new step needs a person, or when `previewBlastRadius` scores the new writes at `BLAST_THRESHOLD` or more and `gate.fits` is true. The gate's child is still created. Dependents stay `waiting` until `approveGate` or the child-issue Done trigger. When `gate.fits` is false, the lead chooses `ask` instead of a ninth work step. `conductor continue` then stores the ungated drafts.
 
-`approval-gate` lets research finish while the draft waits on a caller-supplied gate. The watchdog scans nothing, then `approveGate` lets the draft finish. `approval-blast` is the score path: five steps become six, every original step depends on the gate, and no worker runs. `approval-lesson` is the person-lesson path. `approval-trigger` moves the gate's child to Done and checks that a second delivery does not queue the draft again. `approval` is the lead's `ask` pause, not a gate.
+`approval-gate` lets research finish while the draft waits on a caller-supplied gate. The watchdog scans nothing, then `approveGate` lets the draft finish. `approval-blast` is the score path: five steps become six, every original step depends on the gate, and no worker runs. `approval-lesson` is the person-lesson path. `approval-trigger` moves the gate's child to Done and checks that a second delivery does not queue the draft again. `approval` is the lead's `ask` pause, not a gate. `approval-lead-loop` is the spawned-wave path: one research step, then a draft that transitions the Epic, held until that gate's child moves to Done. A second transition does not queue the draft again.
 
 ### Run budget and critical path
 
@@ -187,7 +188,6 @@ Counters are `bumpChaosCounter` in `src/chaos/counters.js`, stored on `run.budge
 
 These are named so a later edit does not describe them as present.
 
-- The lead does not insert an approval gate. `planSplit` does, through `applyBlastGate` and through `lessonAsksForPerson`. A wave that asks for a person uses `ask`.
 - There is no withHarness middleware. Budget, the tool guard, the ledger, and the event log are separate calls.
 - Skills are not loaded from a Confluence page.
 - There is no shell sandbox. `replayRun` is a dry run. `previewBlastRadius` is a card. Neither executes untrusted code.

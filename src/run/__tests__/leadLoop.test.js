@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { layoutDependencyGraph } from '../../frontend/graph.js';
+import { acceptLesson, addLesson } from '../../memory/index.js';
 import { buildGenAiSpan } from '../../recorder/otel.js';
 import { buildTimeline } from '../../recorder/timeline.js';
 import { createMemoryStore } from '../../store/index.js';
@@ -13,6 +14,7 @@ import { childIssueUpdated } from '../../triggers/childIssueUpdated.js';
 import { loadUpstream } from '../../worker/sources.js';
 import { resetLlmCache } from '../../worker/llm.js';
 import { createWatchdog } from '../../watchdog/index.js';
+import { approveGate } from '../approval.js';
 import { DIGEST_BYTE_BUDGET, effortScale, spawnBudget } from '../digest.js';
 import {
   WAVE_REPORT_HEADER,
@@ -531,4 +533,159 @@ test('a reply uses the Epic await index, not the run list', async () => {
     dependencies: harness.dependencies,
   });
   assert.equal(again, null, 'a stale index entry is ignored');
+});
+
+test('a high-blast follow-up waits on a gate until approveGate', async () => {
+  const harness = createHarness();
+  const run = await harness.createRun('Ship payment refunds');
+  const [step] = await harness.createSteps(run.runId, [
+    { title: 'Research refunds', workerType: 'research', input: {} },
+  ]);
+  await startRun(run.runId, harness.dependencies);
+  await reportStep(
+    step.stepId,
+    {
+      status: 'done',
+      output: {
+        summary: 'The epic still needs a status change.',
+        followUps: [{
+          title: 'Move the refund epic',
+          workerType: 'draft-spec',
+          transitionTo: 'In Progress',
+          transitionTarget: 'epic',
+        }],
+      },
+    },
+    harness.dependencies,
+  );
+
+  const steps = await harness.store.listSteps(run.runId);
+  const draft = steps.find((item) => item.workerType === 'draft-spec');
+  const gate = steps.find((item) => item.workerType === 'approval');
+  assert.ok(draft);
+  assert.ok(gate);
+  assert.equal(gate.title, 'Approve blast radius');
+  assert.deepEqual(gate.dependsOn, []);
+  assert.equal(gate.status, 'waiting');
+  assert.equal(gate.attempt, 0);
+  assert.equal(draft.status, 'waiting');
+  assert.equal(draft.attempt, 0);
+  assert.ok(draft.dependsOn.includes(0));
+  assert.ok(draft.dependsOn.includes(gate.idx));
+  assert.equal(draft.input.transitionTo, 'In Progress');
+  assert.equal(draft.input.transitionTarget, 'epic');
+  assert.equal((await harness.store.getRun(run.runId)).status, 'running');
+  const pushed = new Set(harness.stepEvents.map((event) => event.stepId));
+  assert.equal(pushed.has(gate.stepId), false);
+  assert.equal(pushed.has(draft.stepId), false);
+  const creates = harness.enqueuedEffects.filter((effect) => effect.kind === 'createIssue');
+  assert.equal(creates.some((effect) => effect.stepId === gate.stepId), true);
+  assert.equal(creates.some((effect) => effect.stepId === draft.stepId), true);
+
+  const approved = await approveGate(
+    gate.stepId,
+    { actor: 'manager-1', note: 'the epic can move' },
+    harness.dependencies,
+  );
+  assert.equal(approved.duplicate, false);
+  assert.equal(approved.step.output.generator, 'human');
+  assert.equal((await harness.store.getStep(draft.stepId)).status, 'queued');
+  assert.equal(harness.stepEvents.some((event) => event.stepId === draft.stepId), true);
+  assert.equal(harness.stepEvents.filter((event) => event.stepId === gate.stepId).length, 0);
+});
+
+test('an accepted lesson gates the step the lead adds', async () => {
+  const harness = createHarness();
+  const run = await harness.createRun('Ship payment refunds');
+  const [step] = await harness.createSteps(run.runId, [
+    { title: 'Research refunds', workerType: 'research', input: {} },
+  ]);
+  await startRun(run.runId, harness.dependencies);
+  const added = await addLesson({
+    projectKey: 'TC',
+    scope: 'project',
+    epicKey: 'TC-1',
+    goal: 'Ship payment refunds',
+    workerType: 'draft-spec',
+    text: 'The draft-spec step needs a person before the refund spec is written.',
+    cause: 'draft-spec needs a person',
+  }, { store: harness.store });
+  await acceptLesson({ projectKey: 'TC', lessonId: added.lessonId }, { store: harness.store });
+
+  await reportStep(
+    step.stepId,
+    {
+      status: 'done',
+      output: {
+        summary: 'A spec is the next step.',
+        followUps: [{ title: 'Draft the refund spec', workerType: 'draft-spec' }],
+      },
+    },
+    harness.dependencies,
+  );
+
+  const steps = await harness.store.listSteps(run.runId);
+  const draft = steps.find((item) => item.workerType === 'draft-spec');
+  const gates = steps.filter((item) => item.workerType === 'approval');
+  assert.equal(gates.length, 1);
+  assert.equal(gates[0].status, 'waiting');
+  assert.equal(gates[0].attempt, 0);
+  assert.match(gates[0].title, /^Approve:/);
+  assert.equal(draft.status, 'waiting');
+  assert.ok(draft.dependsOn.includes(gates[0].idx));
+  assert.equal(draft.dependsOn.includes(0), true);
+  assert.equal(typeof draft.input.transitionTo, 'undefined');
+  assert.equal(harness.stepEvents.some((event) => event.stepId === draft.stepId), false);
+
+  await approveGate(gates[0].stepId, { actor: 'manager-1' }, harness.dependencies);
+  assert.equal((await harness.store.getStep(draft.stepId)).status, 'queued');
+  assert.equal(harness.stepEvents.filter((event) => event.stepId === draft.stepId).length, 1);
+});
+
+test('a high-blast follow-up at the step cap asks instead of adding a ninth step', async () => {
+  const harness = createHarness();
+  const run = await harness.createRun('Ship refunds');
+  const drafts = Array.from({ length: 7 }, (_, index) => ({
+    title: `Research ${index}`,
+    workerType: 'research',
+    input: {},
+  }));
+  const created = await harness.createSteps(run.runId, drafts);
+  await startRun(run.runId, harness.dependencies);
+  for (let index = 0; index < created.length; index += 1) {
+    const output = index === created.length - 1
+      ? {
+        summary: 'the epic is the remaining write',
+        followUps: [{
+          title: 'Move the epic',
+          workerType: 'draft-spec',
+          transitionTo: 'In Progress',
+          transitionTarget: 'epic',
+        }],
+      }
+      : { summary: 'done' };
+    await reportStep(created[index].stepId, { status: 'done', output }, harness.dependencies);
+  }
+  const paused = await harness.store.getRun(run.runId);
+  assert.equal(paused.status, 'awaiting-review');
+  assert.equal(paused.ledger.lastDecision.action, 'ask');
+  assert.equal(
+    (await harness.store.listSteps(run.runId)).filter((step) => step.workerType !== 'summarize').length,
+    7,
+  );
+
+  const resumed = await resumeAwaitingRun({
+    issueKey: 'TC-1',
+    event: { comment: { body: 'conductor continue', author: { accountId: 'manager-1' } } },
+    listRuns: (key, options) => harness.store.listRunsByEpic(key, options),
+    dependencies: harness.dependencies,
+  });
+  assert.equal(resumed.action, 'continue');
+  const after = await harness.store.listSteps(run.runId);
+  assert.equal(after.filter((step) => step.workerType === 'approval').length, 0);
+  const moved = after.find((step) => step.workerType === 'draft-spec');
+  assert.ok(moved);
+  assert.equal(moved.input.transitionTo, 'In Progress');
+  assert.equal(moved.status, 'queued');
+  assert.equal((await harness.store.getRun(run.runId)).status, 'running');
 });
