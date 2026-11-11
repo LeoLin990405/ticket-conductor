@@ -6,6 +6,10 @@
  *
  * - `spawn` — add sub-agent steps. Their `dependsOn` points at the wave
  *   that just finished, and their context is the digest, not the full output.
+ *   Before those rows are stored, `gateLeadDrafts` runs the same gate rules
+ *   as `plan-split` (`previewBlastRadius` / `gateInsertion`, and a lesson
+ *   that says a step needs a person). A new high-blast step waits on an
+ *   `approval` node until `approveGate` or the child-issue Done trigger.
  * - `stop` — mark the run done and append the summarize step.
  * - `ask` — pause the run (`awaiting-review`) until a person replies on the
  *   Epic or transitions it.
@@ -33,7 +37,9 @@ import { briefForStep } from '../skills/brief.js';
 import { bulletList, doc, heading, paragraph, textNode } from '../worker/adf.js';
 import { fenceUntrusted, clip } from '../worker/guard.js';
 import { completeText } from '../worker/llm.js';
+import { isApprovalGate, gateLeadDrafts } from './approval.js';
 import { commitRunBudget } from './budget.js';
+import { dependenciesSatisfied } from './graph.js';
 import {
   MAX_STEPS,
   MAX_WAVES,
@@ -91,14 +97,46 @@ function dedupeSuggestions(items) {
 }
 
 /**
+ * Transition fields the blast card already understands.
+ *
+ * Kept only when the suggestion object itself names them. The wave digest
+ * is fenced ticket text and is not read here, so a ticket cannot invent an
+ * Epic transition by mentioning one. `transitionTo` is the status name the
+ * worker will enqueue (`transition:<status>`). `epic` is an issue this run
+ * did not create, which is what makes `previewBlastRadius` ask for a gate
+ * even when the new wave is a single step.
+ *
+ * @param {Record<string, any>} record
+ * @returns {{transitionTo?: string, transitionTarget?: 'epic', transitionIssueKey?: string}}
+ */
+function transitionFromSuggestion(record) {
+  const transitionTo = typeof record.transitionTo === 'string' ? record.transitionTo.trim() : '';
+  if (!transitionTo || transitionTo.length > 80) {
+    return {};
+  }
+  /** @type {{transitionTo: string, transitionTarget?: 'epic', transitionIssueKey?: string}} */
+  const fields = { transitionTo };
+  if (record.transitionTarget === 'epic') {
+    fields.transitionTarget = 'epic';
+  }
+  const issueKey = typeof record.transitionIssueKey === 'string'
+    ? record.transitionIssueKey.trim()
+    : '';
+  if (/^[A-Z][A-Z0-9]*-\d+$/.test(issueKey)) {
+    fields.transitionIssueKey = issueKey;
+  }
+  return fields;
+}
+
+/**
  * @param {unknown} raw
- * @returns {Array<{title: string, workerType: string, note?: string}>}
+ * @returns {Array<{title: string, workerType: string, note?: string, transitionTo?: string, transitionTarget?: 'epic', transitionIssueKey?: string}>}
  */
 function normalizeSuggestions(raw) {
   if (!Array.isArray(raw)) {
     return [];
   }
-  /** @type {Array<{title: string, workerType: string, note?: string}>} */
+  /** @type {Array<{title: string, workerType: string, note?: string, transitionTo?: string, transitionTarget?: 'epic', transitionIssueKey?: string}>} */
   const items = [];
   for (const entry of raw) {
     const record = asRecord(entry);
@@ -111,8 +149,8 @@ function normalizeSuggestions(raw) {
       typeof record.input === 'string' ? record.input : record.note,
       200,
     );
-    /** @type {{title: string, workerType: string, note?: string}} */
-    const suggestion = { title, workerType };
+    /** @type {{title: string, workerType: string, note?: string, transitionTo?: string, transitionTarget?: 'epic', transitionIssueKey?: string}} */
+    const suggestion = { title, workerType, ...transitionFromSuggestion(record) };
     if (note) {
       suggestion.note = note;
     }
@@ -411,44 +449,63 @@ function digestContext(predecessors, digestText) {
 }
 
 /**
+ * Store one lead wave and enqueue it.
+ *
+ * `drafts` already went through `gateLeadDrafts`. An approval gate and any
+ * step whose `dependsOn` is not yet all `done` are stored as `waiting` and
+ * are not pushed to `step-queue`. Their child issue is still created, which
+ * is what `startRun` does for a gate planned up front. `approveGate` (or
+ * the child-issue Done trigger, which calls it) is what releases the
+ * dependents. The watchdog does not scan `waiting`.
+ *
+ * A wave with no gate takes the previous path: one brief update, one
+ * `createIssue`, one step push. The patch keys stay in that order so the
+ * stored row does not grow.
+ *
  * @param {object} dependencies
  * @param {any} run
+ * @param {Array<any>} existingSteps Steps already stored, including done ones.
  * @param {Array<any>} predecessors Finished steps the new wave depends on.
- * @param {Array<{title: string, workerType: string, note?: string}>} suggestions
+ * @param {Array<object>} drafts
  * @param {number} wave
  * @param {string} digestText
- * @returns {Promise<Array<any>>}
+ * @returns {Promise<{created: Array<any>, blocked: boolean}>}
  */
-async function spawnWave(dependencies, run, predecessors, suggestions, wave, digestText) {
-  const dependsOn = predecessors
-    .map((step) => step.idx)
-    .filter((idx) => Number.isInteger(idx));
-  const drafts = suggestions.map((suggestion) => ({
-    title: suggestion.title,
-    workerType: suggestion.workerType,
-    wave,
-    dependsOn,
-    input: {
-      waveDigest: digestText,
-      note: suggestion.note || '',
-    },
-  }));
+async function spawnWave(dependencies, run, existingSteps, predecessors, drafts, wave, digestText) {
+  if (!Array.isArray(drafts) || drafts.length === 0) {
+    return { created: [], blocked: false };
+  }
   const created = await dependencies.store.createSteps(run.runId, drafts, {
     stepIds: drafts.map((_, index) => `${run.runId}-wave-${wave}-${index}`),
   });
   const { buildCreateIssuePayload } = await import('./stateMachine.js');
   const context = digestContext(predecessors, digestText);
+  // The gate is in this batch with status `queued` until the loop parks it.
+  // `dependenciesSatisfied` still sees that it is not `done`, so a draft
+  // that lists the gate is held on this same pass. Predecessors have to be
+  // in the list too: a draft that only depends on a finished step is ready
+  // and must be pushed, or a quiet follow-up would sit in `waiting`.
+  const known = [...existingSteps, ...created];
   for (const step of created) {
-    const prepared = briefForStep({ ...step, dependencyContext: context }, run);
+    const held = isApprovalGate(step) || !dependenciesSatisfied(step, known);
+    const prepared = briefForStep(
+      isApprovalGate(step) ? step : { ...step, dependencyContext: context },
+      run,
+    );
     /** @type {Record<string, any>} */
-    const patch = {
-      brief: prepared.brief,
-      dependencyContext: context,
-    };
+    const patch = { brief: prepared.brief };
+    if (!isApprovalGate(step)) {
+      patch.dependencyContext = context;
+    }
     if (prepared.skill) {
       patch.skill = prepared.skill;
     }
-    const updated = await dependencies.store.updateStep(step.stepId, patch);
+    if (held) {
+      patch.status = 'waiting';
+    }
+    const updated = held
+      ? await dependencies.store.updateStep(step.stepId, patch, { expectedStatus: 'queued' })
+      : await dependencies.store.updateStep(step.stepId, patch);
     const stored = updated || step;
     await dependencies.enqueueEffect({
       runId: run.runId,
@@ -457,17 +514,19 @@ async function spawnWave(dependencies, run, predecessors, suggestions, wave, dig
       payload: buildCreateIssuePayload(run, stored),
       discriminator: 'child-issue',
     });
-    try {
-      await dependencies.enqueueStep({
-        runId: run.runId,
-        stepId: stored.stepId,
-        attempt: stored.attempt,
-      });
-    } catch (error) {
-      dependencies.logger?.error?.(
-        `WP14 could not enqueue spawned step ${stored.stepId}`,
-        error,
-      );
+    if (!held) {
+      try {
+        await dependencies.enqueueStep({
+          runId: run.runId,
+          stepId: stored.stepId,
+          attempt: stored.attempt,
+        });
+      } catch (error) {
+        dependencies.logger?.error?.(
+          `WP14 could not enqueue spawned step ${stored.stepId}`,
+          error,
+        );
+      }
     }
     await recordEvent(dependencies.store, {
       runId: run.runId,
@@ -494,7 +553,51 @@ async function spawnWave(dependencies, run, predecessors, suggestions, wave, dig
       },
     });
   }
-  return created;
+  return { created, blocked: false };
+}
+
+/**
+ * Run the gate rules, then store the wave.
+ *
+ * `onBlocked: 'ungated'` is the human continue path. The person already
+ * answered the pause, and the cap left no room for a gate, so the steps
+ * they confirmed are stored without one. Any other caller gets
+ * `blocked: true` and writes nothing: the lead turns that into `ask`.
+ *
+ * @param {object} dependencies
+ * @param {any} run
+ * @param {Array<any>} existingSteps
+ * @param {Array<any>} predecessors
+ * @param {Array<{title: string, workerType: string, note?: string}>} suggestions
+ * @param {number} wave
+ * @param {string} digestText
+ * @param {'ask'|'ungated'} [onBlocked]
+ * @returns {Promise<{created: Array<any>, blocked: boolean, reason?: string}>}
+ */
+async function spawnResolved(dependencies, run, existingSteps, predecessors, suggestions, wave, digestText, onBlocked) {
+  const plan = await gateLeadDrafts({
+    run,
+    existingSteps,
+    predecessors,
+    suggestions,
+    wave,
+    digestText,
+    store: dependencies.store,
+    now: dependencies.now,
+  });
+  if (plan.blocked && onBlocked !== 'ungated') {
+    return { created: [], blocked: true, reason: plan.reason };
+  }
+  const drafts = plan.blocked ? plan.ungated : plan.drafts;
+  return spawnWave(
+    dependencies,
+    run,
+    existingSteps,
+    predecessors,
+    drafts,
+    wave,
+    digestText,
+  );
 }
 
 /**
@@ -658,13 +761,17 @@ async function settleReviewedWave(dependencies, run, work, wave) {
       if (suggestions.length === 0) {
         return finishRun(dependencies, run, work);
       }
-      await spawnWave(
+      // The person already said continue. A gate that does not fit is not
+      // a second pause: store the steps they confirmed.
+      await spawnResolved(
         dependencies,
         run,
+        work,
         predecessors,
         suggestions,
         wave + 1,
         digestTextFor(run, wave),
+        'ungated',
       );
       return (await dependencies.store.getRun(run.runId)) || run;
     }
@@ -673,14 +780,23 @@ async function settleReviewedWave(dependencies, run, work, wave) {
   if (decision.action === 'spawn' && decision.wave === wave && next.length === 0) {
     const suggestions = normalizeSuggestions(decision.suggestions);
     if (suggestions.length > 0 && run.status === 'running') {
-      await spawnWave(
+      const spawned = await spawnResolved(
         dependencies,
         run,
+        work,
         predecessors,
         suggestions,
         wave + 1,
         digestTextFor(run, wave),
       );
+      if (spawned.blocked && run.status === 'running') {
+        const paused = await dependencies.store.updateRun(
+          run.runId,
+          { status: 'awaiting-review' },
+          { expectedStatus: 'running' },
+        );
+        return paused || run;
+      }
       return (await dependencies.store.getRun(run.runId)) || run;
     }
   }
@@ -716,7 +832,7 @@ export async function maybeReviewWave(dependencies, run, steps) {
   // Count the lead's chat separately from the step that just finished.
   // The step meter was already flushed under this same run lock.
   const modelMeter = { calls: 0, tokens: 0 };
-  const decision = await decideLead({
+  let decision = await decideLead({
     goal: run.goal,
     wave,
     digests: [...prior.filter((item) => item && item.wave !== wave), digest],
@@ -726,6 +842,34 @@ export async function maybeReviewWave(dependencies, run, steps) {
     llm: dependencies.llm,
     meter: modelMeter,
   });
+  // Decide the gate before the wave is claimed. `dependsOn` cannot be
+  // patched after `createSteps`, and a ninth work step is not allowed.
+  // A gate that does not fit becomes `ask` on this same write, so the
+  // ledger and the status agree. A quiet follow-up is not blocked and
+  // the claim stays `spawn`.
+  /** @type {object[]|null} */
+  let spawnDrafts = null;
+  if (decision.action === 'spawn') {
+    const plan = await gateLeadDrafts({
+      run,
+      existingSteps: steps,
+      predecessors: waveRows,
+      suggestions: decision.suggestions,
+      wave: wave + 1,
+      digestText: digest.text,
+      store: dependencies.store,
+      now: dependencies.now,
+    });
+    if (plan.blocked) {
+      decision = {
+        ...decision,
+        action: 'ask',
+        why: `${decision.why} The new step needs an approval gate and the run is already at ${MAX_STEPS} work steps, so this pauses for you.`,
+      };
+    } else {
+      spawnDrafts = plan.drafts;
+    }
+  }
   const ledger = nextLedger(run, digest, decision);
   const nextStatus = decision.action === 'ask'
     ? 'awaiting-review'
@@ -792,8 +936,9 @@ export async function maybeReviewWave(dependencies, run, steps) {
       await spawnWave(
         dependencies,
         claimed,
+        steps,
         waveRows,
-        decision.suggestions,
+        spawnDrafts,
         wave + 1,
         digest.text,
       );
@@ -1043,13 +1188,17 @@ export async function resumeAwaitingRun(input) {
   await dependencies.markActive?.();
   const predecessors = work.filter((step) => waveOf(step) === wave);
   try {
-    await spawnWave(
+    // `ungated` only applies when the gate does not fit. A gate that fits
+    // is still inserted, and the new step stays `waiting` until approveGate.
+    await spawnResolved(
       dependencies,
       claimed,
+      steps,
       predecessors.length > 0 ? predecessors : work,
       suggestions,
       wave + 1,
       digestTextFor(claimed, wave),
+      'ungated',
     );
   } catch (error) {
     dependencies.logger?.error?.('WP14 could not spawn after the human reply', error);

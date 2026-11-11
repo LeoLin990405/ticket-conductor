@@ -313,6 +313,60 @@ function approvalReply({ system, user }) {
 }
 
 /**
+ * Wave 1 spawns one draft that transitions the Epic. That is score 5
+ * (one child plus an external transition), so the lead must insert a gate.
+ * Wave 2 stops. The scripted client is in-process. Forge LLM stays off.
+ *
+ * @param {{system: string, user: string}} prompt
+ * @returns {string}
+ */
+function leadGateReply({ system, user }) {
+  if (system.includes('lead of Ticket Conductor')) {
+    if (user.includes('Wave 1 just finished')) {
+      return JSON.stringify({
+        action: 'spawn',
+        why: 'The next step transitions the Epic.',
+        steps: [{
+          title: 'Move the refund epic',
+          workerType: 'draft-spec',
+          transitionTo: 'In Progress',
+          transitionTarget: 'epic',
+        }],
+      });
+    }
+    return JSON.stringify({
+      action: 'stop',
+      why: 'The epic move is done.',
+      steps: [],
+    });
+  }
+  if (user.includes('Task: research.')) {
+    return JSON.stringify({
+      summary: 'Refunds stay idempotent on the payment id.',
+      findings: [{ key: 'PAY-3', why: 'Related refund work.' }],
+      gaps: [],
+    });
+  }
+  if (user.includes('Task: draft-spec.')) {
+    return JSON.stringify({
+      summary: 'Move the Epic to In Progress after a person approves.',
+      problem: 'The epic status is a shared board.',
+      proposal: 'Transition it only after the gate.',
+      acceptanceCriteria: ['The epic is In Progress.'],
+      outOfScope: [],
+      openQuestions: [],
+    });
+  }
+  if (user.includes('Task: summarize.')) {
+    return JSON.stringify({
+      summary: 'A person approved the epic transition.',
+      lessons: [],
+    });
+  }
+  throw new Error(`lead-gate script has no reply for this prompt: ${user.slice(0, 80)}`);
+}
+
+/**
  * Model that copies the injection into the summary and adds fields the
  * worker must ignore. Findings stay on keys the search actually returned.
  *
@@ -2134,6 +2188,114 @@ testSerial('an accepted lesson that needs a person inserts one approval gate', a
     )));
     assert.equal((await world.store.getRun(planned.runId)).status, 'done');
     assertWithinBudget(world.sdk, 'approval-lesson');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('the lead loop gates a high-blast step until the child issue is Done', async () => {
+  // Scripted model, same as dag-waves. CONDUCTOR_LLM is not turned on and
+  // nothing calls a live site. Wave 1 is one research step (under the
+  // threshold). The spawned draft transitions the Epic, which is the
+  // blast rule plan-split already uses.
+  const world = await createWorld({ llm: { mode: 'script', reply: leadGateReply } });
+  try {
+    const epicKey = DEMO_KEYS.refundsEpic;
+    const planned = await world.invoke('plan-split', {
+      epicKey,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] },
+      ],
+    });
+    assert.equal(planned.ok, true, planned.error);
+    assert.equal(planned.steps.length, 1);
+    assert.equal(planned.blastRadius.gate.insert, false);
+    assert.ok(planned.blastRadius.risk.score < 5);
+
+    await world.invoke('dispatch-run', { runId: planned.runId });
+    await world.drain();
+
+    const mid = await world.store.listSteps(planned.runId);
+    const research = mid.find((step) => step.workerType === 'research');
+    const gate = mid.find((step) => step.workerType === 'approval');
+    const draft = mid.find((step) => step.workerType === 'draft-spec');
+    assert.equal(research.status, 'done');
+    assert.ok(gate);
+    assert.equal(gate.title, 'Approve blast radius');
+    assert.equal(gate.wave, 2);
+    assert.deepEqual(gate.dependsOn, []);
+    assert.equal(gate.status, 'waiting');
+    assert.equal(gate.attempt, 0);
+    assert.ok(draft);
+    assert.equal(draft.wave, 2);
+    assert.equal(draft.status, 'waiting');
+    assert.equal(draft.attempt, 0);
+    assert.equal(draft.input.transitionTo, 'In Progress');
+    assert.equal(draft.input.transitionTarget, 'epic');
+    assert.ok(draft.dependsOn.includes(research.idx));
+    assert.ok(draft.dependsOn.includes(gate.idx));
+    assert.equal((await world.store.getRun(planned.runId)).status, 'running');
+    assert.equal(world.jira.issues.get(epicKey).fields.status.name, 'To Do');
+    assert.equal(world.jira.mutationsOf('transition').length, 0);
+    assert.equal(world.bus.ready('step-queue'), 0);
+    assert.ok(gate.childIssueKey);
+    assert.equal(
+      world.jira.mutationsOf('comment').filter((comment) => comment.issueKey === gate.childIssueKey).length,
+      0,
+    );
+    const decision = (await world.store.listEventsByRun(planned.runId))
+      .find((event) => event.kind === 'lead_decision' && event.detail?.wave === 1);
+    assert.equal(decision.detail.action, 'spawn');
+
+    world.clock.advance(STEP_DEADLINE_MS + STUCK_QUEUED_MS);
+    const pass = await world.watchdog.run();
+    assert.equal(pass.scannedSteps, 0);
+    assert.equal(pass.retriedSteps.length, 0);
+    assert.equal((await world.store.getStep(gate.stepId)).attempt, 0);
+    assert.equal((await world.store.getStep(draft.stepId)).status, 'waiting');
+
+    const approved = await world.transitionIssue(gate.childIssueKey, 'Done', {
+      actor: 'manager-1',
+    });
+    assert.equal(approved.ok, true);
+    assert.equal(approved.trigger?.approved, true);
+    assert.equal(approved.trigger?.duplicate, false);
+    const doneGate = await world.store.getStep(gate.stepId);
+    assert.equal(doneGate.status, 'done');
+    assert.equal(doneGate.output.approved, true);
+    assert.equal(doneGate.output.actor, 'manager-1');
+    assert.equal(doneGate.output.generator, 'human');
+    assert.equal((await world.store.getStep(draft.stepId)).status, 'queued');
+    assert.deepEqual(
+      world.bus.peek('step-queue').map((event) => event.body.stepId),
+      [draft.stepId],
+    );
+
+    const again = await world.transitionIssue(gate.childIssueKey, 'Done', {
+      actor: 'someone-else',
+    });
+    assert.equal(again.trigger?.duplicate, true);
+    assert.deepEqual(
+      world.bus.peek('step-queue').map((event) => event.body.stepId),
+      [draft.stepId],
+    );
+
+    await world.drain();
+    const finished = await world.store.getRun(planned.runId);
+    assert.equal(finished.status, 'done');
+    const doneDraft = await world.store.getStep(draft.stepId);
+    assert.equal(doneDraft.status, 'done');
+    assert.equal(doneDraft.attempt, 0);
+    assert.ok(doneDraft.dependencyContext.some((entry) => (
+      entry.workerType === 'approval' && entry.output?.approved === true
+    )));
+    assert.equal(world.jira.issues.get(epicKey).fields.status.name, 'In Progress');
+    const steps = await world.store.listSteps(planned.runId);
+    assert.equal(steps.filter((step) => step.workerType === 'approval').length, 1);
+    assert.ok(steps.every((step) => step.status === 'done'));
+    assertWithinBudget(world.sdk, 'approval-lead-loop');
   } finally {
     await world.close();
   }
