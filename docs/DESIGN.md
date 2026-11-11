@@ -1,124 +1,248 @@
-# Ticket Conductor — Design Spec (v1, 2026-11-01)
+# Ticket Conductor — Design (as built, 2026-11-11)
 
-> **中文摘要**：Ticket Conductor 是 Codegeist 2026 参赛作品（主赛道 Apps for Software Teams，Bonus 报 Best Agents）。把 Conductor 的 Router/Ticket/Worker 三层架构搬进 Jira：受限的 Router（rovo:agent）只负责受理和入队；每个子任务是一张 Jira 子工单，并在 Forge 存储里有 run/step/effect/memory 记录；Worker 是异步队列消费者（最长 900 秒）；所有 Jira 副作用经过按 `request_key` 去重的 effects 队列；Watchdog 定时任务重试卡住的 step；跑完把总结和决策写回 Epic，下次召回。第一周先做 WP0 能力实测（Forge 函数能否调 LLM、Rovo agent 能否互相派活、rovo:skill 语法、Forge SQL 配额），每项都有降级方案。截止：2026-12-22 12:00 PT（北京时间 12-23 04:00）。
+> **中文摘要**：Ticket Conductor 是 Codegeist 2026 参赛作品。受限的 Router（`rovo:agent`）只受理和入队；每个子任务是一张 Jira 子工单，Forge 里有 run、step、effect、memory、event 五类记录；Worker 是异步队列消费者（最长 900 秒）；Jira 写操作走按 request key 去重的 effects 队列。已在模拟器里跑通的行为：爆炸半径预览与补偿撤销、审批门作为 DAG 节点（计划插入、lead 波次的 `gateLeadDrafts`、子工单流转审批）、运行预算与关键路径 ETA、混沌自愈。十一月只做架构、文档和模拟测试，不跑真实 Jira 或 Rovo，CONDUCTOR_LLM=off。截止：2026-12-22 12:00 PT。
+
+This note describes the code `src/` and `tests/simulation/` run. The attribute lists, scopes, queues, and module keys are [docs/freeze.md](freeze.md). The lead loop, lessons, flight recorder, and skill briefs are [docs/superagent-architecture.md](superagent-architecture.md). Where an older paragraph in this file disagrees with those two, or with the code, the code wins. Nothing here adds an entity, a scope, a queue, an attribute, or a step status.
+
+`src/__tests__/designDoc.test.js` fails `npm test` when a backticked repo path in this file is missing, or when a backticked name that contains a capital letter is not exported from `src/`. Status words, scenario names, and field paths are backticked as well. They are not exports, and the test does not treat them as exports.
 
 ## 1. Goals and non-goals
 
-Goals (MVP, demoable end-to-end in ≤3 minutes):
-1. A user on an Epic asks Rovo: "Conductor, plan and run this".
-2. Router proposes a plan (3–8 steps); on confirm it is persisted and child issues are created.
-3. Workers execute steps in parallel (async events), report results; the issue panel shows a live tree + timeline.
-4. A deliberately stuck step is retried by the Watchdog; a duplicate request is deduplicated by `requestKey`.
-5. On completion a summary + decisions comment is written to the Epic; a later run on a related Epic recalls those decisions.
+Goals, demoable from the simulator:
 
-Non-goals: Marketplace publishing, Teamwork Graph writes, production deploys by agents, external paid LLMs unless WP0 forces it.
+1. A caller asks for a plan. `planSplit` stores 1–8 work steps and returns a blast-radius card. It does not write to Jira.
+2. `dispatchRun` calls `startRun`. Each step gets one child issue. Ready steps run on `step-queue`. A step whose `step.dependsOn` is not done stays `waiting`.
+3. The issue panel shows the run, the card from `panelModel`, and the chaos line from `chaosSummary` once a counter has moved.
+4. The watchdog retries a stuck `queued` or `running` step. A duplicate effect key does not apply twice.
+5. On `done`, the summarize worker writes a summary and decisions. A later `planSplit` can apply an accepted lesson.
+
+Non-goals for the contest: Marketplace publishing, Teamwork Graph writes, a lesson entity, deleting an issue, production or staging deploys, and a paid external LLM. `CONDUCTOR_LLM=off` stays set except the recording window in [docs/milestones.md](milestones.md).
 
 ## 2. Architecture
 
 ```mermaid
 flowchart TD
-  U[User in Epic / Rovo chat] --> R[rovo:agent conductor-router<br/>restricted: plan / dispatch / status / recall only]
-  R -->|action plan-split ≤55s| A[actions: validate + persist Run/Steps<br/>enqueue only]
-  A --> Q[(queue: step-queue)]
-  Q --> W[consumer step-worker<br/>timeoutSeconds ≤900]
-  W -->|reportStep| S[(Storage: run / step / effect / memory)]
-  W -->|enqueueEffect requestKey| EQ[(queue: effect-queue)]
-  EQ --> E[consumer effect-applier<br/>dedupe by requestKey]
-  E --> J[Jira REST: create child issue / comment / transition]
-  J -->|avi:jira:updated:issue| TR[trigger child-issue-updated] --> S
-  WD[scheduledTrigger watchdog every 5 min] --> S
-  WD -->|stuck step: attempt+1| Q
-  S --> UI[UI Kit jira:issuePanel Run panel]
-  S --> M[memory: write-back to Epic + recall next run]
-  M --> R
+  U[Caller: Rovo action or simulator] --> A[planSplit / dispatchRun / getRunStatus]
+  A --> S[(Custom Entity Store: run step effect memory event)]
+  A --> Q[(step-queue)]
+  Q --> W[stepWorker]
+  W --> EQ[(effect-queue)]
+  EQ --> E[effectApplier]
+  E --> J[Jira: create comment transition close restore]
+  J --> TR[childIssueUpdated]
+  TR --> S
+  WD[watchdog fiveMinute] --> S
+  WD --> Q
+  S --> UI[UI Kit issue panel]
 ```
 
-### 2.1 Router (restricted supervisor)
-- `rovo:agent` `conductor-router`. Its prompt (WP7) allows only these actions: `plan-split`, `dispatch-run`, `get-run-status`, `recall-memory`, `record-decision`. It never writes Jira directly.
-- Actions run ≤55 s: they validate input, write storage, enqueue, and return. No long work inside an action.
-- Planning: in the default design the **Router's own Rovo model** produces the plan as structured JSON and passes it to `plan-split` (no external LLM). See open question Q1.
+`src/index.js` only re-exports. The directory map is in [docs/freeze.md](freeze.md).
 
-### 2.2 Ticket (Jira child issue + storage records)
-Each plan step = one Jira child issue (Sub-task or child of the Epic) plus a `step` record. Jira is the human-visible ledger; storage is the machine state.
+### 2.1 Router
+
+`conductor-router` and `conductor-playbook` may call seven actions: `plan-split`, `dispatch-run`, `get-run-status`, `recall-memory`, `record-decision`, `replay-run`, `fork-run`. `conductor-handoff`, `conductor-tools`, and `rovo:mcp` (`conductor-mcp`) may call the first four. Actions validate, write storage, enqueue, and return. They do not mutate Jira. The action limit is 55 seconds. Long work is the queue consumer, with timeoutSeconds 900.
+
+The caller's model produces the plan and passes it to `planSplit` as stepsJson. Workers call the Forge LLM only from `step-worker`, and only when the flag in `src/worker/llm.js` is not off.
+
+### 2.2 Ticket
+
+Each plan step is one Jira child issue plus a `step` row. Jira is what a person sees. The entity store is the machine state. An approval gate is the same shape: one child, one step, worker type `approval`.
 
 ### 2.3 Workers
-- `consumer` `step-worker` on queue `step-queue`, `timeoutSeconds: 900`.
-- One event per step: `{runId, stepId, attempt}`. Worker loads step, runs its `workerType` handler (`research`, `draft-spec`, `check-deps`, `summarize`, …), writes `output`, emits effects (comment on child issue, transition) and calls `reportStep`.
-- Workers are idempotent per `(stepId, attempt)`; a stale attempt exits without side effects.
 
-### 2.4 Effects queue (idempotent)
-- Every Jira mutation is an `effect` with a deterministic `requestKey = sha256(runId|stepId|kind|attempt-independent-discriminator)`.
-- `enqueueEffect` writes the effect if the key does not exist (else returns existing) then pushes `{requestKey}` to `effect-queue`.
-- `effect-applier` re-reads, skips if `status=applied`, applies, stores result (`issueKey`, `commentId`), marks `applied`. Failures: `retrying` with backoff up to 5, then `failed` → step `blocked`.
+`stepWorkerHandler` consumes `step-queue`. One message is `{runId, stepId, attempt}`. A stale attempt (the message attempt is older than the step) exits without effects.
+
+Built-in types in `src/worker/workerTypes.js`: `research`, `draft-spec`, `check-deps`, `summarize`. `risk-review` and `test-plan` are checklist skills on that same consumer. `approval` is registered so a plan may name it. `startRun` creates its child and leaves the step `waiting`. It does not push `step-queue`.
+
+A step deadline is 12 minutes. With `CONDUCTOR_LLM=off`, a worker uses its template. A disabled or missing model does not increment `budget.usedModelCalls`.
+
+### 2.4 Effects
+
+Every Jira mutation is an effect. The request key is `sha256(runId|stepId|kind|discriminator)`. `enqueueEffect` writes the row when the key is absent, then pushes `{requestKey}` to `effect-queue`. A second enqueue with the same key does not push.
+
+`EFFECT_KINDS` in `src/store/types.js` is createIssue, comment, transition, closeIssue, recordRemovedComment, and restoreStatus. The names setFields and restoreFields are not in that list. The blast card can name a field edit. The applier does not run it.
+
+`EFFECT_STATUSES` is `pending`, `applying`, `applied`, `retrying`, `failed`. Up to 5 tries. Backoff is 5, 10, 20, 40 seconds, capped at 900. A Jira 429 with `Retry-After` waits that long instead, still capped at 900. A compensation whose payload.dependsOnKeys are not yet `applied` is re-pushed without spending a try.
+
+Several comments for the same child, returned by one step, become one effect. The discriminator is `batch:` plus the part names sorted. Epic comments are not folded.
 
 ### 2.5 Watchdog
-- `scheduledTrigger` interval `fiveMinute` → `watchdog` function.
-- Finds steps `status=running AND deadlineAt < now` or `status=queued` older than 10 min; if `attempt < 3` sets `attempt+1`, new `deadlineAt`, re-enqueues; else marks `failed` and run `blocked`, and enqueues an Epic comment effect.
-- Also re-pushes effects stuck in `pending/retrying`.
+
+The scheduledTrigger key is `watchdog`, interval fiveMinute, function `watchdogHandler`. The KVS key `tc-watchdog-gate` holds `{activeUntil}`. The trigger returns when that window is closed. While a run is active (2 hours from the last mark) a scan runs on the 15-minute tick.
+
+`findStuckSteps` queries `queued` and `running` only. A `waiting` step, including an approval gate, is not retried. The watchdog does not fail steps while the run is `awaiting-review`. Attempt 3 fails the step, blocks the run, and posts one deduped Epic comment. Effects stuck in `pending` or `retrying` are re-pushed.
 
 ### 2.6 Run memory
-- On run `done`: `summarize` worker produces summary + decisions → effect: Epic comment (marked with a `[Conductor memory]` header) + `memory` records (`scope=project`, `type=decision|lesson|fact`).
-- On next `plan-split`/`recall-memory`: return top-k memories for the project (keyword/label match on goal + Epic summary; no vector DB), excluding `supersededBy` or expired.
+
+On run `done`, the summarize worker calls `writeBack`. That stores memory rows and enqueues one Epic comment whose text starts with `[Conductor memory]`. The category attribute is memType (`decision`, `lesson`, `fact`). Callers may pass type. The store writes memType.
+
+`planSplit` calls `applyMemoriesToPlan` before it stores steps. Only an accepted lesson with votes at least 1 and keyword overlap changes the plan. Recall returns accepted lessons inside 1536 bytes. The lead loop is specified in [docs/superagent-architecture.md](superagent-architecture.md).
 
 ## 3. Data model
 
-Default store: **Forge Custom Entity Store** (works without Forge SQL; see Q4). Keys/indexes:
+Five entities. Attribute names, types, and indexes are the tables in [docs/freeze.md](freeze.md), and the same block in `manifest.yml` and `src/store/entities.manifest.yml`. This section is the behaviour those attributes carry. It does not add a field.
 
-| Entity | Fields | Indexes |
+**Run status** (`RUN_STATUSES`): `planning`, `running`, `blocked`, `done`, `failed`, `awaiting-review`.
+
+**Step status** (`STEP_STATUSES`): `queued`, `waiting`, `running`, `done`, `failed`, `blocked`. `waiting` is a dependency that is not done, or an approval gate.
+
+**Effect status and kinds:** section 2.4.
+
+**Event kinds** (`EVENT_KINDS`): `plan.created`, `step.queued`, `step.started`, `step.succeeded`, `step.failed`, `step.retried`, `watchdog.self-heal`, `effect.written`, `memory.written`, `replan`, `run.forked`, `wave_started`, `lead_decision`, `digest_written`. There is no `blast.previewed` and no `run.undone`. `journalDetail` in `src/blast/preview.js` can build a small card summary. Nothing in the recorder appends it. [docs/blast-radius.md](blast-radius.md) still names those two event kinds. The code does not.
+
+`run.budget` is one `any` value: the caps and the counters in section 9, and optionally `chaos` and `effects.deduped`. The critical path, the ETA, and the blast card are not stored. `run.ledger` holds digests, the last lead decision, and resume. `run.reviewedThroughWave` is the integer the lead compare-and-swaps.
+
+One stored value is capped at 64 KiB by the store. Queried timestamps are `float` because a Forge integer cannot hold epoch milliseconds. The entity key is not an attribute: writing runId on a run, stepId on a step, requestKey on an effect, or memId on a memory returns 422.
+
+KVS keys the code writes:
+
+- `tc-watchdog-gate`, the watchdog window in `src/watchdog/gate.js`.
+- `tc-await:<epicKey>`, one plain key from the production dependency bag in `src/run/dependencies.js`, so a reply on a paused Epic can find the run. A test that injects its own store does not write it.
+
+`lock:run:<runId>` and `idem:dispatch:<epicKey>:<hash(goal)>` are not written. Dispatch dedupe is `startRun`: a run that has left `planning` is returned as it is, and no second createIssue is enqueued. Optimistic updates use expectedUpdatedAt on the run row. The in-process lock is `withLock` in `src/run/locks.js`, keyed `run:<runId>` or `step:<stepId>`. It is not a KVS key. Effect idempotency is the request key.
+
+## 4. Manifest
+
+Reviewed `manifest.yml` against [docs/freeze.md](freeze.md) on 2026-11-11, at main `1d8222b` (PR #65). Scopes, queue names, action keys and verbs, the other module keys, the function keys, the runtime (`nodejs24.x`, 256 MB, `arm64`), the app id `ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd`, storage classification `ugc`, and the five entities with their attributes, types, and indexes match that note. `src/__tests__/architectureFreeze.test.js` is the same comparison in `npm test`, including `src/store/entities.manifest.yml`. This edit does not change the manifest.
+
+Scopes are `read:jira-work`, `write:jira-work`, `storage:app`, and `search:confluence`. There is no `read:jira-user` and no `read:confluence-content.all`. There is no delete-issue scope. There is no `jira:projectPage` and no `rovo:agentConnector`.
+
+| Module | Key | What the code uses it for |
 |---|---|---|
-| `run` | runId (uuid), epicKey, projectKey, goal, status `planning\|running\|blocked\|done\|failed`, createdBy, createdAt, updatedAt, summary | `by-epic` (epicKey, createdAt) , `by-status` |
-| `step` | stepId, runId, idx, title, workerType, childIssueKey, status `queued\|running\|done\|failed\|blocked`, attempt, deadlineAt, output (≤ 64 KiB, larger → Jira comment ref), error | `by-run` (runId, idx), `by-status-deadline` (status, deadlineAt) |
-| `effect` | requestKey (primary), runId, stepId, kind `createIssue\|comment\|transition`, payload, status `pending\|applied\|retrying\|failed`, tries, result, appliedAt | `by-status` (status, updatedAt), `by-run` |
-| `memory` | memId, projectKey, scope `project\|epic`, type `decision\|lesson\|fact`, text, sourceIssue, runId, validUntil, supersededBy, createdAt | `by-project` (projectKey, createdAt) |
+| `llm` | `conductor-llm` | Family `claude`. Called from `step-worker`, not from an action. |
+| `rovo:agent` | `conductor-router` | Prompt `prompts/router.md`. All seven actions. |
+| `rovo:agent` | `conductor-handoff` | The second agent. The four tools. It does not write to Jira. |
+| `rovo:skill` | `conductor-playbook` | Supervisor skill. All seven actions. |
+| `rovo:skill` | `conductor-tools` | The reusable four. |
+| `rovo:mcp` | `conductor-mcp` | The same four. External clients stay an admin choice. |
+| `action` | the seven keys in section 2.1 | Handlers in `src/actions/index.js` and `src/recorder/`. |
+| `consumer` | `step-worker`, `effect-applier` | Queues `step-queue` and `effect-queue`. |
+| scheduledTrigger | `watchdog` | fiveMinute. |
+| `trigger` | `child-issue-updated` | `avi:jira:updated:issue` and `avi:jira:commented:issue`, with ignoreSelf true. |
+| `jira:issuePanel` | `run-panel` | UI Kit, title "Conductor run", resolver `panelResolver`. |
+| `webtrigger` | `dev-dispatch` | `devDispatchWebtrigger`. Fault injection returns without planning. |
 
-KVS keys (small counters/locks): `lock:run:<runId>` (optimistic lock), `idem:dispatch:<epicKey>:<hash(goal)>`.
+## 5. Platform limits the app is built against
 
-## 4. Manifest modules (target)
-
-| Module | Key | Notes |
-|---|---|---|
-| `rovo:agent` | `conductor-router` | prompt from `prompts/router.md`; actions listed above |
-| `action` | `plan-split`, `dispatch-run`, `get-run-status`, `recall-memory`, `record-decision` | actionVerb GET/CREATE/UPDATE |
-| `rovo:skill` | `conductor-playbook`, `conductor-tools` | Preview. `conductor-tools` is the procedure other agents follow. Tools are same-app action keys. |
-| `consumer` | `step-worker` (queue `step-queue`), `effect-applier` (queue `effect-queue`) | function `timeoutSeconds: 900` |
-| `scheduledTrigger` | `watchdog` | interval `fiveMinute` |
-| `trigger` | `child-issue-updated` | `avi:jira:updated:issue`, `avi:jira:commented:issue` |
-| `jira:issuePanel` | `run-panel` | UI Kit, resolver `panelResolver` |
-| `function` | one per handler | |
-| `entities` (storage) | run, step, effect, memory | `app.storage.entities` |
-| permissions.scopes | `read:jira-work`, `write:jira-work`, `storage:app`, `read:jira-user` | optional `read:confluence-content.all` |
-| `rovo:mcp` | `conductor-mcp` | Preview, one per app. Tools: plan-split, dispatch-run, get-run-status, recall-memory. External clients stay disabled until an admin enables them. |
-| `rovo:agent` | `conductor-handoff` | Second agent. Calls the same four tools and reads status back. |
-| optional | `jira:projectPage` | stretch |
-
-The existing app id `ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd` must not change.
-
-## 5. Verified platform limits
+These are published Forge limits, not measurements from this repo. The KVS budgets the simulator enforces are in `tests/simulation/budget.mjs`.
 
 | Item | Limit | Source |
 |---|---|---|
-| Regular function / UI resolver | 25 s | https://developer.atlassian.com/platform/forge/limits-invocation/ (updated 2026-09-01) |
-| Web trigger / action / rovo:agentConnector | 55 s | same |
-| Async event consumer & scheduled trigger | 55 s default, up to **900 s** via `timeoutSeconds` | same |
-| Single outbound request in async event | 180 s | same |
-| Invocation rate | 1,200/min per user; 7,000/min and 300/s per installation | same |
-| KVS / Entity Store | value 240 KiB, key 500 chars, depth 31, 1,000 RPS per installation | https://developer.atlassian.com/platform/forge/limits-kvs-ce/ (2026-09-28) |
-| Egress | must be declared in `permissions.external.fetch.backend` (affects "Runs on Atlassian") | https://developer.atlassian.com/platform/forge/runtime-egress-permissions/ |
-| rovo:mcp | Preview, one per app | https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/ (2026-10-29) |
-| Storage options | KVS, Custom Entity Store, Forge SQL, Object Store (Preview) | https://developer.atlassian.com/platform/forge/platform-quotas-and-limits/ |
+| Regular function / UI resolver | 25 s | https://developer.atlassian.com/platform/forge/limits-invocation/ |
+| Web trigger / action | 55 s | same |
+| Async event consumer and scheduled trigger | 55 s default, up to 900 s via timeoutSeconds | same |
+| KVS / Entity Store value | 240 KiB platform, 64 KiB rejected by this store | https://developer.atlassian.com/platform/forge/limits-kvs-ce/ |
+| `rovo:mcp` | Preview, one per app | https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/ |
 
-## 6. Open questions (WP0 spikes) and fallbacks
+## 6. Decisions from the week-1 spikes
 
-| # | Question | Fallback if "no" |
+The questions in the 2026-11-01 draft are closed. Evidence is [docs/spikes/WP0-REPORT.md](spikes/WP0-REPORT.md). What shipped is the manifest above.
+
+| # | Decision in the code |
+|---|---|
+| Q1 | `@forge/llm` is a real API, and `llm:conductor-llm` is in the manifest. Workers call it from the step consumer. `CONDUCTOR_LLM=off` forces the template. There is no external fetch and no paid model in November. |
+| Q2 | There is no agent-to-agent connector. Workers are queue consumers in this app. The handoff agent calls `planSplit`, `dispatchRun`, `getRunStatus`, and `recallMemory`. |
+| Q3 | `rovo:skill` tools are same-app action keys. `conductor-mcp` is the one `rovo:mcp` module. |
+| Q4 | The store is the Custom Entity Store. Forge SQL is not used. Timestamps are `float`. |
+
+## 7. Blast-radius preview and compensating undo
+
+Novelty #4. The card is computed. It is not an entity and it is not a Jira write.
+
+`previewBlastRadius` in `src/blast/preview.js` takes a run and the steps the caller already holds. It does not read KVS and it does not call Jira. Each step that is not `done` contributes a createIssue (discriminator `child-issue` on the real effect; the card labels the template). A worker with a comment template contributes a child comment. `input.transitionTo` contributes a `transition`. `input.fields` contributes a field-edit row the applier will not run. A non-empty plan card adds the Epic citation comment. A plan with any step adds the memory comment as `if-done`. The wave report, the watchdog failure note, and the summarize child comment are listed under omitted templates, not as scored rows.
+
+`BLAST_THRESHOLD` is 5. Certain child issues add 1. A transition or a field edit adds `BLAST_EXTERNAL_POINTS` (4) and sets `risk.external` when the target is an epic or some other issue this run did not create. `risk.exceeds` is true at the threshold or when that external write is present. `gate.insert` follows `risk.exceeds`, unless an approval step is already open, in which case `gate.insert` is false so a second gate is not added. `gate.fits` is false when `workSteps` is already at `MAX_STEPS` (8). `gate.waitFor` is the step indexes that should depend on the new gate: every new child when the score met the threshold, and the step that owns an external write. `BLAST_CARD_BUDGET` is 20 KiB. card.overBudget is set when the JSON is larger. The budget exists so a later change cannot paste comment bodies into the panel payload.
+
+Who computes the card:
+
+- `planSplit` calls `applyBlastGate` before `createSteps`, then calls `previewBlastRadius` again on the stored rows and returns that object. The returned card is not written.
+- `startRun` calls `previewBlastRadius` after it has loaded the steps and before the first createIssue. It attaches the card to the object it returns. A second `startRun`, once the run is not `planning`, returns the stored run and does not rebuild the card. `dispatchRun` copies the card onto its result only when that field is present.
+- `getRunStatus` recomputes from the steps it already loaded.
+- `loadRun` in `src/resolvers/panelData.js` recomputes and passes the card through `panelModel`. The panel renders that model. No extra query.
+
+`applyBlastGate` gives each draft a temporary step id of `preview-<index>`, calls `previewBlastRadius`, then `gateInsertion`, then drops the temporary id so `createSteps` can mint a real one. `gateInsertion` appends one step titled "Approve blast radius", worker type `approval`, when `gate.insert` and `gate.fits` are both true. Steps named in `gate.waitFor` gain that index on `step.dependsOn`. A plan that does not fit comes back unchanged, with the reason still on the card.
+
+### Undo
+
+`planCompensations` reads effect rows. It does not enqueue. Only an `applied` forward effect is compensated. A compensation is skipped, so a second call sees the same keys.
+
+| Forward kind | Compensation | What the applier does |
 |---|---|---|
-| Q1 | Can Forge functions call an Atlassian-hosted LLM (Forge LLM / Rovo) directly? (`/platform/forge/llm-api/` returned 404 when checked) | Router's Rovo model does all reasoning and passes structured JSON to actions; workers are deterministic (Jira/Confluence lookups, templated drafts). Last resort: external LLM with declared egress + secret in `forge variables set --encrypt`. |
-| Q2 | Can one Rovo agent invoke / delegate to another (assignable agents, `rovo:agentConnector`)? | Workers are async functions inside this app (default design). Specialist "agents" are worker types, shown as such in the UI. |
-| Q3 | `rovo:skill` manifest syntax and whether other agents can invoke it | Confirmed in [docs/spike-rovo-skill-mcp.md](spike-rovo-skill-mcp.md). Other agents invoke `action` keys (same app, or `rovo:mcp`). A skill is the procedure, not a cross-app call. Fallback if `rovo:mcp` is rejected at deploy: keep the actions and the handoff agent. |
-| Q4 | Forge SQL quotas / availability on dev site | Use Custom Entity Store (default above); SQL only if indexes prove insufficient. |
+| createIssue | closeIssue | Transition the child to `CLOSE_STATUS_NAME` (Done) and add `ROLLBACK_LABEL` (`conductor-rolled-back`). The issue stays. |
+| comment | recordRemovedComment | Delete that comment. A 404 is applied. The effect row is the record. |
+| transition | restoreStatus | Transition back only while the issue is still at expectedStatusName. A child that is being closed skips this (`covered-by-close`). |
+| field edit | restoreFields | A descriptor only. `enqueueEffect` does not accept that kind. |
 
-## 7. Flight recorder
+closeIssue lists the comment-removal keys for the same issue on payload.dependsOnKeys, so the comment is removed before the close. `compensationApplies` refuses restoreStatus when the current status is not the expected one (`status-drift`).
 
-See [docs/flight-recorder.md](flight-recorder.md). Every run has an append-only `event` log and a step journal keyed by `requestKey` (DBOS / Temporal style). **Replay against today's Jira, with a diff of what would change and zero duplicate writes.** Fork copies the log up to step N and re-runs only the downstream steps. The shape is borrowed from LangGraph, Temporal, and DBOS; the runtimes are not. A Magentic-One stall counter logs `replan` after two stalls. Event `span` fields use the OpenTelemetry GenAI names (`gen_ai.operation.name`, `gen_ai.request.model`, and the rest) inside an `any` attribute, because Forge attribute names cannot contain dots. When a step ran on the Forge LLM, `gen_ai.request.model` is that model id. Replay forces the deterministic fallback so it does not call the model, and it diffs lessons using `validFrom`/`validTo` at the run's `createdAt`.
+`enqueueCompensations` in `src/effects/index.js` sends each descriptor through `enqueueEffect`. The discriminator is `undo:<forwardKind>:<forwardRequestKey>`. A second Undo returns `created: false` and does not push. No Rovo action and no panel resolver calls this function. The simulator does, in scenario `blast-undo`. `isRollbackResidue` is how that scenario recognises a closed, labelled child. `accountPreviewWrites` pairs card rows with the fake Jira log in `blast-preview`.
 
-## 8. Milestones
-W1 11/2–11/8 WP0 spikes + scaffolding · W2 store + actions + worker · W3 effects + state machine + trigger · W4 UI panel + watchdog · W5 memory · W6 polish + demo data + (optional MCP) · W7 video + Devpost copy · buffer 12/21–12/22.
+`replayRun` does not call `planCompensations`. After undo, the forward keys are still applied, so replay skips them. chaos.duplicateWrites on that dry run stays 0. Irreversible, and named on the plan: the closed child remains, memory rows stay, and the event log stays append-only.
+
+Scenarios: `blast-preview` and `blast-undo` in `tests/simulation/scenarios.test.mjs`. Caps are in `tests/simulation/budget.mjs`.
+
+## 8. Approval gates
+
+Novelty #5. A gate is a step whose `step.workerType` is `approval`. `isApprovalGate` is that check. No new status and no new queue.
+
+`startRun` enqueues createIssue with discriminator `child-issue` for the gate, stores the step `waiting`, and does not push `step-queue`. `reportStep` does not release a gate when some other step finishes. If a gate is left `queued` or `running`, the watchdog parks it back to `waiting` without incrementing the attempt and without a push.
+
+`approveGate` reports the gate `done` through `reportStep`. The stored output is `gateApprovalOutput`: `approved` true, an actor (default `simulation` when the caller omits one), a note, and `generator` `human`. A second call, once the gate is `done`, returns `duplicate` true and does not release dependents again. A `failed` or `blocked` gate throws, and the product trigger turns that into an ignored event so the trigger itself does not fail.
+
+Three ways a gate is inserted, all before `createSteps`, because `step.dependsOn` is not patched on a stored row:
+
+1. **Plan-split, score.** `planSplit` calls `applyBlastGate` after `applyMemoriesToPlan` and before `applyBudgetReplan`. Section 7 is that insertion.
+2. **Plan-split, lesson.** `lessonAsksForPerson` is true when the lesson text matches "needs a person", "needs approval", "human approval", or "ask a person". `applyMemoriesToPlan` then appends one `approval` step and points only the named step at it. It does not prepend `check-deps` on that path. An approval step already in the plan makes `gate.insert` false, so the blast pass does not add a second gate.
+3. **Lead loop.** `maybeReviewWave` calls `gateLeadDrafts` in `src/run/approval.js` before it claims a `spawn`, and again when a stored spawn still has no next-wave rows. `gateLeadDrafts` calls `applyMemoriesToPlan` on the new drafts only. A prepended `check-deps` is not kept: shifting indexes would rewrite `step.dependsOn` on rows that already exist. A person-lesson gate is appended, and only the new draft that should wait points at it. Then `applyBlastGate` runs on the stored steps plus those drafts. Done steps are in that list and add no points, so a quiet follow-up stays under `BLAST_THRESHOLD`. A transition of the Epic, or enough new writes to reach the threshold, appends one `approval` step. The gate and any draft that lists it are stored `waiting` and are not pushed. Their child issues are still created.
+
+When the card wants a gate and the run is already at 8 work steps, `gateLeadDrafts` returns `blocked` true and the original drafts as `ungated`. The lead chooses `ask` (`awaiting-review`) instead of a ninth issue. `conductor continue` then stores `ungated` with no approval step, because the person already answered. That is not a second pause status.
+
+`collectSignals` choosing `ask` because a summary says "needs approval" is the same pause. It does not insert an `approval` step. The spawn list cannot name `approval`. A waiting gate is a work step, so `maybeReviewWave` does not run until the gate is `done`.
+
+`childIssueUpdated` calls `approveGate` when the updated issue is a gate's child and the new status matches `done`, `closed`, `resolved`, `complete`, or `completed`. The note is `Transitioned to <status>`. The actor is the account on the product event. A non-approval child still gets a bare `done` through `reportStep`. The trigger sets allowLeadLlm false. The simulator's fake transition POST delivers this same handler, including the app's own undo transitions.
+
+Scenarios: `approval-gate` (caller-supplied gate), `approval-blast` (score, five steps become six), `approval-lesson` (person lesson), `approval-trigger` (child transition, second delivery does not queue the draft again), `approval-lead-loop` (a spawned draft that transitions the Epic waits on the gate). `approval` in the same file is the lead's `ask` pause, not a gate.
+
+## 9. Run budget, critical path, and ETA
+
+Novelty #6. `initialRunBudget` in `src/run/budget.js` sets `budget.maxSteps` from `RUN_MAX_STEPS` (8), `budget.maxModelCalls` from `RUN_MAX_MODEL_CALLS` (8 steps times 3 attempts, plus `MAX_WAVES`, plus one summarize call, which is 28), and `budget.wallClockMs` from `RUN_WALL_CLOCK_MS` (8 times 12 minutes, 5,760,000). Usage counters start at zero. `budget.startedAt` is the clock `createRun` passes in. `summarize` does not count as a work step. An approval gate does.
+
+`isWithinRunBudget` is a read. A false result does not change `run.status` and does not merge steps. There is no run-level token cap. `budget.usedTokens` is recorded. The limit on one chat is the max-tokens argument of that call. `commitRunBudget` is the model-call write, under the run lock. A meter of zero calls and zero tokens does not write, so `CONDUCTOR_LLM=off` adds no KVS write. The lead flushes its own chat after the wave claim. It does not call `applyBudgetReplan`, `criticalPathOf`, or `isWithinRunBudget`.
+
+`criticalPathOf` and `scheduleFor` in `src/run/criticalPath.js` run on steps the caller already holds. Nothing is written back onto `run.budget`. Duration is the 12 minute deadline unless the step or its input carries a positive integer `input.durationMs`. `summarize` contributes nothing and is omitted. A `done` step contributes nothing. A waiting approval gate stays on the path. A running step with no specific duration uses the time left until `step.deadlineAt`. `scheduleFor` returns criticalPath (indexes, keys, durationMs), eta (remainingMs, finishAt), and budgetOutlook (over, reasons). Outlook reasons are `wall-clock`, `steps`, and `model-calls`. Equal to a cap is still inside, so eight serial default steps are not merged.
+
+`getRunStatus` calls `scheduleFor` and returns budget, criticalPath, eta, budgetOutlook, and effectMetrics (`applied`, `deduped`, `retried`). `applied` and `retried` are counted from effect rows. `deduped` is the in-process tally plus `budget.effects.deduped` when a budget write that was already happening flushed it. `loadRun` attaches the same schedule for a later panel badge. The panel does not draw that badge yet. That copy is the 2026-11-28 item in [docs/milestones.md](milestones.md).
+
+`planSplit` calls `applyBudgetReplan` once, after lessons and the blast gate, before `prepareStepDraft` and `createSteps`. One call joins one cheap pair or joins nothing. Cheap means a planned duration of at most 12 minutes, and the step is not `approval`, `summarize`, `running`, `done`, `failed`, or `blocked`. The merged step keeps the upstream worker type. Its duration is the longer of the two, not the sum. Indexes come back as 0..n-1. Reasons: `within-budget`, `merged`, `merged-still-over`, `no-cheap-pair`, `merge-would-not-help`. A merge adds `detail.budgetReplan` on the existing `plan.created` event. It does not append kind `replan`. `replan` is the stall note from the watchdog. The lead does not merge. Spawned steps are created after the plan is stored.
+
+Scenarios: `run-budget` and `critical-path`.
+
+## 10. Chaos and self-heal
+
+Novelty #7. `injectFault` in `src/chaos/faults.js` arms one of `FAULT_TYPES`: `kill-worker`, `duplicate-effect`, `jira-429`. The schedule is process memory. It is not a run attribute, and `getRunStatus` does not return it.
+
+`isFaultInjectionEnabled` is the gate. It is true only for `CONDUCTOR_FAULT_INJECTION=simulation` together with `CONDUCTOR_SIMULATION=1` (or `true`), or for `CONDUCTOR_FAULT_INJECTION=development` together with `CONDUCTOR_APP_ENV=development`. An app env of `production`, `staging`, or `prod` is closed before the mode is read, so a copied variable cannot arm a fault there. A closed gate returns `{armed: false, reason: 'disabled'}` and does not store the spec.
+
+`devDispatchWebtrigger` accepts a body `{injectFault}` and returns that gate result. It does not plan or dispatch on that body. The development webtrigger secret is checked first. The secret is not the gate.
+
+What each fault does, and the heal that matches it:
+
+- `kill-worker`. After the worker has read its evidence, the step stays `running` and no effect is queued. The watchdog retry is the heal (`recordKillHealed`), once the deadline has passed. The lead does not review a wave that still has a `running` step.
+- `duplicate-effect`. A second `effect-queue` message for the same request key. The applier drops it because the row is already `applied`. Jira runs once. That drop is the heal. chaos.duplicateWrites stays 0 on this path.
+- `jira-429`. The applier returns one 429. The existing retry applies the effect. That apply is the heal. retryAfterSeconds on the fault is 0–60. The queue cap is still 900.
+
+Counters are `bumpChaosCounter` in `src/chaos/counters.js`, stored on `run.budget` as chaos with injected, healed, and duplicateWrites. The object is omitted until a counter moves, and only while the gate is open. `readChaosCounters` returns zeros when the key is absent. `injected` counts a fault that fired. `healed` counts the matching recovery. duplicateWrites counts a Jira mutation that completed twice for one request key. `chaosSummary` is the one panel line, shown only when a counter has moved.
+
+`maybeReviewWave` does not read these counters. A kill leaves the step `running`, so the review waits. The watchdog retry appends `step.retried` and `watchdog.self-heal`. At two stalls it also appends `replan`. That event does not by itself change the next `spawn`, `stop`, or `ask`.
+
+Scenarios: `chaos-counters` (one duplicate and one heal) and `chaos-proof` (all three faults on one research step: `injected` 3, `healed` 3, duplicateWrites 0, one child, one comment, run `done`).
+
+## 11. Flight recorder
+
+The log is the `event` entity. `replayRun` is a dry run: duplicateWrites 0, no model call, no write. An applied effect, or a journal event whose phase is `applied`, is a skip. Lessons are read with `lessonsAt` at `run.createdAt` and at now. They are not read with validFrom or validTo. `forkRun` reruns the transitive `step.dependsOn` dependents of step N. An empty `step.dependsOn` means the step starts with the run.
+
+The behaviour, including where the blast card, the gate, the budget, and the chaos counters meet the lead, is [docs/superagent-architecture.md](superagent-architecture.md). The recorder write-up is [docs/flight-recorder.md](flight-recorder.md).
+
+## 12. Phase
+
+November is architecture, docs, and simulation. No live Jira or Rovo. No deploy to staging or production. From 1 December the demo site is where end-to-end testing happens. Finish that pass by about 12 December. Turn the LLM on only to record the demo video. Submit target 20 December. Deadline 22 December 2026, 12:00 Pacific. The calendar is [docs/milestones.md](milestones.md).
