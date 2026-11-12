@@ -33,7 +33,21 @@ import { invoke, router, view } from '@forge/bridge';
 
 import { scrubTo } from '../recorder/timeline.js';
 import { dependencyIndent, layoutDependencyGraph } from './graph.js';
-import { canRetry, chaosSummary, effectMetricsSummary, eventAppearance, hasChaosActivity, hasEffectMetrics, isRunning, lozengeAppearance, subAgentLines } from './status.js';
+import {
+  awaitingReviewCopy,
+  blockedRunCopy,
+  budgetBadgeCopy,
+  canRetry,
+  chaosSummary,
+  effectMetricsSummary,
+  emptyRunCopy,
+  eventAppearance,
+  hasChaosActivity,
+  hasEffectMetrics,
+  isRunning,
+  lozengeAppearance,
+  subAgentLines,
+} from './status.js';
 
 /**
  * @param {string} issueKey
@@ -657,11 +671,12 @@ function App() {
   }
 
   if (!runs.length) {
+    const empty = emptyRunCopy();
     return (
       <Stack space="space.200">
         <EmptyState
-          header="No Conductor run on this issue"
-          description="Ask the Conductor agent to plan and run this Epic. The run appears here after plan-split."
+          header={empty.header}
+          description={empty.description}
         />
         <Button onClick={refresh}>Refresh</Button>
       </Stack>
@@ -669,7 +684,10 @@ function App() {
   }
 
   const run = detail?.run;
-  const blocked = run && (run.status === 'blocked' || run.status === 'failed');
+  const panelSteps = detail?.steps || [];
+  const blockedCopy = blockedRunCopy({ run, steps: panelSteps });
+  const reviewCopy = awaitingReviewCopy({ run, steps: panelSteps });
+  const budgetCopy = run ? budgetBadgeCopy({ run, schedule: detail?.schedule }) : null;
   const projectKey = run?.projectKey || runs[0].projectKey || '';
   const epicKey = run?.epicKey || issueKey;
 
@@ -677,6 +695,12 @@ function App() {
     <Stack space="space.200">
       <Heading size="small">{run?.goal || runs[0].goal}</Heading>
       <StatusLozenge status={run?.status || runs[0].status} />
+      {budgetCopy ? (
+        <Inline space="space.100" alignBlock="center">
+          <Lozenge appearance={budgetCopy.appearance}>{budgetCopy.label}</Lozenge>
+          <Text>{budgetCopy.body}</Text>
+        </Inline>
+      ) : null}
       {hasChaosActivity(detail?.chaos) ? <Text>{chaosSummary(detail.chaos)}</Text> : null}
       {hasEffectMetrics(detail?.effectMetrics) ? <Text>{effectMetricsSummary(detail.effectMetrics)}</Text> : null}
       <Button onClick={refresh}>Refresh</Button>
@@ -699,15 +723,19 @@ function App() {
                 <Text>{detail.planCard}</Text>
               </SectionMessage>
             ) : null}
-            {blocked ? (
-              <SectionMessage appearance="error" title="This run is blocked">
-                <Text>A step failed or exhausted its retries. Retry the blocked step, or ask Conductor for status.</Text>
+            {blockedCopy ? (
+              <SectionMessage appearance="error" title={blockedCopy.title}>
+                <Text>{blockedCopy.body}</Text>
               </SectionMessage>
             ) : null}
-            {run?.status === 'awaiting-review' ? (
-              <SectionMessage appearance="warning" title="Report back, you decide">
-                <Text>{run.ledger?.lastDecision?.why || 'The lead paused this run after a wave.'}</Text>
-                <Text>Reply on this Epic with conductor continue or conductor stop. Transition the Epic to Done to stop, or to In Progress to continue.</Text>
+            {reviewCopy?.gate ? (
+              <SectionMessage appearance="warning" title={reviewCopy.gate.title}>
+                <Text>{reviewCopy.gate.body}</Text>
+              </SectionMessage>
+            ) : null}
+            {reviewCopy?.lead ? (
+              <SectionMessage appearance="warning" title={reviewCopy.lead.title}>
+                <Text>{reviewCopy.lead.body}</Text>
               </SectionMessage>
             ) : null}
             <Inline space="space.400" alignBlock="start">

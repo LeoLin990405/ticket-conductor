@@ -117,9 +117,9 @@ export async function loadRun(runId) {
     planCard,
     appliedRequestKeys,
   }));
-  // Same steps this load already fetched. The panel badge that draws the
-  // path is a later slice; the numbers are here so that badge does not
-  // need a second KVS query. Nothing is written back onto the run.
+  // Same steps this load already fetched. The panel badge only formats
+  // these numbers. It does not query KVS again, and nothing is written
+  // back onto the run.
   const schedule = scheduleFor(
     steps,
     readRunBudget(run.budget, run.createdAt),
