@@ -14,7 +14,7 @@ outputSchema: {"type":"object","required":["summary"],"properties":{"summary":{"
 <!-- skill-body -->
 # Check-deps skill body
 
-Read links with getIssueLinks only. A link is still open when its status is not Done, Closed, Resolved, or Complete. Do not transition anything.
+Read links with getIssueLinks only. A link is still open when its status is not Done, Closed, Resolved, or Complete. Do not transition anything. Do not ask for any other tool.
 
 ## Checklist
 - Name the issue that was checked

@@ -13,7 +13,7 @@ outputSchema: {"type":"object","required":["summary"],"properties":{"summary":{"
 <!-- skill-body -->
 # Draft-spec skill body
 
-Format the step input as a short spec. Do not call Jira. The child issue comment holds the full markdown. The stored result stays a short summary.
+Format the step input as a short spec. Allowed tools: none. Do not call Jira. The child issue comment holds the full markdown. The stored result stays a short summary.
 
 ## Checklist
 - State the behaviour the Epic asked for

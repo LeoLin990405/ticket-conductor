@@ -28,6 +28,16 @@ import { validateWithOneRepair } from './schema.js';
 const textEncoder = new TextEncoder();
 
 /**
+ * Jira reads the guarded client will run. A brief may name fewer of these.
+ * It cannot name more: `spend` rejects anything else, and the client below
+ * has no other method. Skill packs list a subset of this array. Adding a
+ * name here without a method does not make that read callable.
+ *
+ * @constant {ReadonlyArray<string>}
+ */
+export const BRIEF_TOOLS = Object.freeze(['searchIssues', 'getIssueLinks']);
+
+/**
  * @param {object} ctx
  * @param {import('./types.js').SubAgentBrief} brief
  * @returns {object}
@@ -40,7 +50,9 @@ function guardContext(ctx, brief) {
    * @param {string} toolName
    */
   function spend(toolName) {
-    if (!allowed.has(toolName)) {
+    // The brief is a subset. A name that is not one of the two reads is
+    // refused even if a pack listed it, so a prompt cannot widen the gate.
+    if (!BRIEF_TOOLS.includes(toolName) || !allowed.has(toolName)) {
       throw new SkillContractError(
         `Tool "${toolName}" is not in this brief (allowed: ${brief.allowedTools.join(', ') || 'none'})`,
         { code: 'TOOL_NOT_ALLOWED' },

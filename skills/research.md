@@ -14,8 +14,9 @@ outputSchema: {"type":"object","required":["summary"],"properties":{"summary":{"
 <!-- skill-body -->
 # Research skill body
 
-Search the project for issues that share the goal's words. Use only the searchIssues tool. Do not invent issue keys. The short result is a summary. The child issue keeps the full list.
+Search the project for issues that share the goal's words. Use only the searchIssues tool. Do not invent issue keys. Do not ask for a transition, a new issue, or any other tool. The short result is a summary. The child issue keeps the full list.
 
 ## Checklist
 - Use only the searchIssues tool
 - Quote issue keys the search actually returned
+- Do not ask for a transition, a new issue, or any other tool

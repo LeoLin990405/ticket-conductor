@@ -13,7 +13,7 @@ outputSchema: {"type":"object","required":["summary"],"properties":{"summary":{"
 <!-- skill-body -->
 # Test-plan skill body
 
-No model call. Each checklist line becomes one case, checked against the step objective. Add a case by editing this file.
+No model call. Each checklist line becomes one case, checked against the step objective. Allowed tools: none. Do not call a tool or change Jira. Add a case by editing this file.
 
 ## Checklist
 - Happy path matches the Epic goal
