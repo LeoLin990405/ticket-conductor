@@ -34,7 +34,7 @@ Jira 即账本 · 确认后才创建 · Jira 副作用幂等 · Watchdog 自动�
 - **Flight Recorder。** 每次 run 都有一条 append-only 的 `event` 记录，支撑对今天 Jira 的 dry-run 回放，以及从某个 step fork。
 - **记忆会影响下一次计划。** run 结束后写一条 `[Conductor memory]` 评论；召回的记忆注入时受 1,536 字节预算约束。
 - **Blast radius 预览。** `previewBlastRadius` 在 dispatch 之前就列出这次计划会产生哪些 Jira 写入。
-- **有模拟测试。** 43 个 `node --test` 测试文件，包括 KVS、队列、Jira REST、Confluence CQL 与 `@forge/llm` 的内存 fake，以及逐场景的 KVS 字节预算。
+- **有模拟测试。** 54 个 `node --test` 测试文件，包括 KVS、队列、Jira REST、Confluence CQL 与 `@forge/llm` 的内存 fake，以及逐场景的 KVS 字节预算。
 
 ## 🧠 架构
 
@@ -94,10 +94,11 @@ flowchart LR
 ```
 
 实现按包拆在 [`src/`](src) 下：`actions/` 是七个 handler 与共享的 action 契约，`run/` 是状态机、
-依赖图、锁、wave digest 与 Forge Jira client，`store/` 是实体与两个 adapter，`effects/` 是队列与
-applier，`worker/` 是 step worker 与各 `workerType` 处理函数，`watchdog/` 是重试扫描，`memory/` 是
-写回与 lesson，`recorder/` 是 flight recorder，`blast/` 是预览，`skills/` 是 skill 包加载与 brief，
-`frontend/` 与 `resolvers/` 是 UI Kit 的 Run 面板。
+依赖图、lead loop、approval gate、run budget、关键路径、锁与 Forge Jira client，`store/` 是实体与
+两个 adapter，`effects/` 是队列与 applier，`worker/` 是 step worker 与各 `workerType` 处理函数，
+`watchdog/` 是重试扫描，`memory/` 是写回与 lesson，`recorder/` 是 flight recorder，`blast/` 是预览，
+`chaos/` 是进程内的故障注入，`triggers/` 是 Jira issue 触发器，`platform/` 是共享的队列重试，
+`skills/` 是 skill 包加载与 brief，`frontend/` 与 `resolvers/` 是 UI Kit 的 Run 面板。
 
 设计理由见 [`docs/DESIGN.md`](docs/DESIGN.md)；与 super-agent 设计的对照见
 [`docs/superagent-architecture.md`](docs/superagent-architecture.md)。
@@ -183,13 +184,17 @@ effect 与 step 的状态取值、实体属性、补偿类 kind 都在
 |---|---|
 | `manifest.yml` | 全部 Forge 模块：agent、skill、MCP、action、consumer、触发器、面板、webtrigger、LLM 模块、实体、scope |
 | `src/actions/` | 七个 action handler、共享契约与计划图校验 |
-| `src/run/` | run 状态机、依赖图、锁、wave digest、Forge Jira client |
+| `src/run/` | 状态机、依赖图、lead loop、approval gate、run budget、关键路径、锁 |
 | `src/store/` | 实体类型、store core、Forge adapter、内存 adapter、生成的实体 schema |
 | `src/effects/` | effect 队列、request key、applier、Jira payload、错误类型 |
 | `src/worker/` | step worker、`workerType` 处理函数、ADF 评论、LLM adapter、prompt、guard |
 | `src/watchdog/` | 五分钟重试扫描、gate、演示用挂起开关 |
 | `src/memory/` | 写回、lesson、评分、`[Conductor memory]` 评论 |
 | `src/recorder/` | 事件日志、journal、replay、fork、re-plan、OTel span 字段、时间线 |
+| `src/blast/` | blast-radius 卡片与 undo 计划。不写存储，也不调用 Jira |
+| `src/chaos/` | 进程内故障计划。计数写在 `run.budget` 上 |
+| `src/triggers/` | `avi:jira:updated:issue` 与 `avi:jira:commented:issue` |
+| `src/platform/` | 各生产者共享的队列 push 重试 |
 | `src/skills/`、`skills/` | skill 包加载、brief、schema 校验，以及六个 Markdown skill 包 |
 | `src/frontend/`、`src/resolvers/` | UI Kit 的 Run 面板及其 resolver |
 | `src/dev/` | development 专用的 dispatch webtrigger 与一个 KVS probe |
@@ -212,7 +217,7 @@ npm run lint                # forge lint；需要 FORGE_EMAIL 与 FORGE_API_TOKE
 - **字节预算。** 场景在 KVS 用量为零或超过上限时失败；上限取自实测量加约 15%，写在 [`tests/simulation/budget.mjs`](tests/simulation/budget.mjs)。
 - **CI。** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在 push 与 PR 时用 Node 22.23.4 跑三步：单元与模块测试、模拟场景、`forge lint`。
 - **lint 需要 token。** 未配置 `FORGE_API_TOKEN` 时 CI 的 lint 步骤打印说明并以 0 退出，所以绿色的 CI 并不总等于 manifest 被 lint 过。
-- **已记录的结果。** [`docs/milestones.md`](docs/milestones.md) 记录 2026-11-04 的 `npm test` 为 **295 pass、1 skipped、0 fail**。这是仓库自己的日志，不是 CI 徽章。
+- **已记录的结果。** [`docs/milestones.md`](docs/milestones.md) 记录 2026-11-13 的 M3 出口检查：`npm test` 为 **384 pass、1 skipped、0 fail**。这是仓库自己的日志，不是 CI 徽章。
 - **默认不调用模型。** `CONDUCTOR_LLM=off` 时 worker 写确定性评论并在输出里记 `generator: "fallback"`；`npm test` 会 mock `chat` 与 `list`，从不调用 SDK。
 
 ## 🧭 范围、限制与路线图
@@ -223,7 +228,7 @@ npm run lint                # forge lint；需要 FORGE_EMAIL 与 FORGE_API_TOKE
 |---|---|
 | 运行环境 | Jira Cloud 上的 Forge app；没有 shell，也没有代码沙箱，所以 effects 队列加 dry-run 是唯一的暂存层 |
 | 运行时限 | function 与 resolver 25 秒，action 与 webtrigger 55 秒，async consumer 900 秒 |
-| 存储 | Custom Entity Store 加 KVS；单个 KVS value 上限 240 KiB，所以一条事件只写一条事实 |
+| 存储 | Custom Entity Store 加 KVS。store 拒绝超过 64 KiB 的值。平台上限是 240 KiB。一条事件只写一条事实 |
 | 模型 | 只用 `@forge/llm` 的 `claude` family，推理上限 5 分钟；调用计费到 app 开发者，没有免费额度 |
 | 外部 egress | 未声明；URL 抓取不在 agent 的工具清单里 |
 | Agent | Forge 没有 agent-to-agent 调用，所以 worker 是队列 consumer，不会被包装成 agent |
@@ -236,8 +241,9 @@ npm run lint                # forge lint；需要 FORGE_EMAIL 与 FORGE_API_TOKE
 - [ ] 用真实 Router 跑完 [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) 里的五个对抗用例
 - [ ] 让一个外部客户端连上 `rovo:mcp` 并确认 `tools/list`
 - [ ] 在 demo 站点完成 live 端到端验证（M4）
-- [ ] 增加 `approval` DAG 节点与按风险触发的 gate（novelty #5）
-- [ ] 为 transition 与字段编辑保存 `before` 快照，然后启用 `restoreFields`
+- [x] `approval` DAG 节点与按风险触发的 gate（novelty #5），模拟测试已覆盖
+- [x] transition 会记下 `result.before`，undo 才能把状态改回去
+- [ ] `setFields` 与 `restoreFields`（不在 `EFFECT_KINDS` 里，见 [`docs/freeze.md`](docs/freeze.md)）
 - [ ] 录制演示视频并完成 Devpost 文案（M5、M6）
 
 ## 🤝 参与贡献

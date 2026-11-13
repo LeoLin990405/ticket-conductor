@@ -35,7 +35,7 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
 - **Flight recorder.** An append-only `event` entity per run backs dry-run replay against today's Jira and fork-from-step-N.
 - **Memory that reaches the next plan.** A finished run writes one `[Conductor memory]` comment; recalled memories are injected inside a 1,536-byte budget.
 - **Blast-radius preview.** `previewBlastRadius` lists the Jira writes a plan will make, before anything is dispatched.
-- **Simulation-tested.** 43 test files under `node --test`, including in-memory fakes for KVS, queues, Jira REST, Confluence CQL, and `@forge/llm`, with per-scenario KVS byte budgets.
+- **Simulation-tested.** 54 test files under `node --test`, including in-memory fakes for KVS, queues, Jira REST, Confluence CQL, and `@forge/llm`, with per-scenario KVS byte budgets.
 
 ## 🧠 Architecture
 
@@ -95,11 +95,13 @@ flowchart LR
 ```
 
 The implementation is split by package under [`src/`](src): `actions/` holds the seven handlers and
-the shared action contract, `run/` the state machine, dependency graph, locks, wave digests, and the
-Forge Jira client, `store/` the entities and both adapters, `effects/` the queue and applier,
-`worker/` the step worker and its `workerType` handlers, `watchdog/` the retry pass, `memory/` the
-write-back and lessons, `recorder/` the flight recorder, `blast/` the preview, `skills/` the pack
-loader and briefs, and `frontend/` plus `resolvers/` the UI Kit Run panel.
+the shared action contract, `run/` the state machine, dependency graph, lead loop, approval gates,
+run budget, critical path, locks, and the Forge Jira client, `store/` the entities and both adapters,
+`effects/` the queue and applier, `worker/` the step worker and its `workerType` handlers,
+`watchdog/` the retry pass, `memory/` the write-back and lessons, `recorder/` the flight recorder,
+`blast/` the preview, `chaos/` the in-memory fault schedule, `triggers/` the Jira issue trigger,
+`platform/` the shared queue-push retry, `skills/` the pack loader and briefs, and `frontend/` plus
+`resolvers/` the UI Kit Run panel.
 
 The design rationale is in [`docs/DESIGN.md`](docs/DESIGN.md); the super-agent mapping is in
 [`docs/superagent-architecture.md`](docs/superagent-architecture.md).
@@ -187,13 +189,17 @@ Effect and step status values, entity attributes, and the compensating kinds are
 |---|---|
 | `manifest.yml` | All Forge modules: agents, skills, MCP, actions, consumers, triggers, panel, webtrigger, LLM module, entities, scopes |
 | `src/actions/` | The seven action handlers, the shared contract, and plan graph validation |
-| `src/run/` | Run state machine, dependency graph, locks, wave digests, Forge Jira client |
+| `src/run/` | State machine, dependency graph, lead loop, approval gates, run budget, critical path, locks |
 | `src/store/` | Entity types, store core, Forge adapter, in-memory adapter, generated entity schema |
 | `src/effects/` | Effect queue, request keys, applier, Jira payloads, error types |
 | `src/worker/` | Step worker, `workerType` handlers, ADF comments, LLM adapter, prompts, guard |
 | `src/watchdog/` | Five-minute retry pass, gate, demo hang flag |
 | `src/memory/` | Write-back, lessons, scoring, the `[Conductor memory]` comment |
 | `src/recorder/` | Event log, journal, replay, fork, re-plan, OTel span fields, timeline |
+| `src/blast/` | Blast-radius card and the undo plan. No storage and no Jira |
+| `src/chaos/` | In-memory fault schedule. Counters ride on `run.budget` |
+| `src/triggers/` | `avi:jira:updated:issue` and `avi:jira:commented:issue` |
+| `src/platform/` | Queue push retry shared by the producers |
 | `src/skills/`, `skills/` | Skill pack loader, briefs, schema validation, plus the six Markdown packs |
 | `src/frontend/`, `src/resolvers/` | UI Kit Run panel and its resolver |
 | `src/dev/` | Development-only dispatch webtrigger and a KVS probe |
@@ -216,7 +222,7 @@ npm run lint                # forge lint; needs FORGE_EMAIL and FORGE_API_TOKEN
 - **Byte budgets.** A scenario fails on zero KVS usage or on a cap breach; caps are the measured total plus about 15% in [`tests/simulation/budget.mjs`](tests/simulation/budget.mjs).
 - **CI.** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on push and pull request with Node 22.23.4: unit and module tests, then the simulation scenarios, then `forge lint`.
 - **Lint needs a token.** The CI lint step exits 0 with a message when `FORGE_API_TOKEN` is not configured, so a green run does not always mean the manifest was linted.
-- **Recorded result.** [`docs/milestones.md`](docs/milestones.md) records `npm test` at **295 pass, 1 skipped, 0 fail** on 2026-11-04. That is the repository's own log, not a CI badge.
+- **Recorded result.** [`docs/milestones.md`](docs/milestones.md) records the M3 exit `npm test` at **384 pass, 1 skipped, 0 fail** on 2026-11-13. That is the repository's own log, not a CI badge.
 - **Model off by default.** With `CONDUCTOR_LLM=off` the workers write deterministic comments and store `generator: "fallback"`; `npm test` mocks `chat` and `list` and never calls the SDK.
 
 ## 🧭 Scope, limits & roadmap
@@ -228,7 +234,7 @@ tests actually enforce.
 |---|---|
 | Hosting | Forge app for Jira Cloud; there is no shell and no code sandbox, so the effects queue plus dry-run is the only staging surface |
 | Runtime budget | 25 s for a function or resolver, 55 s for an action or webtrigger, 900 s for an async consumer |
-| Storage | Custom Entity Store plus KVS; one KVS value is capped at 240 KiB, so one event row is one fact |
+| Storage | Custom Entity Store plus KVS. The store rejects a value over 64 KiB. The platform limit is 240 KiB. One event row is one fact |
 | Model | `@forge/llm` with family `claude` only, inference capped at 5 minutes; calls are billed to the app developer and there is no free quota |
 | External egress | None declared; URL fetches are outside the agent's tool list |
 | Agents | Forge has no agent-to-agent call, so workers are queue consumers and are not presented as agents |
@@ -241,8 +247,9 @@ Roadmap, taken from [`docs/milestones.md`](docs/milestones.md) and [`docs/novelt
 - [ ] Run the five adversarial tries in [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) against a live Router
 - [ ] Enable `rovo:mcp` for one external client and confirm `tools/list`
 - [ ] Finish the live end-to-end pass on the demo site (M4)
-- [ ] Add the `approval` DAG node and risk-triggered gates (novelty #5)
-- [ ] Store a `before` snapshot for transitions and field edits, then enable `restoreFields`
+- [x] `approval` DAG nodes and risk-triggered gates (novelty #5), covered in simulation
+- [x] `result.before` on a transition, so undo can restore the status
+- [ ] `setFields` and `restoreFields` (not in `EFFECT_KINDS`; see [`docs/freeze.md`](docs/freeze.md))
 - [ ] Record the demo video and finish the Devpost copy (M5, M6)
 
 ## 🤝 Contributing

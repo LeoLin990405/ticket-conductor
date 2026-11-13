@@ -2,7 +2,7 @@
 
 Frozen **2026-11-10** from `main` at `5387dda` (PR #62, comment batching), ahead of the 2026-11-23 calendar item. The simulator on that commit is the architecture. This note does not add an entity, an attribute, a scope, a queue, or an action.
 
-Until **2026-11-24** and **2026-11-25** update `docs/superagent-architecture.md` and `docs/DESIGN.md`, those files can lag the code. This note is the boundary they should be edited toward. They do not move the boundary.
+`docs/superagent-architecture.md` (2026-11-24) and `docs/DESIGN.md` (2026-11-25) were edited toward this note. They do not move the boundary. `docs/blast-radius.md` still describes `blast.previewed` and `run.undone`. Those kinds are not in `EVENT_KINDS`.
 
 The check is `src/__tests__/architectureFreeze.test.js`. It reads `manifest.yml` and fails `npm test` when a scope, a queue name, an action key, a module key, or a storage entity, attribute, type, or index changes. It also requires `src/store/entities.manifest.yml` to carry the same storage block. Copy in a description or a prompt does not fail it.
 
@@ -255,9 +255,9 @@ These are not on the M3–M6 calendar. They also need a manifest or a behaviour 
 - **A `lesson` entity.** Lessons stay on `memory`.
 - **Deleting an issue**, and the scope that would allow it. Undo closes and labels.
 - **`setFields` and `restoreFields`.** The blast card can name them. `EFFECT_KINDS` does not include them, and the applier does not run them.
-- **Event kinds `blast.previewed` and `run.undone`.** `docs/blast-radius.md` still describes them. `EVENT_KINDS` does not, and nothing appends them. `journalDetail` is unused by the recorder. The 2026-11-25 doc edit should say so, and should not add the kinds.
+- **Event kinds `blast.previewed` and `run.undone`.** `docs/blast-radius.md` still describes them. `EVENT_KINDS` does not, and nothing appends them. `journalDetail` is unused by the recorder. The 2026-11-25 DESIGN.md edit says so, and does not add the kinds.
 - **Per-workerType deadlines, and watchdog backoff with jitter** (optimisation item 3). The deadline stays 12 minutes for every worker. Effect backoff stays the steps above.
-- **Panel poll backoff and a hover reason** (optimisation item 1). The 2026-11-28 item is copy for empty, blocked, awaiting-review, and the budget badge.
+- **Panel poll backoff and a hover reason** (optimisation item 1). The 2026-11-28 copy for an empty Epic, a blocked step, awaiting-review, and the budget badge landed in PR #67. The poll backoff did not.
 - **A run-level token cap.** `usedTokens` is recorded. The limit that exists is per-call `max_completion_tokens`.
 - **`rovo:agentConnector`.** Not in the manifest.
 - **Custom UI for the timeline.** The panel stays UI Kit.
@@ -265,11 +265,11 @@ These are not on the M3–M6 calendar. They also need a manifest or a behaviour 
 - **Forge SQL.** The store stays the Custom Entity Store. The spike report is `docs/spikes/WP0-REPORT.md`.
 - **Production and staging.** Not a contest environment.
 
-Optimisation items that are already in, and stay in: schema repair with one retry, the 1–8 step cap, cited lesson ids, `Retry-After`, effect counters, and comment batching. The injection scenario stays the check that a ticket cannot add effects. The 2026-11-29 item re-reads the prompts against the allowlist. It does not add an action.
+Optimisation items that are already in, and stay in: schema repair with one retry, the 1–8 step cap, cited lesson ids, `Retry-After`, effect counters, and comment batching. The injection scenario, including `injection-carry`, stays the check that a ticket cannot add effects. The 2026-11-29 review (PR #71) re-read the prompts against the allowlist. It did not add an action.
 
 ## Open risks
 
-- **Stale design docs.** `docs/DESIGN.md`, `docs/superagent-architecture.md`, and the `blast.previewed` section of `docs/blast-radius.md` describe shapes the code does not store. Treat this file as the list until those edits land. Do not "fix" the code to match the old paragraph.
+- **Older proposal.** `docs/blast-radius.md` still describes `blast.previewed` and `run.undone`. `docs/reference.md` lists the `journalDetail` byte budget for that kind. `EVENT_KINDS` does not include it, and the recorder does not append it. `docs/DESIGN.md` and `docs/superagent-architecture.md` already say so. Do not add the kinds to match the older proposal.
 - **Inside an `any` value.** `budget.chaos`, `budget.effects`, `ledger`, `brief`, `input.durationMs`, and `payload.batchedFrom` are not manifest attributes. The guard does not see a new key there. A new key still grows every row that writes it, and the KVS budgets would move. M3 and M4 do not add one.
 - **KVS reads.** The 2026-11-01 free-tier alert is why the watchdog gate exists. This freeze adds no query. The first live traffic is M4 (from 1 December), with `CONDUCTOR_LLM` still off.
 - **Skill bundle.** Editing `skills/*.md` without regenerating `src/skills/packs.generated.js` changes tests (they read the directory) and leaves the Forge bundle on the old text.
