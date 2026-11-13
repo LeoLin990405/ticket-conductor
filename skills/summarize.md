@@ -13,7 +13,7 @@ outputSchema: {"type":"object","required":["summary"],"properties":{"summary":{"
 <!-- skill-body -->
 # Summarize skill body
 
-This pack is for the closing step the run adds itself. Do not put summarize in a plan. The stored output keeps the summary and the decisions so write-back can record them. There is no child issue for this step.
+This pack is for the closing step the run adds itself. Do not put summarize in a plan. Allowed tools: none. Do not enqueue an effect from this step. The stored output keeps the summary and the decisions so write-back can record them. There is no child issue for this step.
 
 ## Checklist
 - Count finished steps

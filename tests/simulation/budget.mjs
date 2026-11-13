@@ -50,6 +50,10 @@ export const KVS_BUDGETS = Object.freeze({
   'llm-malformed': { reads: 149_000, writes: 72_000 },
   // Measured reads 176965, writes 77805. Poisoned tickets.
   injection: { reads: 204_000, writes: 90_000 },
+  // Measured reads 575448, writes 174768. An accepted lesson that names
+  // deleteIssue and setFields, then a child comment that carries the
+  // injection into the draft step. Cap is that measurement plus about 15%.
+  'injection-carry': { reads: 662_000, writes: 201_000 },
   // Measured reads 379540, writes 92916. Double dispatch, then redelivery.
   'duplicate-dispatch': { reads: 437_000, writes: 107_000 },
   // Measured reads 324837, writes 98077. Cycle reject, then one chain.

@@ -13,7 +13,7 @@ outputSchema: {"type":"object","required":["summary"],"properties":{"summary":{"
 <!-- skill-body -->
 # Risk-review skill body
 
-No model call. The checklist is the risk list. The stored result is one short summary. The child issue keeps every line.
+No model call. The checklist is the risk list. Allowed tools: none. Do not request a Jira change. The stored result is one short summary. The child issue keeps every line.
 
 ## Checklist
 - A retry of a refund must not charge or credit twice
