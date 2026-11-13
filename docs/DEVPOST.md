@@ -22,7 +22,7 @@ Those behaviours are implemented in `src/` and checked by `tests/simulation/scen
 
 ## What it does
 
-Mention `conductor-router` on an Epic. The same seven actions are on `conductor-playbook`. `conductor-handoff`, `conductor-tools`, and `conductor-mcp` have the first four only: `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory`. `record-decision`, `replay-run`, and `fork-run` stay on the supervisor.
+Mention `conductor-router` on an Epic. It may call seven actions: `plan-split`, `dispatch-run`, `get-run-status`, `recall-memory`, `record-decision`, `replay-run`, and `fork-run`. That list is also on `conductor-playbook`. `conductor-handoff`, `conductor-tools`, and `conductor-mcp` have the first four only: `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory`. `record-decision`, `replay-run`, and `fork-run` stay on the supervisor.
 
 1. `planSplit` stores 1 to 8 steps and leaves the run in planning. It does not create Jira issues. `previewBlastRadius` builds the card from the steps already in hand: child issues, comments, and transitions. The card is not stored. The blast-preview scenario asserts zero Jira mutations at plan time and again at dispatch time, before the queues drain. A score of at least 5, or a transition or field edit aimed outside the child this step creates, makes `applyBlastGate` append one approval step when the plan is still under 8 work steps. Eight work steps cannot grow a ninth issue.
 
@@ -129,7 +129,7 @@ The development site named in the seed notes is for the December pass. It is not
 
 Do not paste this section into Devpost.
 
-- Leave `Install link: (blank)` exactly as written until the judge install URL exists. Filling it is a later change, and [src/__tests__/devpostDoc.test.js](../src/__tests__/devpostDoc.test.js) fails if this file gains an http URL or if a backticked action key or function name is not in the manifest or in `src/`.
+- Leave `Install link: (blank)` exactly as written until the judge install URL exists. Filling it is a later change, and [src/__tests__/devpostDoc.test.js](../src/__tests__/devpostDoc.test.js) fails if this file gains an http URL, if a backticked action key or function name is not in the manifest or in `src/`, or if the stated `conductor-router` action count and names do not match that agent's `actions` list in manifest.yml.
 - Do not add a YouTube URL. Record from [docs/VIDEO.md](VIDEO.md) in the December window.
 - Do not claim a live Rovo transcript for [tests/scenarios/06-adversarial-tries.md](../tests/scenarios/06-adversarial-tries.md). That page still says the tries have not been executed live.
 - `CONDUCTOR_LLM` stays off. Do not deploy from this doc change. No manifest, scope, queue, entity, or storage edit belongs in this draft.
