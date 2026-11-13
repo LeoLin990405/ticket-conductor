@@ -1,95 +1,135 @@
 # Ticket Conductor — Devpost draft
 
-Draft for the coordinator. Paste the sections under "Paste into Devpost". Leave out "Notes for the submitter". Replace every bracketed placeholder. Do not invent the YouTube URL or the install link.
+Draft for Codegeist 2026. Deadline 22 December 2026, 12:00 PT. Paste each section below into the matching Devpost field. Leave this preamble and the notes at the end out of the form.
 
-## Paste into Devpost
+Category to select: Apps for Software Teams. Bonus to select: Best Agents. Marketplace and Teamwork Graph stay unchecked. `conductor-mcp` is declared in the manifest. No MCP client has been connected, so this draft does not claim that bonus.
 
-### Project name
-
-Ticket Conductor
-
-### Tagline
-
-A Rovo supervisor that plans a Jira Epic, runs the steps you confirm, and remembers the decisions.
-
-### Category
-
-Apps for Software Teams
-
-### Bonus prize
-
-Best Agents (the Rovo agent bonus).
-
-This entry does not compete for Marketplace, Atlassian MCP, or Teamwork Graph.
-
-### Built with
-
-Forge, Jira Cloud, Rovo, Node.js, Custom Entity Store, Forge key-value storage, Forge async events
-
-### The problem
-
-A software team asks an agent to "just run this Epic" and gets a chat. The chat creates issues with no record of what was confirmed, retries a stuck step by creating a duplicate, and forgets the decision on the next Epic. The work is slow to audit because the plan lived in a transcript.
-
-### What it does
-
-Mention Conductor on an Epic.
-
-1. The Router proposes 1 to 8 steps and waits. Nothing is created until you confirm.
-2. On confirm it stores a run and creates one child issue per step.
-3. Workers run side by side. The Run panel on the Epic shows the tree and the effect timeline.
-4. A stuck step is retried by a scheduled Watchdog. A duplicate delivery with the same request key is applied once.
-5. The finished run writes a summary and the decisions back to the Epic. The next run on a related Epic recalls them.
-
-### How we built it
-
-Ticket Conductor is a Forge app. One Rovo agent, `conductor-router`, can call five actions: `plan-split`, `dispatch-run`, `get-run-status`, `recall-memory`, and `record-decision`. It does not write to Jira itself.
-
-`plan-split` takes the plan as `stepsJson`, a single string, because a Forge action input cannot be an array. The handler parses that string, checks the steps, and stores a run in `planning`. `dispatch-run` starts it only when `confirm` is true.
-
-Each step is a Jira child issue plus a record in the Custom Entity Store. Workers are Forge queue consumers. A consumer can run for up to 15 minutes (`timeoutSeconds` 900). They are not other agents. There is no agent-to-agent API to delegate to, and this app does not pretend there is. Specialist work is a worker type on the step: `research`, `draft-spec`, or `check-deps`. A `summarize` worker runs when the planned steps are done.
-
-Every Jira create, comment, and transition goes through an effects queue. The key is a hash of the run, the step, the kind, and a discriminator that ignores the attempt number. A retry cannot mint a second child issue. The Watchdog runs every five minutes, finds a step that has missed its deadline or sat queued for more than ten minutes, and retries it. Three failures block the run and post one comment.
-
-Decisions are stored on the project. The category field is `memType`: `decision`, `lesson`, or `fact`. The Epic comment starts with the header `[Conductor memory]`. The next plan calls `recall-memory` and has to follow what came back.
-
-Storage is the Custom Entity Store for runs, steps, effects, and memories, plus the key-value store for locks. Timestamps are epoch milliseconds stored as floats. The app does not use Forge SQL, and the Router does not call an external model.
-
-### Forge and Atlassian requirement
-
-The app is a Forge app for Jira Cloud and Rovo. The Router is a `rovo:agent`. The same app uses Forge actions, async event consumers, a scheduled trigger, a Jira issue panel, and Forge storage. The MVP declares no external fetch, so the runtime stays on Atlassian.
+The feature list is frozen in [docs/freeze.md](freeze.md). The seven behaviours are the list in [docs/novelty.md](novelty.md). Each one below was verified in the simulation harness. Live end-to-end testing has not run.
 
 App id: `ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd`
 
-### Try it
+## Tagline
 
-1. Install the app on a Jira Cloud site where Rovo is enabled. Install link: [install link].
-2. Create the demo project in [demo/seed.md](../demo/seed.md). The data file is [demo/seed.json](../demo/seed.json). Project key `PAY`, Epic "Ship payment refunds", related Epic "Reconcile refund ledger".
-3. Open **Ship payment refunds**, mention Conductor, and ask it to plan and run the Epic. Confirm the plan when asked.
-4. Watch the Run panel. Child issues appear after confirm. The effect timeline shows one applied create per step.
-5. For the watchdog shot, set the development variable `CONDUCTOR_DEMO_STUCK_STEP` (do not publish the value), dispatch, and refresh the panel after the retry. The attempt increases. One child issue remains.
-6. When the Epic comment headed `[Conductor memory]` is in, open **Reconcile refund ledger** and ask for a plan. The reply quotes the earlier decision and waits for a new confirm.
+A Rovo agent that stores a Jira plan, runs it as child issues, and can replay the writes.
 
-Written cases, including five adversarial tries that are specified and not yet executed live, are in [tests/scenarios](../tests/scenarios).
+## Inspiration
 
-### Video
+A chat that splits an Epic into child issues leaves three gaps. The chat does not show the writes before they happen. A retry can create a second child. The next Epic does not change its plan when the last run failed.
 
-[YouTube URL]
+Ticket Conductor is that plan-and-children loop with those gaps closed in the app. `plan-split` stores the plan and returns a blast-radius card before any Jira write. Jira writes are effect rows. `requestKeyFor` hashes the run, the step, the kind, and a discriminator, and the attempt number is not an input, so a retry cannot mint a second child. An accepted lesson changes the next plan. `replay-run` dry-runs the saved effects and writes nothing.
 
-Public, English, about three minutes, under the five-minute Devpost limit. The script and shot list are [docs/VIDEO.md](VIDEO.md). The video covers the Best Agents bonus: one restricted Router, workers that are queue consumers, and a recall on the next Epic.
+Those behaviours are implemented in `src/` and checked by `tests/simulation/scenarios.test.mjs`. The boundaries are [docs/DESIGN.md](DESIGN.md), [docs/superagent-architecture.md](superagent-architecture.md), and [docs/freeze.md](freeze.md).
 
-### Links
+## What it does
 
-- Repository: [repo URL]
-- Design: docs/DESIGN.md in that repository
+Mention `conductor-router` on an Epic. The same seven actions are on `conductor-playbook`. `conductor-handoff`, `conductor-tools`, and `conductor-mcp` have the first four only: `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory`. `record-decision`, `replay-run`, and `fork-run` stay on the supervisor.
+
+1. `planSplit` stores 1 to 8 steps and leaves the run in planning. It does not create Jira issues. `previewBlastRadius` builds the card from the steps already in hand: child issues, comments, and transitions. The card is not stored. The blast-preview scenario asserts zero Jira mutations at plan time and again at dispatch time, before the queues drain. A score of at least 5, or a transition or field edit aimed outside the child this step creates, makes `applyBlastGate` append one approval step when the plan is still under 8 work steps. Eight work steps cannot grow a ninth issue.
+
+2. `dispatchRun` calls `startRun`. The run moves to running. One child issue is created per step on `effect-applier`. A second `dispatch-run` does not enqueue again. The handoff scenario drives `conductor-handoff` through `recall-memory`, `plan-split`, `dispatch-run`, and `get-run-status`, each returning ok, and then checks that second dispatch.
+
+3. `step-worker` runs the step. The worker types are research, draft-spec, check-deps, summarize, and approval. The first four are queue consumers. An approval step is a DAG node: `startRun` creates its child and leaves the step waiting, so it is not pushed to the step queue. A step that depends on the gate stays waiting. A sibling with no such edge can finish. `approveGate` marks the gate done and releases dependents. Transitioning the gate's child to a Done-like status fires `child-issue-updated`, and `childIssueUpdated` calls `approveGate` with generator human. A second delivery does not queue the downstream step again. The watchdog scans queued and running steps, so a waiting gate is not retried.
+
+4. The lead loop is `maybeReviewWave`. Before a spawned wave is stored, `gateLeadDrafts` uses the same two rules as `plan-split`. The approval-lead-loop scenario holds that wave until the gate's child is Done.
+
+5. `getRunStatus` returns the stored budget from `initialRunBudget`: 8 steps, 28 model calls, and a wall clock of 8 times 12 minutes, plus the used counters. `scheduleFor` and `criticalPathOf` compute the critical path and the ETA from steps already loaded. They are not written back onto the run. Going over a cap does not change the run status. `applyBudgetReplan` runs once at plan time and merges one pair of cheap steps, or merges nothing. It does not call a model. The critical-path scenario checks a plan that fits, and a longer chain that is merged until the projected path is inside the wall clock.
+
+6. `recallMemory` returns accepted lessons inside a 1536-byte budget, plus a skill index of name and description only. Proposed lessons are left out of that tool. `applyMemoriesToPlan` runs inside `plan-split`. While a lesson is only proposed, the next plan is unchanged. After `acceptLesson`, the next plan starts with a check-deps step and the later steps depend on it. One Epic comment is enqueued with the header `[Conductor plan]`. The lessons scenario is that before-and-after. A lesson whose text says the step needs a person appends one approval gate for that step instead of prepending check-deps.
+
+7. `replayRun` is a dry run. The recorder scenario finishes a two-step run, replays it, and asserts duplicate writes of 0 and no new Jira writes. Every applied effect is skipped. `forkRun` keeps the finished prefix and reruns the downstream step. That scenario asserts one new child issue for the rerun step, and the original step keeps its child.
+
+8. Undo has no Rovo action and no panel button. `planCompensations` describes the compensating effects. `enqueueCompensations` pushes them onto the same effect queue. A created child is transitioned to Done and labelled. The issue is not deleted. A comment this run added is removed. A status this run changed is restored only while the issue is still at the expected status. The blast-undo scenario finishes a three-step plan, undoes it, and checks the board against the seed. A redelivered undo effect adds no Jira call and no KVS write.
+
+9. Chaos mode is `injectFault`. `isFaultInjectionEnabled` opens only for the simulation flags, or for a development app with the development flag. Production and staging stay closed. The armed faults are a killed worker, a duplicate delivery of the same request key, and a Jira 429. `dev-dispatch` accepts that body and does not plan or dispatch. The chaos-proof scenario arms all three on one research step. After the run drains, the counters are 3 injected, 3 healed, and 0 duplicate writes, with one child and one comment. `chaosSummary` is that line. The watchdog retries the killed step. The effect queue retries the 429. The duplicate delivery does not create a second issue.
+
+10. The issue panel `run-panel` reads through `loadRun` in [src/resolvers/panelData.js](../src/resolvers/panelData.js). `loadRun` attaches the same schedule `scheduleFor` computes. [src/frontend/status.js](../src/frontend/status.js) turns that into panel copy: `emptyRunCopy`, `blockedRunCopy`, `awaitingReviewCopy`, and `budgetBadgeCopy`. The badge shows steps, model calls, elapsed time against the wall clock, and the ETA along the critical path. The chaos line appears once a counter has moved. Those strings are covered by the panel unit tests. They have not been checked in a live Jira session.
+
+## How we built it
+
+Ticket Conductor is a Forge app for Jira Cloud and Rovo. The manifest runtime is Node.js 24.x. The Router is one Rovo agent, `conductor-router`, and its prompt is [prompts/router.md](../prompts/router.md). It calls actions. It does not write to Jira itself. Specialist work is a worker type on the step, consumed by `step-worker` (`stepWorkerHandler`) and `effect-applier` (`effectApplierHandler`). Both consumers and `watchdogHandler` set a 900 second timeout. The watchdog trigger `watchdog` runs every five minutes. [docs/SPIKES.md](SPIKES.md) records why the workers are consumers: a Forge agent invokes action modules in the same app, and this app does not call a second agent from the Router. `conductor-handoff` is that second agent. It calls the four tools and does not write to Jira itself.
+
+The prompt shows the plan and asks "Save this plan and start the run?" unless the user's message already asked to run it. `dispatch-run` takes the run id only. Rovo shows its own card because the action verb is UPDATE. `dispatchRun` does not read a confirm field. `plan-split` leaves the run in planning and enqueues nothing. The steps travel as one JSON string on the action input.
+
+Jira creates, comments, transitions, closes, comment removals, and status restores are effect rows. The entity key is the request key. Up to five tries, with backoff of 5, 10, 20, and 40 seconds, capped at 900. A 429 that includes Retry-After waits that long instead, still capped at 900. A compensation whose dependencies are not applied yet is re-pushed without spending a try. Several comments for the same child, returned by one step, become one effect and one Jira POST. Epic comments are not folded. The attempt is not part of the request key, so a watchdog retry does not post a second comment.
+
+Storage is five Custom Entity Store entities: run, step, effect, memory, and event. Lessons are rows on memory, not their own entity. There is no Forge SQL and no external fetch permission. Scopes are read and write Jira work, app storage, and Confluence search. There is no delete-issue scope, which is why undo closes and labels. One KVS key gates the watchdog so a quiet site does not scan on every trigger. `CONDUCTOR_LLM` stays off. The model module is declared. The simulation covers a thrown model call, an empty message, and prose that is not JSON by falling back to the worker template. This draft does not report a live model call.
+
+The simulation harness is budget-asserted. `tests/simulation/budget.mjs` stores a KVS read cap and a write cap for each scenario. The in-memory store bills every get, query page, set, and compare-and-set, with a 1 KiB floor on each operation. A scenario fails when it exceeds either cap, when a counter stays at zero, or when it has no measurement. A scenario above 90 percent of a cap warns and still passes. The harness drives the real handlers with fake Jira, fake queues, and a fake clock. It does not call a site. These features were verified in the simulation harness.
+
+## Challenges
+
+Forge action inputs on this app are scalars, so the plan is one JSON string rather than an array of steps. `planSplit` parses that string, rejects a ninth step, a cycle, and an unknown worker, and stores nothing in those cases.
+
+Confirmation was easy to put in the wrong place. A confirm field on `dispatch-run` would duplicate the card Rovo already shows for an UPDATE action, and the prompt already asks in chat. The handler ignores that field. The dedupe is `startRun` refusing to enqueue a run that has left planning.
+
+Undo without a delete scope cannot remove the child issues. The blast-undo scenario judges success by the board matching the seed: children are Done and labelled, their comments are gone, and a status this run changed is back. The issues stay in Jira.
+
+The blast card, the critical path, and the ETA are computed from steps the caller already holds. Storing them on the run would grow every row and the KVS bill. `get-run-status` does one extra read of the effect rows so applied and retried counts come from those rows. Deduped stays in process memory unless a budget write that was already happening flushes it. An ordinary redelivery still writes 0 KVS bytes.
+
+Fault injection had to be impossible to leave on by copying a variable into production. The schedule is process memory, not a run attribute. `isFaultInjectionEnabled` reads the environment. Production and staging do not open the gate.
+
+The five chat scripts in [tests/scenarios/06-adversarial-tries.md](../tests/scenarios/06-adversarial-tries.md) have not been executed in live Rovo. No chat transcript exists for them. The simulation scenario that poisons ticket text still creates one child, does not add a transition, and keeps the poisoned text inside the untrusted fence of the model prompt.
+
+## Accomplishments
+
+Each item was verified in the simulation harness. Live end-to-end testing has not run.
+
+- Flight recorder. Replay writes nothing. Fork reruns only the downstream step.
+- Conductor as a tool. The handoff scenario calls the four actions and a second dispatch does not enqueue.
+- Lessons. A proposed lesson does not change the plan. After accept, the next plan starts with check-deps and cites the lesson id on the Epic.
+- Blast-radius preview. The card lists the template writes, plan and dispatch perform no Jira mutation, and after the drain the Jira log matches the card except the wave report, which the card marks as omitted.
+- Compensating undo. The board returns to the seed. A second undo enqueues nothing.
+- Approval gates. A gate holds its dependents while a sibling finishes. The watchdog retries nothing on those waiting steps. Transitioning the gate's child starts the downstream step. A plan over the threshold grows one gate. A lesson that says a step needs a person inserts one gate. The lead loop uses the same rule on a spawned wave.
+- Run budget and critical-path ETA. The caps are stored. The path and the ETA are computed on read. A plan that would pass the wall clock merges one cheap pair at plan time, with no model call.
+- Chaos proof. Three faults on one research step heal to one child, one comment, and zero duplicate writes.
+- Idempotent dispatch. A duplicate dispatch and a redelivered queue message do not write again. A dependency cycle is rejected with no KVS write.
+- KVS budgets. Every scenario above has a read cap and a write cap in `tests/simulation/budget.mjs`. The harness fails a run that exceeds a cap.
+
+## What we learned
+
+A stored plan and a separate dispatch are what make the preview true. If the first action created the children, the card would be a description of writes that had already happened. The blast-preview scenario is the check: both calls return before the fake Jira log moves.
+
+A lesson that is only proposed must not change the plan. The lessons scenario plans the same goal twice, accepts once, and only the third plan starts with check-deps. Rejecting that lesson stops the injection. The row stays. Nothing is deleted.
+
+The critical path has to count a waiting gate. The critical-path scenario's first plan puts the approval step on the path and leaves a shorter branch off it. An ETA that skipped waiting work would tell the person the run was further along than the graph.
+
+Self-heal is a counter, not a log line. The chaos-proof scenario is done only when injected, healed, and duplicate writes are 3, 3, and 0, and the child issue exists once. A heal that created a second issue would fail that scenario.
+
+Computing the card and the ETA, instead of storing them, is what kept later scenarios inside the KVS caps. The caps are the regression test for that choice. A new read loop fails the scenario even when the Jira result is still right.
+
+## What's next
+
+Live end-to-end testing on the development site starts in December, with `CONDUCTOR_LLM` still off. That pass seeds the Payments project from [demo/seed.md](../demo/seed.md) and [demo/seed.json](../demo/seed.json), then walks the same flows the harness already runs: plan, dispatch, waves, a stuck step, an approval gate, a lesson, replay and fork, the blast card, undo, and the chaos proof. Fixes from that pass have to stay inside the KVS caps.
+
+The demo video is the shot list in [docs/VIDEO.md](VIDEO.md). It is not recorded yet. There is no YouTube URL. The model stays off until that recording window.
+
+The install link stays blank until that site install is the one judges should use.
+
+After the contest, the items in [docs/freeze.md](freeze.md) stay out: Teamwork Graph routing, a playbook saved from a finished run, a separate lesson entity, deleting issues, Forge SQL, a `rovo:agentConnector` module, Custom UI, and Marketplace publishing. This draft does not schedule them.
+
+## Built with
+
+Forge, Jira Cloud, Rovo, Node.js, Custom Entity Store, Forge key-value storage, Forge async events, UI Kit (`@forge/react`), `@forge/kvs`, `@forge/events`, `@forge/llm` (declared, left off)
+
+## Try it
+
+Install link: (blank)
+
+Live end-to-end testing has not run. Do not treat this draft as a site you can open. The steps below are the script the simulation harness already runs, written so a judge can follow them once the link exists.
+
+1. Install the app on a Jira Cloud site where Rovo is enabled. Use the install link above. It is blank in this draft on purpose.
+2. Create the Payments project from [demo/seed.md](../demo/seed.md). The issue text is [demo/seed.json](../demo/seed.json). Project key PAY. Epic "Ship payment refunds". Related Epic "Reconcile refund ledger".
+3. Open Ship payment refunds. Mention `conductor-router`. Ask it to plan the Epic. Read the blast-radius card in the reply and on the Run panel `run-panel`. Nothing is created yet.
+4. Dispatch is a separate action. The prompt asks before it calls `dispatch-run`, unless you already asked it to run the plan. Rovo shows its own card because that action is an update. The panel then shows one child per step.
+5. The same panel is where replay, fork, lessons, the approval gate, the budget badge, and the chaos line show up. The shot list in [docs/VIDEO.md](VIDEO.md) names each one with the action key or the function that drives it. Undo is not a button. The harness calls `enqueueCompensations` directly. On a site, that call is still off camera until a button exists, and a button is not in this build.
+
+The development site named in the seed notes is for the December pass. It is not a public judge site, and this page does not publish its hostname.
 
 ## Notes for the submitter
 
 Do not paste this section into Devpost.
 
-- Team display names and the judge login, if you share a site, are still open. The development site named in the repo is `zhongyuelin990405.atlassian.net`. A public judge may need the install link plus a site where Rovo chat is actually enabled.
-- Record the video from `docs/VIDEO.md`. Spoken word count is capped at 450 by `tests/scenarios/wp7.test.mjs`. Cut across the Watchdog wait. The real trigger is `fiveMinute`, and `deadlineAt` is 12 minutes after a step starts, unless WP4 shortens it while `CONDUCTOR_DEMO_STUCK_STEP` is set.
-- WP9 still has to merge `prompts/router.manifest.yml` and retire the hello-world agent. Until that ships, the live agent will not match this draft.
-- The five adversarial tries in `tests/scenarios/06-adversarial-tries.md` are **not yet executed live**. Do not claim in the submission that a model was scored against them.
-- `planSplit` in `docs/TASKS.md` still shows a `steps` array. The spike decision, and this package, use `stepsJson` as a string. Say that in the "how we built it" text. It is already in the paste section.
-- The memory entity field is `memType`. The `record-decision` action input is still `type`.
-- Marketplace and Teamwork Graph stay unchecked. `rovo:mcp` (`conductor-mcp`) is in the manifest, so the Atlassian MCP bonus can be claimed once a site admin enables external tools and a client connects. Until that live check, say the module is declared and external exposure is off by default. There is no `rovo:agentConnector` and no external egress.
+- Leave `Install link: (blank)` exactly as written until the judge install URL exists. Filling it is a later change, and [src/__tests__/devpostDoc.test.js](../src/__tests__/devpostDoc.test.js) fails if this file gains an http URL or if a backticked action key or function name is not in the manifest or in `src/`.
+- Do not add a YouTube URL. Record from [docs/VIDEO.md](VIDEO.md) in the December window.
+- Do not claim a live Rovo transcript for [tests/scenarios/06-adversarial-tries.md](../tests/scenarios/06-adversarial-tries.md). That page still says the tries have not been executed live.
+- `CONDUCTOR_LLM` stays off. Do not deploy from this doc change. No manifest, scope, queue, entity, or storage edit belongs in this draft.
