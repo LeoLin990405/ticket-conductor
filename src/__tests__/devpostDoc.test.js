@@ -4,7 +4,7 @@
  * The Devpost draft names Forge action keys and JavaScript functions.
  * A renamed action or a deleted export used to leave the draft describing
  * a module that was no longer there. This test reads the Markdown and
- * checks three things:
+ * checks four things:
  *
  * - The Devpost section headings are present and each one has a body.
  *   The install line in Try it is still the blank placeholder.
@@ -14,6 +14,19 @@
  * - Every inline code span (the text between single backticks, not a
  *   fenced block) that is an action or module key, or a function name,
  *   exists in manifest.yml or under src/.
+ * - The "What it does" sentence that says how many actions
+ *   `conductor-router` may call names that agent's `actions` list from
+ *   manifest.yml, in that order, and the count word matches the length.
+ *   A leftover "five actions" fails even when `replay-run` and
+ *   `fork-run` still appear later on the page. The same paragraph's
+ *   "first N only" list has to be the handoff, tools, and MCP lists,
+ *   and the keys that "stay on the supervisor" are the rest.
+ *
+ * The action lists are read with the `yaml` package, the same parser
+ * scripts/gen-entity-schema.mjs and the architecture freeze test use.
+ * It is a transitive dependency of the Forge CLI. This test does not
+ * add a package and it does not import the app. Importing src/index.js
+ * would load Forge.
  *
  * A key span is lowercase words joined by hyphens, such as `plan-split`
  * or `conductor-router`. It has to be a `key:` value in manifest.yml.
@@ -31,8 +44,10 @@
  * The draft leaves them in prose, without backticks, because they are
  * not manifest keys. Backticking one fails this test on purpose.
  *
- * The parser does not import the app. Importing src/index.js would load
- * Forge. Export names and manifest keys are read as text.
+ * Export names for the backtick check are read as text from files
+ * under src/. The router action list is the parsed manifest, not a
+ * second scan of `key:` lines, so a key that belongs to another module
+ * cannot satisfy the count.
  *
  * @module __tests__/devpostDoc
  */
@@ -42,6 +57,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -67,7 +83,9 @@ const REQUIRED_SECTIONS = Object.freeze([
 
 /**
  * Action keys the frozen feature list has to keep naming. Dropping one
- * would let the draft describe a smaller app than manifest.yml.
+ * would let the draft describe a smaller app than manifest.yml. The
+ * live `conductor-router` `actions` array is the source of truth; a
+ * later test fails when this copy and that array disagree.
  *
  * @constant {ReadonlyArray<string>}
  */
@@ -80,6 +98,26 @@ const REQUIRED_ACTION_KEYS = Object.freeze([
   'replay-run',
   'fork-run',
 ]);
+
+/**
+ * English counts the Devpost is allowed to use in place of a digit.
+ * "five actions" is 5. An unknown word fails the test instead of
+ * being treated as zero.
+ *
+ * @constant {Readonly<Record<string, number>>}
+ */
+const COUNT_WORDS = Object.freeze({
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+});
 
 /**
  * Functions the seven novelty items are built on. The draft has to name
@@ -290,6 +328,124 @@ function manifestNames(source) {
   return names;
 }
 
+/**
+ * Who may call which action keys. `conductor-router` is the supervisor.
+ * `conductor-playbook` is its skill and must list the same keys.
+ * `conductor-handoff`, `conductor-tools`, and `conductor-mcp` share a
+ * shorter list. Descriptions and verbs are ignored.
+ *
+ * @param {string} source manifest.yml
+ * @returns {{
+ *   router: string[],
+ *   playbook: string[],
+ *   handoff: string[],
+ *   tools: string[],
+ *   mcp: string[],
+ * }}
+ */
+function rovoActionLists(source) {
+  const manifest = parse(source);
+  const agents = manifest.modules['rovo:agent'];
+  const skills = manifest.modules['rovo:skill'];
+  const mcpModules = manifest.modules['rovo:mcp'];
+  const router = agents.find((agent) => agent.key === 'conductor-router');
+  const handoff = agents.find((agent) => agent.key === 'conductor-handoff');
+  const playbook = skills.find((skill) => skill.key === 'conductor-playbook');
+  const tools = skills.find((skill) => skill.key === 'conductor-tools');
+  const mcp = mcpModules.find((entry) => entry.key === 'conductor-mcp');
+  assert.ok(router && handoff && playbook && tools && mcp, 'manifest is missing a Rovo module');
+  return {
+    router: router.actions.slice(),
+    playbook: playbook.dependencies.tools.slice(),
+    handoff: handoff.actions.slice(),
+    tools: tools.dependencies.tools.slice(),
+    mcp: mcp.tools.slice(),
+  };
+}
+
+/**
+ * Turn "seven" or "7" into a number. An unknown word is undefined, and
+ * the caller asserts that rather than treating it as zero.
+ *
+ * @param {string} word
+ * @returns {number | undefined}
+ */
+function countWord(word) {
+  const text = word.toLowerCase();
+  if (/^\d+$/.test(text)) return Number(text);
+  return COUNT_WORDS[text];
+}
+
+/**
+ * One backticked key and the gap before the next one. The draft uses
+ * an Oxford comma, so the gap is ", ", ", and ", or " and ". The gap
+ * is optional so the last key still matches.
+ *
+ * @constant {string}
+ */
+const KEY_LIST = '(?:`[a-z0-9-]+`(?:,\\s*(?:and\\s+)?|\\s+and\\s+)?)+';
+
+/**
+ * Backticked keys in one comma-separated list. The text has to be only
+ * that list, not a whole paragraph: the caller passes the capture
+ * after the colon.
+ *
+ * @param {string} list
+ * @returns {string[]}
+ */
+function keysInList(list) {
+  return [...list.matchAll(/`([a-z0-9-]+)`/g)].map((match) => match[1]);
+}
+
+/**
+ * "It may call seven actions: `plan-split`, ... and `fork-run`."
+ * The count and the names are one claim. A count with no list, or a
+ * list with no count, is not accepted.
+ *
+ * @param {string} section "What it does", or a fixture sentence
+ * @returns {{count: number, names: string[]}}
+ */
+function statedRouterActionClaim(section) {
+  const match = section.match(
+    new RegExp(`\\b(?:may call|can call)\\s+([a-z]+|\\d+)\\s+actions:\\s*(${KEY_LIST})`, 'i'),
+  );
+  assert.ok(match, 'missing "may call N actions:" list for conductor-router');
+  const count = countWord(match[1]);
+  assert.equal(typeof count, 'number', `unknown action count "${match[1]}"`);
+  const names = keysInList(match[2]);
+  assert.equal(names.length, count, `"${match[1]} actions" lists ${names.length} keys`);
+  return { count, names };
+}
+
+/**
+ * "have the first four only: `plan-split`, ... and `recall-memory`."
+ *
+ * @param {string} section
+ * @returns {{count: number, names: string[]}}
+ */
+function statedSharedActionClaim(section) {
+  const match = section.match(new RegExp(`\\bfirst\\s+([a-z]+|\\d+)\\s+only:\\s*(${KEY_LIST})`, 'i'));
+  assert.ok(match, 'missing "first N only:" list for the shared actions');
+  const count = countWord(match[1]);
+  assert.equal(typeof count, 'number', `unknown shared-action count "${match[1]}"`);
+  const names = keysInList(match[2]);
+  assert.equal(names.length, count, `"first ${match[1]} only" lists ${names.length} keys`);
+  return { count, names };
+}
+
+/**
+ * Keys that the paragraph says stay on the supervisor, which is
+ * `conductor-router` and not the handoff, the tools skill, or MCP.
+ *
+ * @param {string} section
+ * @returns {string[]}
+ */
+function statedSupervisorOnly(section) {
+  const match = section.match(new RegExp(`(${KEY_LIST})\\s+stay on the supervisor`, 'i'));
+  assert.ok(match, 'missing "stay on the supervisor" keys');
+  return keysInList(match[1]);
+}
+
 test('devpost draft has the form sections and a blank install link', () => {
   const markdown = readFileSync(join(root, 'docs/DEVPOST.md'), 'utf8');
   const plain = withoutFences(markdown);
@@ -378,6 +534,67 @@ test('devpost draft names action keys and functions that exist', () => {
     assert.ok(markdown.includes('`' + name + '`'), `draft dropped function ${name}`);
     assert.ok(exported.has(name) || manifest.has(name), `${name} is not in src/ or manifest.yml`);
   }
+});
+
+test('devpost router action count and names match conductor-router', () => {
+  const markdown = readFileSync(join(root, 'docs/DEVPOST.md'), 'utf8');
+  const lists = rovoActionLists(readFileSync(join(root, 'manifest.yml'), 'utf8'));
+  const section = sectionBody(markdown, 'What it does');
+
+  // The constant above is what the backtick check requires the draft to
+  // name. It has to be the live agent list, not a second inventory that
+  // can quietly stay at five after the manifest grows.
+  assert.deepEqual(lists.router, [...REQUIRED_ACTION_KEYS]);
+  assert.ok(lists.router.length > lists.handoff.length, 'router list is not longer than the shared list');
+  assert.deepEqual(lists.playbook, lists.router);
+  assert.deepEqual(lists.tools, lists.handoff);
+  assert.deepEqual(lists.mcp, lists.handoff);
+  assert.deepEqual(lists.handoff, lists.router.slice(0, lists.handoff.length));
+
+  // One count phrase for the whole section. A second "five actions"
+  // left over from the older draft would be a second match.
+  const phrases = [...section.matchAll(/\b([A-Za-z]+|\d+)\s+actions\b/g)].map((match) => match[1].toLowerCase());
+  assert.equal(phrases.length, 1, `expected one action count, found ${phrases.join(', ')}`);
+
+  const claim = statedRouterActionClaim(section);
+  assert.equal(countWord(phrases[0]), lists.router.length);
+  assert.equal(claim.count, lists.router.length);
+  assert.deepEqual(claim.names, lists.router);
+
+  const shared = statedSharedActionClaim(section);
+  assert.equal(shared.count, lists.handoff.length);
+  assert.deepEqual(shared.names, lists.handoff);
+
+  // replay-run and fork-run (and any later supervisor-only key) are the
+  // router keys the shared modules do not get.
+  const supervisorOnly = lists.router.filter((key) => !lists.handoff.includes(key));
+  assert.deepEqual(statedSupervisorOnly(section), supervisorOnly);
+  assert.ok(
+    section.includes('also on `conductor-playbook`'),
+    'draft no longer says the playbook has the router list',
+  );
+});
+
+test('a five-action sentence does not match the conductor-router list', () => {
+  const lists = rovoActionLists(readFileSync(join(root, 'manifest.yml'), 'utf8'));
+  // The sentence the draft used before replay-run and fork-run existed.
+  // The count and the names agree with each other and disagree with
+  // the manifest, which is the drift this guard exists to catch.
+  const stale = [
+    'It may call five actions: `plan-split`, `dispatch-run`, `get-run-status`,',
+    '`recall-memory`, and `record-decision`.',
+  ].join(' ');
+  const claim = statedRouterActionClaim(stale);
+  assert.equal(claim.count, 5);
+  assert.deepEqual(claim.names, [
+    'plan-split',
+    'dispatch-run',
+    'get-run-status',
+    'recall-memory',
+    'record-decision',
+  ]);
+  assert.notEqual(claim.count, lists.router.length);
+  assert.notDeepEqual(claim.names, lists.router);
 });
 
 /**
