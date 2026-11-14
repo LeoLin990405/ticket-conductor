@@ -91,13 +91,15 @@ discriminator `undo:<forwardKind>:<forwardRequestKey>` and close children instea
 `setFields` and `restoreFields` are designed in [`blast-radius.md`](blast-radius.md) but are not in
 `EFFECT_KINDS` yet.
 
-Effect status values: `pending`, `applied`, `retrying`, `failed`. A failed effect is retried with
+Effect status values: `pending`, `applying`, `applied`, `retrying`, `failed`. `applying` is the
+compare-and-set claim the applier takes before it calls Jira. A failed effect is retried with
 backoff up to five times, then the step is marked `blocked`.
 
-Worker types come from the six skill packs in [`skills/`](../skills): `research`, `draft-spec`,
-`check-deps`, `risk-review`, `test-plan`, `summarize`. Each pack carries `tools`, `doneWhen`,
-`budget`, and an `outputSchema`. A schema violation gets one repair attempt, then the step is
-`blocked`.
+Worker types on the step are `research`, `draft-spec`, `check-deps`, `summarize`, and `approval`.
+The first four, plus `risk-review` and `test-plan`, are the six skill packs in
+[`skills/`](../skills). `approval` is a worker type and not a pack. `startRun` leaves that step
+`waiting` and does not push it. Each pack carries `tools`, `doneWhen`, `budget`, and an
+`outputSchema`. A schema violation gets one repair attempt, then the step is `blocked`.
 
 ## Flight recorder
 
@@ -188,7 +190,7 @@ fails on zero usage and on a cap breach; caps are the measured total plus about 
 | Value | Cap |
 |---|---|
 | Blast-radius card | 20 KiB (`BLAST_CARD_BUDGET`), not stored |
-| `blast.previewed` journal detail | 2 KiB (`BLAST_JOURNAL_BUDGET`) |
+| `blast.previewed` journal detail | 2 KiB (`BLAST_JOURNAL_BUDGET`). `journalDetail` can build it. The recorder does not append it, and `EVENT_KINDS` has no such kind |
 | `effect.result.before` snapshot | 2 KiB (`BEFORE_SNAPSHOT_BUDGET`) |
 | Effect payload | 64 KiB (`MAX_VALUE_BYTES`) |
 | Recalled memories | 1,536 bytes |
