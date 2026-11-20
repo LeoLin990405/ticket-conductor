@@ -73,6 +73,7 @@ export function createQuietLogger() {
  *   stepQueue?: {calls: any[], push: Function},
  *   effectQueue?: {calls: any[], push: Function},
  *   concurrency?: number,
+ *   random?: () => number,
  *   logger?: object}} [options]
  * @returns {{deps: object, stepQueue: {calls: any[], push: Function},
  *   effectQueue: {calls: any[], push: Function}}}
@@ -94,6 +95,9 @@ export function createWatchdogDeps(store, options = {}) {
   }
   if (options.concurrency !== undefined) {
     deps.concurrency = options.concurrency;
+  }
+  if (options.random !== undefined) {
+    deps.random = options.random;
   }
   return { deps, stepQueue, effectQueue };
 }

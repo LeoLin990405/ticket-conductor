@@ -25,7 +25,9 @@ On start, that step is `running`, `attempt` is `0`, and `deadlineAt` is now plus
 
 A queued step younger than 10 minutes is not stuck. A running step whose `deadlineAt` is still in the future is not stuck.
 
-While `attempt` < 3, the handler sets `attempt + 1`, sets a new `deadlineAt`, and pushes `{ body: { runId, stepId, attempt } }` to `step-queue`. The demo hang happens once, so the next attempt completes. The panel shows `attempt` go from `0` to `1`, then the step to `done`.
+While `attempt` < 3, the handler sets `attempt + 1`, sets a new `deadlineAt`, and pushes `{ body: { runId, stepId, attempt } }` to `step-queue`. The first retry waits another 12 minutes when the jitter draw is 0. The next retry doubles that window, up to 48 minutes. A production pass shortens the window by up to 10 percent and never lengthens it. The demo hang happens once, so the recording only needs the first retry. The panel shows `attempt` go from `0` to `1`, then the step to `done`.
+
+When `attempt` is already 3, the step becomes `failed`, the run becomes `blocked`, and the Epic comment starts with `[Conductor watchdog]` and includes a `Reason:` line. That line names the worker type and whether the deadline passed or the step stayed queued for more than 10 minutes. The same sentence is `step.error.message`, with code `WATCHDOG_ATTEMPTS_EXHAUSTED`.
 
 An event with `attempt` < `step.attempt` is stale and writes nothing. The retry's `createIssue` uses the same `requestKey` as the first attempt, so the Epic gains one child for that step, not two.
 

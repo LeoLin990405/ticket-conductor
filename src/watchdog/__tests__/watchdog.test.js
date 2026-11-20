@@ -17,6 +17,7 @@ import {
   RETRY_DEADLINE_MS,
   STALE_EFFECT_MS,
 } from '../constants.js';
+import { watchdogRetryDelayMs } from '../timeouts.js';
 import {
   demoHangDelayMs,
   demoStuckStepIdx,
@@ -86,6 +87,66 @@ test('retries a queued step that has waited longer than ten minutes', async () =
   assert.equal(updated.status, 'queued');
   assert.equal(updated.attempt, 1);
   assert.equal(summary.retriedSteps.length, 1);
+});
+
+test('the second retry waits twice as long, and jitter only shortens that wait', async () => {
+  const clock = createClock();
+  const store = createMemoryStore({ now: clock.now });
+  const { steps } = await createRunWithSteps(store, { stepCount: 1 });
+  const now = clock.now();
+  await markRunningOverdue(store, steps[0], { now, attempt: 0 });
+
+  const exact = createWatchdogDeps(store, { now: clock.now });
+  await createWatchdog(exact.deps).run();
+  const first = await store.getStep(steps[0].stepId);
+  assert.equal(first.attempt, 1);
+  assert.equal(first.deadlineAt, now + RETRY_DEADLINE_MS);
+
+  clock.advance(RETRY_DEADLINE_MS + 1);
+  const secondNow = clock.now();
+  await createWatchdog(exact.deps).run();
+  const second = await store.getStep(steps[0].stepId);
+  assert.equal(second.attempt, 2);
+  assert.equal(
+    second.deadlineAt,
+    secondNow + watchdogRetryDelayMs({ workerType: 'research', nextAttempt: 2, random: () => 0 }),
+  );
+
+  const jitterClock = createClock();
+  const jitterStore = createMemoryStore({ now: jitterClock.now });
+  const jitterRun = await createRunWithSteps(jitterStore);
+  const jitterNow = jitterClock.now();
+  await markRunningOverdue(jitterStore, jitterRun.steps[0], { now: jitterNow, attempt: 1 });
+  const { deps } = createWatchdogDeps(jitterStore, {
+    now: jitterClock.now,
+    random: () => 1,
+  });
+  await createWatchdog(deps).run();
+  const jittered = await jitterStore.getStep(jitterRun.steps[0].stepId);
+  const shortened = watchdogRetryDelayMs({
+    workerType: 'research',
+    nextAttempt: 2,
+    random: () => 1,
+  });
+  assert.equal(jittered.deadlineAt, jitterNow + shortened);
+  assert.ok(shortened < RETRY_DEADLINE_MS * 2);
+});
+
+test('a queued step that exhausts its budget names the ten minute wait', async () => {
+  const clock = createClock();
+  const store = createMemoryStore({ now: clock.now });
+  const { steps } = await createRunWithSteps(store);
+  await store.updateStep(steps[0].stepId, { attempt: MAX_STEP_ATTEMPTS });
+  clock.advance(STUCK_QUEUED_MS + 1);
+
+  const { deps } = createWatchdogDeps(store, { now: clock.now });
+  const summary = await createWatchdog(deps).run();
+  assert.equal(summary.failedSteps.length, 1);
+  assert.match(summary.failedSteps[0].reason, /queued for more than 10 minutes/);
+  const failed = await store.getStep(steps[0].stepId);
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.error.code, 'WATCHDOG_ATTEMPTS_EXHAUSTED');
+  assert.equal(failed.error.message, summary.failedSteps[0].reason);
 });
 
 test('does not retry a re-queued step again before its new deadline', async () => {
@@ -195,6 +256,10 @@ test('attempt 3 fails the step, blocks the run, and enqueues one deduped comment
   assert.equal(effect.payload.issueKey, run.epicKey);
   assert.match(effect.payload.bodyText, /\[Conductor watchdog\]/);
   assert.match(effect.payload.bodyText, /Step 1: Step 1/);
+  assert.match(effect.payload.bodyText, /Reason: research step "Step 1"/);
+  assert.match(effect.payload.bodyText, /deadline passed while it was still running/);
+  assert.match(updatedStep.error.message, /research step "Step 1"/);
+  assert.equal(first.failedSteps[0].reason, updatedStep.error.message);
   assert.equal(
     effect.requestKey,
     requestKeyFor({

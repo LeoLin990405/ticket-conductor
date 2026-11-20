@@ -35,11 +35,11 @@ import { STUCK_QUEUED_MS } from '../store/index.js';
 import {
   DEFAULT_CONCURRENCY,
   MAX_STEP_ATTEMPTS,
-  RETRY_DEADLINE_MS,
   STALE_EFFECT_MS,
 } from './constants.js';
 import { isDemoStuckEnabled } from './demo.js';
 import { requestKeyFor } from './requestKey.js';
+import { watchdogRetryDelayMs } from './timeouts.js';
 
 const TERMINAL_RUN_STATUSES = Object.freeze(['blocked', 'done', 'failed']);
 const EFFECT_STATUSES_TO_REPUSH = Object.freeze([
@@ -82,6 +82,9 @@ const EFFECT_STATUSES_TO_REPUSH = Object.freeze([
  * @property {Record<string, string|undefined>} [env] Environment-like object.
  * @property {{info?: Function, warn?: Function, error?: Function}} [logger]
  * @property {number} [concurrency] Maximum in-flight steps or effects.
+ * @property {() => number} [random] Jitter draw in `[0, 1]`. Omitted means
+ *   no jitter, which is what the simulator uses. Production passes
+ *   `Math.random`.
  */
 
 /**
@@ -100,7 +103,7 @@ const EFFECT_STATUSES_TO_REPUSH = Object.freeze([
  * @property {number} scannedSteps Number returned by `findStuckSteps`.
  * @property {Array<{stepId: string, runId: string, attempt: number}>} retriedSteps
  * @property {Array<{stepId: string, runId: string, attempt: number,
- *   requestKey: string|null}>} failedSteps
+ *   requestKey: string|null, reason: string}>} failedSteps
  * @property {Array<{stepId: string, runId: string, reason: string}>} skippedSteps
  * @property {Array<{requestKey: string}>} repushedEffects
  * @property {WatchdogError[]} errors Non-fatal problems handled this pass.
@@ -249,16 +252,56 @@ function isStillStuck(step, nowMs) {
 }
 
 /**
+ * Why this stuck step is not being retried. The sentence is the Epic
+ * comment and `step.error.message`. It names the worker type, the title,
+ * and which clock expired, so a blocked run is not only a status word.
+ *
+ * A running step missed the deadline the worker wrote when it claimed the
+ * step. A queued step with a deadline missed the window this watchdog
+ * wrote on an earlier retry, and no worker claimed it. A queued step with
+ * no deadline has been sitting since `createdAt` for more than ten minutes.
+ *
+ * @param {import('../store/types.js').Step} step
+ * @returns {string}
+ */
+export function watchdogBlockedReason(step) {
+  const workerType = typeof step.workerType === 'string' && step.workerType.length > 0
+    ? step.workerType
+    : 'unknown';
+  const title = typeof step.title === 'string' && step.title.length > 0
+    ? step.title
+    : 'untitled step';
+  let why = 'it stayed queued for more than 10 minutes';
+  if (step.status === 'running') {
+    why = 'its deadline passed while it was still running';
+  } else if (Number.isFinite(step.deadlineAt)) {
+    why = 'its retry deadline passed before a worker claimed it';
+  }
+  return (
+    `${workerType} step "${title}" is blocked because ${why}. ` +
+    `The watchdog stopped at attempt ${step.attempt} ` +
+    `(budget ${MAX_STEP_ATTEMPTS}) and will not retry it.`
+  );
+}
+
+/**
  * Human-readable Epic comment for a step that exhausted its retries.
+ *
+ * The first line stays `[Conductor watchdog]` so the panel and the tests
+ * can find the note. The reason line is the same sentence stored on
+ * `step.error.message`. The request key does not include this text, so
+ * rewriting the sentence does not enqueue a second comment.
  *
  * @param {import('../store/types.js').Run} run
  * @param {import('../store/types.js').Step} step
  * @param {number} nowMs
+ * @param {string} reason
  * @returns {string}
  */
-function buildFailureComment(run, step, nowMs) {
+function buildFailureComment(run, step, nowMs, reason) {
   return [
     '[Conductor watchdog] Step retry budget exhausted; the run is blocked.',
+    `Reason: ${reason}`,
     `Run: ${run.runId}`,
     `Goal: ${run.goal}`,
     `Step ${step.idx + 1}: ${step.title} (${step.workerType})`,
@@ -352,6 +395,11 @@ export function createWatchdog(dependencies) {
 
   const clock = dependencies.now ?? (() => Date.now());
   assertFunction(clock, 'now');
+  // Draw 0 unless the caller passes a function. The simulator relies on
+  // that: a random deadline would change `deadlineAt` and the KVS size of
+  // the step row. Production `watchdogHandler` passes `Math.random`.
+  const random = dependencies.random ?? (() => 0);
+  assertFunction(random, 'random');
   const env = dependencies.env ?? process.env;
   const logger = dependencies.logger ?? console;
   const concurrency = dependencies.concurrency ?? DEFAULT_CONCURRENCY;
@@ -407,7 +455,14 @@ export function createWatchdog(dependencies) {
    */
   async function retryStep(step, nowMs) {
     const nextAttempt = step.attempt + 1;
-    const deadlineAt = nowMs + RETRY_DEADLINE_MS;
+    // First retry of every current worker type is 12 minutes when the draw
+    // is 0, matching the claim the worker just missed. The next retry
+    // doubles that window. See `watchdogRetryDelayMs`.
+    const deadlineAt = nowMs + watchdogRetryDelayMs({
+      workerType: step.workerType,
+      nextAttempt,
+      random,
+    });
     // WP3's step worker only claims a `queued` step. Leaving the row
     // `running` would make the retry event look like an at-least-once
     // duplicate of the attempt that just hung, so re-queue it explicitly.
@@ -533,9 +588,10 @@ export function createWatchdog(dependencies) {
    *
    * @param {import('../store/types.js').Step} step
    * @param {number} nowMs
+   * @param {string} reason Human-readable blocked reason.
    * @returns {Promise<object>} Outcome for the pass summary.
    */
-  async function failStep(step, nowMs) {
+  async function failStep(step, nowMs, reason) {
     /** @type {WatchdogError[]} */
     const errors = [];
     /** @type {string|null} */
@@ -561,7 +617,7 @@ export function createWatchdog(dependencies) {
           kind: 'comment',
           payload: {
             issueKey: run.epicKey,
-            bodyText: buildFailureComment(run, step, nowMs),
+            bodyText: buildFailureComment(run, step, nowMs, reason),
           },
           discriminator: 'watchdog-blocked',
         });
@@ -599,9 +655,7 @@ export function createWatchdog(dependencies) {
     const failure = {
       name: 'WatchdogAttemptsExhaustedError',
       code: 'WATCHDOG_ATTEMPTS_EXHAUSTED',
-      message:
-        `Watchdog stopped retrying this step at attempt ${step.attempt}; ` +
-        `the retry budget is ${MAX_STEP_ATTEMPTS}.`,
+      message: reason,
       attempts: step.attempt,
       failedAt: nowMs,
     };
@@ -652,6 +706,7 @@ export function createWatchdog(dependencies) {
       runId: step.runId,
       attempt: step.attempt,
       requestKey,
+      reason,
       errors,
     };
   }
@@ -715,7 +770,7 @@ export function createWatchdog(dependencies) {
       };
     }
     if (step.attempt >= MAX_STEP_ATTEMPTS) {
-      return failStep(step, nowMs);
+      return failStep(step, nowMs, watchdogBlockedReason(step));
     }
     return retryStep(step, nowMs);
   }
@@ -884,6 +939,7 @@ export function createWatchdog(dependencies) {
           runId: outcome.runId,
           attempt: outcome.attempt,
           requestKey: outcome.requestKey,
+          reason: outcome.reason,
         });
       } else if (outcome.status === 'skipped') {
         summary.skippedSteps.push({
