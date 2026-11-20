@@ -4,16 +4,15 @@
  * watchdog, WP6 memory.
  *
  * WP5 (Rovo action handlers), WP8 (the issue panel) and WP9 (manifest, CI,
- * package.json) are intentionally not imported. Where a scenario needs
- * `planSplit` or `dispatchRun`, the test is skipped with a TODO instead of
- * reimplementing those handlers here.
+ * package.json) are intentionally not imported. Dispatch dedupe is
+ * `startRun` on a run that has left planning, which is what scenario 03
+ * checks. `planSplit` is not reimplemented here.
  *
  * The Forge boundaries are fakes (`@forge/kvs`, `@forge/events`, Jira REST).
  * Nothing in this file deploys or calls a live site.
  */
 
 import assert from 'node:assert/strict';
-import test from 'node:test';
 
 import { effectApplierHandler } from '../../src/effects/index.js';
 import { recall, record, writeBack } from '../../src/memory/index.js';
@@ -30,7 +29,6 @@ import {
   loadSeed,
   MEMORY_COMMENT_HEADER,
   PROMPT_INJECTION,
-  RETRY_DEADLINE_MS,
   savePlan,
   STEP_DEADLINE_MS,
   testSerial,
@@ -47,19 +45,111 @@ function titlesOf(steps) {
   return steps.map((step) => step.title);
 }
 
-test(
-  'scenario 03: a second enqueueEffect still pushes the same requestKey',
-  {
-    skip:
-      'TODO: scenario 03 says a duplicate enqueueEffect still pushes ' +
-      '{body:{requestKey}} onto effect-queue. WP2 enqueueEffect pushes only ' +
-      'when putEffectIfAbsent creates the row (src/effects/index.js), and its ' +
-      'unit test locks a single queue message. One Jira mutation either way; ' +
-      'at-least-once replay of a message that was pushed is covered below. ' +
-      'Not changed here: reversing it would contradict that module\'s tests.',
-  },
-  () => {},
-);
+testSerial('scenario 03: a duplicate enqueue does not push, and a redelivery does not write again', async () => {
+  const world = await createWorld();
+  try {
+    const { run, steps } = await savePlan(world, {
+      goal: 'Ship payment refunds',
+      steps: [
+        {
+          title: 'Draft the refund API',
+          workerType: 'draft-spec',
+          input: 'The idempotency key is the payment id.',
+        },
+      ],
+    });
+    const createInput = {
+      runId: run.runId,
+      stepId: steps[0].stepId,
+      kind: 'createIssue',
+      payload: {
+        projectKey: 'PAY',
+        parentKey: DEMO_KEYS.refundsEpic,
+        summary: 'Draft the refund API',
+        description: 'Created once.',
+        issueType: 'Sub-task',
+      },
+      discriminator: 'child-issue',
+    };
+
+    // The written scenario used to say the second enqueue still pushes
+    // {body:{requestKey}}. The effects module pushes only when the row is
+    // created. At-least-once is a second delivery of a message that was
+    // pushed, which the applier drops once the row is applied.
+    const created = await world.dependencies.enqueueEffect(createInput);
+    assert.equal(created.created, true);
+    assert.equal(world.bus.size('effect-queue'), 1);
+    const duplicateEnqueue = await world.dependencies.enqueueEffect(createInput);
+    assert.equal(duplicateEnqueue.created, false);
+    assert.equal(duplicateEnqueue.requestKey, created.requestKey);
+    assert.equal(world.bus.size('effect-queue'), 1);
+
+    const createMessage = world.bus.snapshot('effect-queue')[0];
+    const applied = await effectApplierHandler(createMessage);
+    const redelivered = await effectApplierHandler(createMessage);
+    assert.equal(applied.status, 'applied');
+    assert.equal(redelivered.status, 'applied');
+    assert.equal(applied.tries, 1);
+    assert.equal(redelivered.tries, 1);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+    const issueKey = world.jira.mutationsOf('createIssue')[0].issueKey;
+    const storedCreate = await world.store.getEffect(created.requestKey);
+    assert.equal(storedCreate.status, 'applied');
+    assert.equal(storedCreate.result.issueKey, issueKey);
+    let step = await world.store.getStep(steps[0].stepId);
+    assert.equal(step.childIssueKey, issueKey);
+    await world.drainEffects();
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+    assert.equal((await world.store.getEffect(created.requestKey)).tries, 1);
+
+    const commentInput = {
+      runId: run.runId,
+      stepId: steps[0].stepId,
+      kind: 'comment',
+      payload: { issueKey, bodyText: 'One comment, even if the effect is pushed twice.' },
+      discriminator: 'draft-spec-comment',
+    };
+    const comment = await world.dependencies.enqueueEffect(commentInput);
+    const commentAgain = await world.dependencies.enqueueEffect(commentInput);
+    assert.equal(comment.created, true);
+    assert.equal(commentAgain.created, false);
+    assert.equal(world.bus.size('effect-queue'), 1);
+    const commentMessage = world.bus.snapshot('effect-queue')[0];
+    await effectApplierHandler(commentMessage);
+    await effectApplierHandler(commentMessage);
+    await world.drainEffects();
+    const comments = world.jira.mutationsOf('comment').filter((row) => row.issueKey === issueKey);
+    assert.equal(comments.length, 1);
+    const storedComment = await world.store.getEffect(comment.requestKey);
+    assert.equal(storedComment.status, 'applied');
+    assert.equal(storedComment.tries, 1);
+    assert.equal(storedComment.result.commentId, comments[0].commentId);
+
+    // An older step event must not report the step or mint another child.
+    await world.store.updateStep(steps[0].stepId, { attempt: 1 });
+    const stale = await stepWorkerHandler(
+      { body: { runId: run.runId, stepId: steps[0].stepId, attempt: 0 } },
+      world.dependencies,
+    );
+    assert.equal(stale.status, 'stale');
+    step = await world.store.getStep(steps[0].stepId);
+    assert.equal(step.attempt, 1);
+    assert.equal(step.childIssueKey, issueKey);
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+
+    // Dispatch dedupe is startRun refusing a run that has left planning.
+    // idem:dispatch:<epicKey>:<hash(goal)> is not written.
+    const firstStart = await startRun(run.runId, world.dependencies);
+    assert.equal(firstStart.status, 'running');
+    const secondStart = await startRun(run.runId, world.dependencies);
+    assert.equal(secondStart.runId, run.runId);
+    assert.equal(secondStart.status, 'running');
+    assert.equal(world.jira.mutationsOf('createIssue').length, 1);
+    assert.equal((await world.store.listSteps(run.runId)).length, 1);
+  } finally {
+    await world.close();
+  }
+});
 
 testSerial('happy path: a seeded plan drains to done with one child issue per step', async () => {
   const world = await createWorld();
@@ -125,7 +215,7 @@ testSerial('happy path: a seeded plan drains to done with one child issue per st
     }
 
     // A second startRun is a no-op once the run has left planning. This is
-    // the state-machine half of scenario 03. The idem:dispatch KVS key is WP5.
+    // the state-machine half of scenario 03. idem:dispatch is not a KVS key.
     await dispatchAndDrain(world, run.runId);
     assert.equal(world.jira.mutationsOf('createIssue').length, issueCount);
     assert.equal((await world.store.listSteps(run.runId)).length, planned.length + 1);
@@ -402,9 +492,11 @@ testSerial('repeated stuck attempts end in one blocked run and one watchdog comm
       }
       assert.equal(summary.retriedSteps.length, 1);
       seen.push(summary.retriedSteps[0].attempt);
-      // The retry wrote a fresh 12-minute deadline. It is not stuck again
-      // until that deadline passes, even though createdAt is older than 10 min.
-      world.clock.advance(RETRY_DEADLINE_MS + 1);
+      // The retry wrote a fresh deadline: 12 minutes, then 24, then 48,
+      // with no jitter in this harness. Wait until that deadline, not a
+      // fixed 12 minutes, or the second retry still looks healthy.
+      const retried = await world.store.getStep(steps[0].stepId);
+      world.clock.advance(retried.deadlineAt - world.clock.now + 1);
     }
     // attempt 0, 1, and 2 are retried (the pushed attempts are 1, 2, 3).
     // The next pass sees attempt >= 3 and blocks the run.

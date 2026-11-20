@@ -224,7 +224,7 @@ These are code enums. The manifest test does not list them. The same test file s
 
 **Event kinds.** `plan.created`, `step.queued`, `step.started`, `step.succeeded`, `step.failed`, `step.retried`, `watchdog.self-heal`, `effect.written`, `memory.written`, `replan`, `run.forked`, `wave_started`, `lead_decision`, `digest_written`. `replan` is the stall note the watchdog appends when `stallCount` reaches 2. It is not the budget merge.
 
-**Workers.** `research`, `draft-spec`, `check-deps`, `summarize`, `approval`. The first four run on `step-queue`. `approval` is registered so a plan may name it. `startRun` creates its child and leaves the step `waiting`. It does not push `step-queue`. A step deadline is 12 minutes. Attempt 3 fails the step, blocks the run, and posts one deduped Epic comment (`watchdog-blocked`). `CONDUCTOR_DEMO_STUCK_STEP` can hang one step once.
+**Workers.** `research`, `draft-spec`, `check-deps`, `summarize`, `approval`. The first four run on `step-queue`. `approval` is registered so a plan may name it. `startRun` creates its child and leaves the step `waiting`. It does not push `step-queue`. A step claim is 12 minutes for every worker type. The watchdog's first retry uses that same window. Later retries double it, capped at 48 minutes, and a production pass may shorten the window by up to 10 percent. Attempt 3 fails the step, blocks the run, and posts one deduped Epic comment (`watchdog-blocked`) whose `Reason:` line names why. `CONDUCTOR_DEMO_STUCK_STEP` can hang one step once.
 
 **Skill packs** in `skills/` and in `src/skills/packs.generated.js`: `research`, `draft-spec`, `check-deps`, `summarize` (`procedure: builtin`), `risk-review`, `test-plan` (`procedure: checklist`). On Forge, `skills/` is not in the bundle. The loader uses the generated packs when the directory is missing. A new file is not visible there until `scripts/gen-skill-packs.mjs` is run, and a new pack is not part of M3 or M4.
 
@@ -256,7 +256,7 @@ These are not on the M3–M6 calendar. They also need a manifest or a behaviour 
 - **Deleting an issue**, and the scope that would allow it. Undo closes and labels.
 - **`setFields` and `restoreFields`.** The blast card can name them. `EFFECT_KINDS` does not include them, and the applier does not run them.
 - **Event kinds `blast.previewed` and `run.undone`.** `docs/blast-radius.md` still describes them. `EVENT_KINDS` does not, and nothing appends them. `journalDetail` is unused by the recorder. The 2026-11-25 DESIGN.md edit says so, and does not add the kinds.
-- **Per-workerType deadlines, and watchdog backoff with jitter** (optimisation item 3). The deadline stays 12 minutes for every worker. Effect backoff stays the steps above.
+- **Shorter per-workerType claim deadlines** (the rest of optimisation item 3). The claim is still 12 minutes for every worker, and every retry base is that same window. Later retries already double, with jitter that only shortens. Effect backoff stays 5/10/20/40 seconds with no jitter. A different base per type would be a new SLO and would move the first retry the chaos scenario waits out.
 - **Panel poll backoff and a hover reason** (optimisation item 1). The 2026-11-28 copy for an empty Epic, a blocked step, awaiting-review, and the budget badge landed in PR #67. The poll backoff did not.
 - **A run-level token cap.** `usedTokens` is recorded. The limit that exists is per-call `max_completion_tokens`.
 - **`rovo:agentConnector`.** Not in the manifest.

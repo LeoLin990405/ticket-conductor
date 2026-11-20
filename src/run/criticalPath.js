@@ -175,8 +175,9 @@ export function plannedDurationMs(step) {
  * `done` and `summarize` are zero, so they fall out of the reported path.
  * A running step that already has `deadlineAt` counts only the time left
  * on that clock, unless the planner set a specific duration (that estimate
- * stands, because the watchdog deadline is always 12 minutes and does not
- * know about the estimate).
+ * stands). The worker's claim is still 12 minutes. A later watchdog retry
+ * may wait longer; once the deadline has already passed this function
+ * still counts one claim window, so the ETA does not read the backoff.
  *
  * @param {object|null|undefined} step
  * @param {number} now

@@ -173,6 +173,9 @@ export async function createWorld(options = {}) {
     now: () => clock.now,
     logger: silentLogger,
     env: process.env,
+    // Same draw the simulator uses. The repeated-stuck test waits out the
+    // deadline the retry stored, which doubles after the first window.
+    random: () => 0,
   });
 
   const memoryDeps = {

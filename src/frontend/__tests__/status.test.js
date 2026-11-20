@@ -139,6 +139,43 @@ test('blocked copy names a schema repair failure and a refused tool call', () =>
   assert.match(failed.body, /no retries left/);
   assert.match(failed.body, /Retry step/);
 
+  const watchdog = blockedRunCopy({
+    run: { status: 'blocked' },
+    steps: [{
+      idx: 0,
+      title: 'Research refunds',
+      status: 'failed',
+      error: {
+        code: 'WATCHDOG_ATTEMPTS_EXHAUSTED',
+        message: 'research step "Research refunds" is blocked because its deadline passed while it was still running.',
+      },
+    }],
+  });
+  assert.match(watchdog.body, /deadline budget was used up/);
+  assert.match(watchdog.body, /Retry step/);
+
+  const jira = blockedRunCopy({
+    run: { status: 'blocked' },
+    steps: [{
+      idx: 2,
+      title: 'Draft the spec',
+      status: 'blocked',
+      error: { code: 'EFFECT_APPLY_FAILED', message: 'Jira POST /issue returned status 500' },
+    }],
+  });
+  assert.match(jira.body, /Jira write for this step failed/);
+
+  const unknown = blockedRunCopy({
+    run: { status: 'blocked' },
+    steps: [{
+      idx: 0,
+      title: 'Delegate',
+      status: 'failed',
+      error: { code: 'UNKNOWN_WORKER_TYPE', message: 'Unknown workerType "delegate-agent"' },
+    }],
+  });
+  assert.match(unknown.body, /worker the app does not run/);
+
   assert.equal(blockedRunCopy({ run: { status: 'running' }, steps: [] }), null);
 });
 

@@ -261,6 +261,9 @@ export async function createWorld(options = {}) {
     now: () => clock.now,
     logger: silentLogger,
     env,
+    // Draw 0. A random deadline would change the step row and the KVS
+    // totals these scenarios lock. Production passes Math.random.
+    random: () => 0,
   });
 
   const previousFetch = globalThis.fetch;

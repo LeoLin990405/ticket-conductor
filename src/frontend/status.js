@@ -235,9 +235,11 @@ function refusedToolName(message) {
 }
 
 /**
- * One short reason for a stopped step. Schema repair and a refused tool
- * are the two cases a person can act on without reading the worker log.
- * Anything else still names the step and points at Retry.
+ * One short reason for a stopped step. Schema repair, a refused tool, a
+ * blown tool budget, a watchdog deadline, a failed Jira write, and an
+ * unknown worker type each have their own sentence. Anything else still
+ * names the step and points at Retry. The long watchdog sentence stays on
+ * the Epic comment and on `step.error.message`.
  *
  * @param {Record<string, unknown>} step
  * @returns {string}
@@ -259,6 +261,15 @@ function blockedReason(step) {
   }
   if (error.code === 'BUDGET_EXCEEDED') {
     return 'It used every tool call this step allows.';
+  }
+  if (error.code === 'WATCHDOG_ATTEMPTS_EXHAUSTED') {
+    return 'The watchdog retried it until the deadline budget was used up.';
+  }
+  if (error.code === 'EFFECT_APPLY_FAILED') {
+    return 'A Jira write for this step failed.';
+  }
+  if (error.code === 'UNKNOWN_WORKER_TYPE') {
+    return 'This step names a worker the app does not run.';
   }
   if (step.status === 'failed') {
     return 'It has no retries left.';

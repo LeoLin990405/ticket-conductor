@@ -39,7 +39,16 @@ export {
   createStoreEffectEnqueuer,
   createWatchdog,
   effectRequestKeyFor,
+  watchdogBlockedReason,
 } from './watchdog.js';
+export {
+  DEFAULT_WORKER_RETRY_BASE_MS,
+  MAX_WATCHDOG_RETRY_MS,
+  WATCHDOG_JITTER_RATIO,
+  WORKER_RETRY_BASE_MS,
+  watchdogRetryDelayMs,
+  workerRetryBaseMs,
+} from './timeouts.js';
 
 /**
  * Build a scheduled-trigger handler around explicit dependencies. WP9 uses the
@@ -60,8 +69,10 @@ export function createWatchdogHandler(dependencies) {
  *
  * The pass is idempotent enough for at-least-once scheduling:
  * - completed steps are skipped by a fresh `getStep` check;
- * - a retry sets a new 12-minute deadline before pushing, so an overlapping
- *   pass does not advance the same attempt;
+ * - a retry sets a new deadline before pushing (12 minutes on the first
+ *   retry, then double, capped at 48, shortened by up to 10 percent when
+ *   `random` is `Math.random`), so an overlapping pass does not advance
+ *   the same attempt;
  * - the Epic failure comment is keyed by
  *   `sha256(runId|stepId|comment|watchdog-blocked)` and deduped by WP1/WP2.
  *
@@ -87,6 +98,10 @@ export async function watchdogHandler(event, context) {
     store,
     pushStep: createForgeQueuePusher(STEP_QUEUE_NAME),
     pushEffect: createForgeQueuePusher(EFFECT_QUEUE_NAME),
+    // Shorten the retry window by up to 10 percent so many stuck steps do
+    // not become due on the same scheduled tick. The delay is never longer
+    // than the backoff. Tests omit this and draw 0.
+    random: Math.random,
   });
   return watchdog.run();
 }
