@@ -24,6 +24,14 @@ import { normalizeText } from './scoring.js';
 export const LESSON_PREFIX = '[Conductor lesson]';
 
 /**
+ * Prefix on a saved playbook (novelty #9). The row is still a `memory`
+ * fact. The DAG JSON comes after this marker, the same way a lesson keeps
+ * its envelope after `[Conductor lesson]`. This is not the supervisor
+ * skill `conductor-playbook`.
+ */
+export const PLAYBOOK_PREFIX = '[Conductor playbook]';
+
+/**
  * Prefix on the note that records which memories a plan actually used.
  * Recall hides these so a citation cannot be recalled as a new lesson.
  */
@@ -166,13 +174,25 @@ export function isAppliedNote(memory) {
 }
 
 /**
- * Notes about a plan must not be recalled as if they were new lessons.
+ * A saved DAG. Recall and the lesson injector skip these so the JSON is
+ * not pasted into the next plan as if it were a fact about the Epic.
+ *
+ * @param {object|null|undefined} memory
+ * @returns {boolean}
+ */
+export function isPlaybookNote(memory) {
+  return typeof memory?.text === 'string' && memory.text.includes(PLAYBOOK_PREFIX);
+}
+
+/**
+ * Notes about a plan, and saved playbooks, must not be recalled as if they
+ * were new lessons or ordinary facts.
  *
  * @param {object|null|undefined} memory
  * @returns {boolean}
  */
 export function isHiddenFromRecall(memory) {
-  return isAppliedNote(memory);
+  return isAppliedNote(memory) || isPlaybookNote(memory);
 }
 
 /**

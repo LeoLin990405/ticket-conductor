@@ -33,6 +33,8 @@ import { effectApplierHandler, enqueueCompensations } from '../../src/effects/in
 import { requestKeyFor } from '../../src/effects/requestKey.js';
 import { chaosSummary, effectMetricsSummary, hasChaosActivity, hasEffectMetrics } from '../../src/frontend/status.js';
 import { acceptLesson, addLesson, listLessons } from '../../src/memory/index.js';
+import { buildPlaybookText, parsePlaybook } from '../../src/memory/playbook.js';
+import { SkillContractError } from '../../src/skills/errors.js';
 import { DIGEST_BYTE_BUDGET } from '../../src/run/digest.js';
 import {
   RUN_MAX_MODEL_CALLS,
@@ -3182,6 +3184,354 @@ testSerial('two comments for one child are one Jira write and undo removes that 
     assert.equal(world.llm.calls.length, 0);
     assert.deepEqual(world.fetches, []);
     assertWithinBudget(world.sdk, 'comment-batching');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('a finished run is reused by name and a bad template falls back', async () => {
+  // Novelty #9. The first run is named `billing-close` and finishes. The
+  // DAG is stored as a memory fact. A later plan-split that sends a
+  // different shape gets the saved workers and edges, with new ids, and
+  // does not write Jira or a second playbook. A blocked step, a failed
+  // step, and an awaiting-review pause do not save. A second success with
+  // the same name supersedes. A missing, expired, or corrupt template
+  // keeps the caller's steps.
+  const world = await createWorld();
+  try {
+    const epicKey = DEMO_KEYS.refundsEpic;
+    const projectKey = DEMO_KEYS.projectKey;
+    const goal = 'Ship the billing close playbook';
+    registerWorkerType('playbook-research', async () => ({
+      output: { summary: 'covered' },
+      effects: [],
+    }));
+    registerWorkerType('playbook-draft', async () => ({
+      output: { summary: 'covered' },
+      effects: [],
+    }));
+    registerWorkerType('playbook-fail', async () => {
+      throw new Error('playbook worker failed');
+    });
+    registerWorkerType('playbook-block', async () => {
+      throw new SkillContractError('playbook worker blocked', { code: 'PLAYBOOK_BLOCKED' });
+    });
+    registerWorkerType('playbook-ask', async () => ({
+      output: { askHuman: true, summary: 'needs a decision' },
+      effects: [],
+    }));
+
+    const savedShape = [
+      {
+        title: 'Research the saved shape',
+        workerType: 'playbook-research',
+        input: { text: 'refunds', apiKey: 'sk-simulation-secret', childIssueKey: 'PAY-3' },
+        dependsOn: [],
+      },
+      {
+        title: 'Draft the saved shape',
+        workerType: 'playbook-draft',
+        input: 'spec',
+        dependsOn: [0],
+      },
+    ];
+
+    /**
+     * @param {string} [name]
+     * @returns {Promise<object[]>}
+     */
+    async function liveNamed(name) {
+      const rows = await world.store.listMemoriesByProject(projectKey, { fresh: true });
+      return rows.filter((memory) => {
+        const body = parsePlaybook(memory);
+        return body && !memory.supersededBy && (!name || body.name === name);
+      });
+    }
+
+    const missing = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal: 'Nothing saved under this name',
+      playbook: 'does-not-exist',
+      steps: [
+        { title: 'Caller step', workerType: 'playbook-research', input: 'kept', dependsOn: [] },
+      ],
+    });
+    assert.equal(missing.ok, true, missing.error);
+    assert.equal(missing.playbook.applied, false);
+    assert.equal(missing.playbook.reason, 'miss');
+    assert.equal(missing.steps.length, 1);
+    assert.equal(missing.steps[0].title, 'Caller step');
+    assert.equal(world.jira.mutations.length, 0, 'a miss must not write Jira');
+
+    await world.store.addMemory({
+      projectKey,
+      scope: 'project',
+      memType: 'fact',
+      text: 'Playbook billing-corrupt\n[Conductor playbook] {',
+      sourceIssue: epicKey,
+      validUntil: 0,
+    });
+    const corrupt = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal: 'Keep the caller plan',
+      playbook: 'billing-corrupt',
+      steps: [
+        { title: 'Caller step', workerType: 'playbook-research', input: 'kept', dependsOn: [] },
+      ],
+    });
+    assert.equal(corrupt.ok, true, corrupt.error);
+    assert.equal(corrupt.playbook.reason, 'invalid');
+    assert.equal(corrupt.playbook.applied, false);
+    assert.equal(corrupt.steps.length, 1);
+    assert.equal(corrupt.steps[0].title, 'Caller step');
+    assert.equal(corrupt.steps[0].workerType, 'playbook-research');
+
+    await world.store.addMemory({
+      projectKey,
+      scope: 'project',
+      memType: 'fact',
+      text: buildPlaybookText('billing-expired', {
+        v: 1,
+        name: 'billing-expired',
+        goal: 'Expired goal',
+        steps: [{ title: 'Old shape', workerType: 'playbook-draft', dependsOn: [] }],
+      }),
+      sourceIssue: epicKey,
+      validUntil: world.clock.now - 1,
+    });
+    const expired = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal: 'Expired template',
+      playbook: 'billing-expired',
+      steps: [
+        { title: 'Caller step', workerType: 'playbook-research', input: 'kept', dependsOn: [] },
+      ],
+    });
+    assert.equal(expired.ok, true, expired.error);
+    assert.equal(expired.playbook.reason, 'expired');
+    assert.equal(expired.playbook.applied, false);
+    assert.equal(expired.steps[0].title, 'Caller step');
+    assert.equal(expired.steps[0].workerType, 'playbook-research');
+
+    const planned = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal,
+      playbook: 'billing-close',
+      steps: savedShape,
+    });
+    assert.equal(planned.ok, true, planned.error);
+    assert.equal(planned.playbook.applied, false);
+    assert.equal(planned.playbook.reason, 'miss');
+    assert.equal(planned.steps.length, 2);
+    assert.deepEqual(planned.steps[1].dependsOn, [0]);
+    assert.equal(planned.budgetReplan.applied, false);
+    assert.equal(planned.budgetReplan.reason, 'within-budget');
+    assert.equal(world.jira.mutations.length, 0, 'planning the first DAG wrote to Jira');
+    const storedGoal = await world.store.getRun(planned.runId);
+    assert.match(storedGoal.goal, /\[Conductor playbook name\] billing-close/);
+
+    const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
+    assert.equal(dispatched.ok, true, dispatched.error);
+    await world.drain();
+    const finished = await world.store.getRun(planned.runId);
+    assert.equal(finished.status, 'done');
+    const finishedSteps = await world.store.listSteps(planned.runId);
+    const childKeys = finishedSteps.map((step) => step.childIssueKey).filter(Boolean);
+    assert.ok(childKeys.length >= 2);
+    const [saved] = await liveNamed('billing-close');
+    assert.ok(saved, 'a done run with a name stores one playbook');
+    assert.equal(saved.memType, 'fact');
+    const body = parsePlaybook(saved);
+    assert.equal(body.name, 'billing-close');
+    assert.equal(body.goal, goal);
+    assert.deepEqual(body.steps.map((step) => step.workerType), ['playbook-research', 'playbook-draft']);
+    assert.deepEqual(body.steps[1].dependsOn, [0]);
+    assert.equal(body.steps.some((step) => step.workerType === 'summarize'), false);
+    for (const key of childKeys) {
+      assert.equal(saved.text.includes(key), false, `template stored child key ${key}`);
+    }
+    for (const step of finishedSteps) {
+      assert.equal(saved.text.includes(step.stepId), false);
+    }
+    assert.equal(saved.text.includes('sk-simulation-secret'), false);
+    assert.equal(saved.text.includes('PAY-3'), false);
+    assert.equal((await liveNamed('billing-close')).length, 1);
+
+    const writesBeforeReuse = world.jira.mutations.length;
+    const effectsBeforeReuse = world.bus.ready('effect-queue');
+    const reused = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal: 'Invent a different billing plan',
+      playbook: 'billing-close',
+      steps: [
+        { title: 'Invented one step', workerType: 'playbook-research', input: 'other', dependsOn: [] },
+      ],
+    });
+    assert.equal(reused.ok, true, reused.error);
+    assert.equal(reused.playbook.applied, true);
+    assert.equal(reused.playbook.reason, 'reused');
+    assert.equal(reused.playbook.name, 'billing-close');
+    assert.equal(reused.runId === planned.runId, false);
+    assert.deepEqual(
+      reused.steps.map((step) => ({
+        title: step.title,
+        workerType: step.workerType,
+        dependsOn: step.dependsOn,
+      })),
+      savedShape.map((step) => ({
+        title: step.title,
+        workerType: step.workerType,
+        dependsOn: step.dependsOn,
+      })),
+    );
+    const firstIds = new Set(planned.steps.map((step) => step.stepId));
+    for (const step of reused.steps) {
+      assert.equal(firstIds.has(step.stepId), false);
+      assert.equal(step.childIssueKey, undefined);
+    }
+    assert.equal(reused.budgetReplan.reason, 'within-budget');
+    assert.equal(world.jira.mutations.length, writesBeforeReuse, 'reuse enqueued a Jira write');
+    assert.equal(world.bus.ready('effect-queue'), effectsBeforeReuse);
+    assert.equal((await liveNamed('billing-close')).length, 1, 'a second plan writes a playbook before the run finishes');
+
+    const byGoal = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal,
+      steps: [
+        { title: 'Invented from the goal', workerType: 'playbook-draft', input: 'other', dependsOn: [] },
+      ],
+    });
+    assert.equal(byGoal.ok, true, byGoal.error);
+    assert.equal(byGoal.playbook.applied, true);
+    assert.equal(byGoal.playbook.name, 'billing-close');
+    assert.equal(byGoal.steps.length, 2);
+    assert.equal(byGoal.steps[0].workerType, 'playbook-research');
+    assert.deepEqual(byGoal.steps[1].dependsOn, [0]);
+    assert.equal((await liveNamed('billing-close')).length, 1);
+
+    // A live row is reused, so the caller cannot sneak a different DAG in
+    // under the same name while that row is still valid. Expire the head.
+    // plan-split then keeps the one-step plan. Finishing that run
+    // supersedes the expired head. The newest success wins.
+    const expiredHead = await world.store.addMemory({
+      projectKey,
+      scope: 'project',
+      memType: 'fact',
+      text: saved.text,
+      sourceIssue: epicKey,
+      runId: saved.runId,
+      validUntil: world.clock.now - 1,
+    });
+    await world.store.supersedeMemory(saved.memId, expiredHead.memId);
+    const whileExpired = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal: 'Replace the billing close playbook',
+      playbook: 'billing-close',
+      steps: [
+        { title: 'Only the new shape', workerType: 'playbook-research', input: 'one', dependsOn: [] },
+      ],
+    });
+    assert.equal(whileExpired.ok, true, whileExpired.error);
+    assert.equal(whileExpired.playbook.applied, false);
+    assert.equal(whileExpired.playbook.reason, 'expired');
+    assert.equal(whileExpired.steps.length, 1);
+    assert.equal(whileExpired.steps[0].title, 'Only the new shape');
+    const replacementRun = await world.invoke('dispatch-run', { runId: whileExpired.runId });
+    assert.equal(replacementRun.ok, true, replacementRun.error);
+    await world.drain();
+    assert.equal((await world.store.getRun(whileExpired.runId)).status, 'done');
+    const heads = await liveNamed('billing-close');
+    assert.equal(heads.length, 1);
+    assert.notEqual(heads[0].memId, saved.memId);
+    assert.notEqual(heads[0].memId, expiredHead.memId);
+    assert.equal(parsePlaybook(heads[0]).steps.length, 1);
+    assert.equal(parsePlaybook(heads[0]).steps[0].title, 'Only the new shape');
+    const allMemories = await world.store.listMemoriesByProject(projectKey, { fresh: true });
+    const original = allMemories.find((memory) => memory.memId === saved.memId);
+    const expiredRow = allMemories.find((memory) => memory.memId === expiredHead.memId);
+    assert.equal(original.supersededBy, expiredHead.memId);
+    assert.equal(expiredRow.supersededBy, heads[0].memId);
+
+    const afterReplace = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal: 'Invent yet another billing plan',
+      playbook: 'billing-close',
+      steps: [
+        { title: 'Should not stick', workerType: 'playbook-draft', input: 'no', dependsOn: [] },
+        { title: 'Also should not stick', workerType: 'playbook-research', input: 'no', dependsOn: [0] },
+      ],
+    });
+    assert.equal(afterReplace.ok, true, afterReplace.error);
+    assert.equal(afterReplace.playbook.applied, true);
+    assert.equal(afterReplace.steps.length, 1);
+    assert.equal(afterReplace.steps[0].title, 'Only the new shape');
+    assert.equal(afterReplace.steps[0].workerType, 'playbook-research');
+    assert.equal((await liveNamed('billing-close')).length, 1, 'planning the replacement does not write a playbook');
+
+    const failed = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal: 'This failure must not become a playbook',
+      playbook: 'billing-failed',
+      steps: [
+        { title: 'Fail the step', workerType: 'playbook-fail', input: 'fail', dependsOn: [] },
+      ],
+    });
+    assert.equal(failed.ok, true, failed.error);
+    assert.equal(failed.playbook.reason, 'miss');
+    await world.invoke('dispatch-run', { runId: failed.runId });
+    await world.drain();
+    const failedSteps = await world.store.listSteps(failed.runId);
+    const failedStep = failedSteps.find((step) => step.workerType === 'playbook-fail');
+    assert.equal(failedStep.status, 'failed');
+    assert.equal((await world.store.getRun(failed.runId)).status, 'blocked');
+    assert.equal((await liveNamed('billing-failed')).length, 0);
+
+    const blocked = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal: 'This block must not become a playbook',
+      playbook: 'billing-blocked',
+      steps: [
+        { title: 'Block the step', workerType: 'playbook-block', input: 'block', dependsOn: [] },
+      ],
+    });
+    assert.equal(blocked.ok, true, blocked.error);
+    await world.invoke('dispatch-run', { runId: blocked.runId });
+    await world.drain();
+    const blockedStep = (await world.store.listSteps(blocked.runId))
+      .find((step) => step.workerType === 'playbook-block');
+    assert.equal(blockedStep.status, 'blocked');
+    assert.equal((await world.store.getRun(blocked.runId)).status, 'blocked');
+    assert.equal((await liveNamed('billing-blocked')).length, 0);
+
+    const paused = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal: 'This pause must not become a playbook',
+      playbook: 'billing-ask',
+      steps: [
+        { title: 'Ask a person', workerType: 'playbook-ask', input: 'ask', dependsOn: [] },
+      ],
+    });
+    assert.equal(paused.ok, true, paused.error);
+    await world.invoke('dispatch-run', { runId: paused.runId });
+    await world.drain();
+    assert.equal((await world.store.getRun(paused.runId)).status, 'awaiting-review');
+    assert.equal((await liveNamed('billing-ask')).length, 0);
+    assert.equal((await liveNamed('billing-close')).length, 1);
+
+    assert.equal(world.llm.calls.length, 0);
+    assert.deepEqual(world.fetches, []);
+    assertWithinBudget(world.sdk, 'playbook-reuse');
   } finally {
     await world.close();
   }

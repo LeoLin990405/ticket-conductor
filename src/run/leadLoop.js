@@ -37,6 +37,7 @@ import { briefForStep } from '../skills/brief.js';
 import { bulletList, doc, heading, paragraph, textNode } from '../worker/adf.js';
 import { fenceUntrusted, clip } from '../worker/guard.js';
 import { completeText } from '../worker/llm.js';
+import { savePlaybookFromRun } from '../memory/playbook.js';
 import { isApprovalGate, gateLeadDrafts } from './approval.js';
 import { commitRunBudget } from './budget.js';
 import { dependenciesSatisfied } from './graph.js';
@@ -703,6 +704,27 @@ async function postWaveReport(dependencies, run, decision, digest, waveSteps) {
  * @param {Array<any>} steps
  * @returns {Promise<any>}
  */
+/**
+ * Save a named playbook once the run is actually `done`. Unnamed runs and
+ * every other status return before a memory read, inside `savePlaybookFromRun`.
+ * A write failure is logged there and does not change the run.
+ *
+ * @param {object} dependencies
+ * @param {any} run
+ * @param {Array<any>} steps
+ * @returns {Promise<void>}
+ */
+async function rememberFinishedPlaybook(dependencies, run, steps) {
+  if (!run || run.status !== 'done') return;
+  await savePlaybookFromRun({
+    store: dependencies.store,
+    run,
+    steps,
+    now: typeof dependencies.now === 'function' ? dependencies.now() : Date.now(),
+    logger: dependencies.logger,
+  });
+}
+
 async function finishRun(dependencies, run, steps) {
   let current = run;
   if (current.status !== 'done') {
@@ -713,6 +735,9 @@ async function finishRun(dependencies, run, steps) {
     );
     current = claimed || (await dependencies.store.getRun(run.runId)) || current;
   }
+  // Before summarize. The template drops that closer, and a second finish
+  // of this same run does not write another row.
+  await rememberFinishedPlaybook(dependencies, current, steps);
   const { ensureSummarizeStep } = await import('./stateMachine.js');
   const latestSteps = await dependencies.store.listSteps(run.runId);
   await ensureSummarizeStep(dependencies, current, latestSteps.length > 0 ? latestSteps : steps);
@@ -948,6 +973,11 @@ export async function maybeReviewWave(dependencies, run, steps) {
     return (await dependencies.store.getRun(run.runId)) || current;
   }
   if (decision.action === 'stop') {
+    // The claim above set `done`. `work` is every non-summarize step.
+    // finishRun is not on this path, so the save lives here. A later
+    // settle that does call finishRun sees the same run id and does not
+    // write a second row.
+    await rememberFinishedPlaybook(dependencies, current, work);
     const { ensureSummarizeStep } = await import('./stateMachine.js');
     const latest = await dependencies.store.listSteps(run.runId);
     await ensureSummarizeStep(dependencies, claimed, latest);

@@ -78,6 +78,8 @@ On run `done`, the summarize worker calls `writeBack`. That stores memory rows a
 
 `planSplit` calls `applyMemoriesToPlan` before it stores steps. Only an accepted lesson with votes at least 1 and keyword overlap changes the plan. Recall returns accepted lessons inside 1536 bytes. The lead loop is specified in [docs/superagent-architecture.md](superagent-architecture.md).
 
+A finished run can also leave a playbook. That is a `memory` fact, not the supervisor skill `conductor-playbook`, and not a Confluence page. `planSplit` reads an explicit slug from `playbook` on the handler payload or from a line `[Conductor playbook name]` in the goal, and stores that line on `run.goal`. `savePlaybookFromRun` runs only when the run status is `done` and that line is present. The text after `[Conductor playbook]` is the step titles, worker types, skills, and `step.dependsOn` edges. Child issue keys, outputs, and effect results are left out. A later `planSplit` calls `selectPlaybook` on the project memories it was already going to load. A hit seeds the plan, then `applyMemoriesToPlan`, `applyBlastGate`, and `applyBudgetReplan` still run. A miss, an expired row, or a template that fails those checks keeps the caller's steps. A second plan that stays in `planning` does not write another fact. The same name on a newer `done` run supersedes the old row. Scenario `playbook-reuse`.
+
 ## 3. Data model
 
 Five entities. Attribute names, types, and indexes are the tables in [docs/freeze.md](freeze.md), and the same block in `manifest.yml` and `src/store/entities.manifest.yml`. This section is the behaviour those attributes carry. It does not add a field.

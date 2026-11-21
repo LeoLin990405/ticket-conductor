@@ -80,6 +80,8 @@ Route steps to people/teams using the Teamwork Graph (who owns this component or
 Turn a finished DAG into a reusable playbook (Confluence page + JSON) that other teams invoke by name.
 *Differentiation:* bridges Jira→Confluence and grows impact. *Effort:* S–M.
 
+*Simulation, 2026-11-21:* the saved DAG is a `memory` fact (`memType` `fact`), not a Confluence page and not a new entity. `search:confluence` stays the only Confluence scope, so a page is not written. `conductor-playbook` is still the supervisor skill with the same seven actions. The name is an explicit slug: `playbook` on the `planSplit` payload, or a line `[Conductor playbook name]` in the goal, which is copied onto `run.goal`. `savePlaybookFromRun` writes only when the run is `done`. Blocked, failed, and awaiting-review runs are not saved. The template keeps titles, worker types, skills, and `dependsOn`, and drops child issue keys, outputs, effect results, the automatic summarize step, and secret-shaped fields. A newer `done` run with the same name supersedes the old row. `selectPlaybook` runs inside `planSplit` on the project memories that call already loads. A hit seeds the plan; `applyMemoriesToPlan`, `applyBlastGate`, and `applyBudgetReplan` still run. A miss, an expired row, or a template that fails those checks keeps the caller's steps and does not dispatch a broken plan. A second `planSplit` that stays in `planning` does not write another fact. Recall hides the row (`isHiddenFromRecall`). Scenario `playbook-reuse`.
+
 ## Recommended order (fits ~7 weeks left)
 
 1. **Flight Recorder + Replay/Fork** (builds on the planned observability timeline; the biggest Innovation lever)
