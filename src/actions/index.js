@@ -45,6 +45,13 @@ import {
   recordPlanCitations,
 } from '../memory/index.js';
 import {
+  applyPlaybookShape,
+  goalWithPlaybookName,
+  requestedPlaybookName,
+  selectPlaybook,
+  stripPlaybookName,
+} from '../memory/playbook.js';
+import {
   publicMemory,
   publicPlanStep,
   publicRun,
@@ -236,24 +243,76 @@ export async function planSplit(payload, context, overrides) {
   });
   const goal = readString(source, 'goal');
   const projectKey = projectKeyFrom({ ...source, epicKey });
-  const parsed = parsePlanSteps(
+  // Validate the caller's steps before any storage read. A cycle or an
+  // unknown worker still throws here and writes nothing, which is what the
+  // dependency-graph scenario locks. A playbook is a seed on top of a plan
+  // that already parsed, not a way around that rejection.
+  const callerSteps = parsePlanSteps(
     source.steps !== undefined ? source.steps : source.stepsJson,
   );
+  const explicitName = requestedPlaybookName(source, goal);
+  const cleanGoal = stripPlaybookName(goal).goal || goal.trim();
+  // The name rides on the goal the run already stores. Unnamed plans keep
+  // the goal string they had, so their run rows do not grow.
+  const storedGoal = explicitName ? goalWithPlaybookName(cleanGoal, explicitName) : cleanGoal;
+  const store = getStore();
+  // Same project list `applyMemoriesToPlan` is about to load. The store
+  // caches it for a minute, so this scan does not add a KVS read on a plan
+  // that was going to recall lessons anyway. Do not pass `fresh`: a fresh
+  // read would bill the query twice.
+  const projectMemories = await store.listMemoriesByProject(projectKey);
+  // Expiry uses the caller's clock when the simulator passed one. The
+  // schedule clock below needs the run, which does not exist yet.
+  const playbookNow = typeof overrides?.now === 'function' ? overrides.now() : Date.now();
+  const selected = selectPlaybook(projectMemories, {
+    name: explicitName,
+    goal: cleanGoal,
+    now: playbookNow,
+  });
+  let parsed = callerSteps;
+  /** @type {{applied: boolean, name: string|null, reason: string}} */
+  let playbookInfo = {
+    applied: false,
+    name: selected.name || explicitName || null,
+    reason: explicitName && selected.reason === 'none' ? 'miss' : selected.reason,
+  };
+  if (selected.hit && selected.envelope) {
+    try {
+      const seeded = parsePlanSteps(selected.envelope.steps);
+      parsed = applyPlaybookShape(seeded, selected.envelope.steps);
+      playbookInfo = {
+        applied: true,
+        name: selected.envelope.name,
+        reason: 'reused',
+      };
+    } catch {
+      // A cycle, an unknown worker, or a step count the parser rejects
+      // must not become the stored plan. The caller's steps already
+      // passed the same checks.
+      parsed = callerSteps;
+      playbookInfo = {
+        applied: false,
+        name: selected.envelope.name,
+        reason: 'invalid',
+      };
+    }
+  }
   // Accepted lessons (and matching memories) change the steps before they
   // are stored. Rejected and proposed lessons are recalled later but do not
   // change the plan. The plan names every id it used. Briefs are built
-  // after that, so they see the real dependsOn indexes.
+  // after that, so they see the real dependsOn indexes. The goal they
+  // match is the human sentence, without the playbook name line.
   const plan = await applyMemoriesToPlan({
     projectKey,
     epicKey,
-    goal,
+    goal: cleanGoal,
     steps: parsed,
     maxSteps: MAX_PLAN_STEPS,
   });
   const run = await createRun({
     epicKey,
     projectKey,
-    goal,
+    goal: storedGoal,
     createdBy: accountId(source, context),
   });
   // Blast-radius insertion happens before `createSteps` because `dependsOn`
@@ -277,15 +336,14 @@ export async function planSplit(payload, context, overrides) {
     readRunBudget(run.budget, run.createdAt),
     now,
   );
-  const drafted = replan.steps.map((step) => prepareStepDraft(step, { goal }));
+  const drafted = replan.steps.map((step) => prepareStepDraft(step, { goal: cleanGoal }));
   const stored = await createSteps(run.runId, drafted);
   const recalledMemories = await recall({
     projectKey,
     epicKey,
-    query: goal,
+    query: cleanGoal,
     k: 5,
   });
-  const store = getStore();
   await recordPlanCitations({ store, run, plan });
   // The preview is the plan's template writes. It runs before the plan-card
   // comment is enqueued, and it does not call Jira. A memory-only plan has
@@ -315,11 +373,16 @@ export async function planSplit(payload, context, overrides) {
     runId: run.runId,
     kind: 'plan.created',
     detail: {
-      goal,
+      goal: cleanGoal,
       epicKey,
       stepCount: stored.length,
       toolName: 'plan-split',
       usedLessons: plan.usedLessons,
+      // Only when a saved DAG replaced the caller's steps. A miss keeps
+      // the detail object the other scenarios already measured.
+      ...(playbookInfo.applied
+        ? { playbook: { name: playbookInfo.name } }
+        : {}),
       // Only when a pair was actually joined. A plan inside the budget
       // keeps the same detail object it had before this slice, so its
       // event bytes (and every other scenario's KVS cap) stay put.
@@ -370,6 +433,9 @@ export async function planSplit(payload, context, overrides) {
       eta: replan.eta,
       budgetOutlook: replan.budgetOutlook,
     },
+    // Ephemeral, like budgetReplan. The template itself stays on the
+    // memory row. `applied: false` means the caller's steps were stored.
+    playbook: playbookInfo,
   };
 }
 

@@ -246,13 +246,14 @@ These are code enums. The manifest test does not list them. The same test file s
 
 **Replay and fork.** `replay-run` is a dry run: `duplicateWrites` 0, no model call, no write. An applied effect, or a journal event with `detail.phase === 'applied'`, is a skip. Lessons are read with `lessonsAt` at `run.createdAt` and at now. `fork-run` reruns the transitive `dependsOn` dependents of step N. An empty `dependsOn` means the step starts with the run.
 
+**Playbooks (novelty #9).** A saved DAG is a `memory` fact (`memType` `fact`), not a new entity and not a Confluence page. The supervisor skill `conductor-playbook` is unchanged: same seven actions. The name is a slug on `run.goal` after `[Conductor playbook name]`. The DAG is JSON after `[Conductor playbook]`. `savePlaybookFromRun` writes only when status is `done`. `selectPlaybook` runs inside `plan-split` on memories that call already loads. No new action, scope, queue, or attribute.
+
 ## What waits until after Codegeist
 
 These are not on the M3–M6 calendar. They also need a manifest or a behaviour change this freeze forbids.
 
 - **Teamwork Graph routing** (novelty #8). New scopes, and a spike that has not been done.
-- **Playbooks learned from a finished run** (novelty #9). `conductor-playbook` is the supervisor skill. It is not a saved DAG.
-- **A `lesson` entity.** Lessons stay on `memory`.
+- **A `lesson` entity.** Lessons stay on `memory`. Playbooks (novelty #9) stay on `memory` too, as facts. They are not waiting on a new entity.
 - **Deleting an issue**, and the scope that would allow it. Undo closes and labels.
 - **`setFields` and `restoreFields`.** The blast card can name them. `EFFECT_KINDS` does not include them, and the applier does not run them.
 - **Event kinds `blast.previewed` and `run.undone`.** `docs/blast-radius.md` still describes them. `EVENT_KINDS` does not, and nothing appends them. `journalDetail` is unused by the recorder. The 2026-11-25 DESIGN.md edit says so, and does not add the kinds.

@@ -99,6 +99,11 @@ export const KVS_BUDGETS = Object.freeze({
   // Measured reads 147835, writes 66225 on 2026-11-10. One child, two
   // comment parts, one POST, then undo. Other scenarios did not move.
   'comment-batching': { reads: 171_000, writes: 77_000 },
+  // Measured reads 401703, writes 211015 on 2026-11-21. One finished
+  // two-step run, a reuse, a goal match, an expired head replaced by a
+  // one-step success, then a failed step, a blocked step, and an
+  // awaiting-review pause. Other scenarios did not move.
+  'playbook-reuse': { reads: 462_000, writes: 243_000 },
 });
 
 /**

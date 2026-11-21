@@ -83,6 +83,8 @@ Confirm: the user agrees to the plan you showed (any yes: "yes", "ok", "go", "sa
 
 `plan-split` returns `{ ok, runId, status, steps, recalledMemories }`. `ok` is true. `status` is `planning`. The new steps are `queued`, `attempt` is `0`, and `createdAt` is set. `deadlineAt` and `childIssueKey` are not set yet. If `recalledMemories` contains a decision you did not mention, mention it in the next reply.
 
+To name the plan so a later run can reuse it, end `goal` with a line `[Conductor playbook name]` and a short slug such as `billing-close`. That is not a new action and it does not write a Confluence page. After the run is `done`, a later `plan-split` with that slug or the same goal can start from the saved titles, worker types, and `dependsOn` list. You still send `stepsJson`. If nothing usable is saved, the handler keeps those steps.
+
 `dispatch-run` returns `{ runId, status }`. Status `running` means `startRun` accepted the run. Child issues appear only after the `createIssue` effects apply.
 
 If `plan-split` returns a validation error, show the error, fix the plan, and ask again. Do not dispatch. There is no `runId` in that case, and nothing is on `step-queue`.

@@ -100,6 +100,16 @@ When a lesson was applied, `planSplit` calls `recordPlanCitations` and `publishP
 
 Simulator: `lessons` fails a research step, records one proposed lesson, plans again with no change, then `acceptLesson` makes the next plan start with `check-deps`. The blocked run posts no comment. `approval-lesson` is the person-gate path: research finishes while the draft waits on the lesson's approval step.
 
+## Playbooks
+
+A playbook is the DAG of a run that reached `done`. It is a `memory` fact in `src/memory/playbook.js`, not the `rovo:skill` `conductor-playbook` and not a Confluence page. `MEMORY_TYPES` stays `decision`, `lesson`, `fact`. The name is a slug. `planSplit` reads it from a `playbook` field on the handler payload, or from the line `[Conductor playbook name]` in the goal, and copies that line onto `run.goal`. No manifest input was added.
+
+`savePlaybookFromRun` runs from `maybeReviewWave` when the lead stops, and again when a paused run is marked done. Any status other than `done`, and any goal without the name line, returns before a memory read. The template is titles, worker types, skills, and `step.dependsOn`. The automatic `summarize` step is omitted. Child issue keys, outputs, effect results, and secret-shaped input fields are omitted. A second `done` run with the same name supersedes the old row. Saving the same run twice does not write a second row.
+
+`selectPlaybook` looks at the project memories `planSplit` already loads for `applyMemoriesToPlan`. An explicit name wins. Otherwise one live row whose stored goal is exactly this goal is reused. Two names for one goal are not reused. A miss, an expired validity time, or a template `parsePlanSteps` rejects keeps the caller's steps. The seed still goes through `applyMemoriesToPlan`, `applyBlastGate`, and `applyBudgetReplan`. `isHiddenFromRecall` skips the fact so it is not pasted into a step as a citation and recall does not return the JSON. Plan time does not enqueue a Jira write for the template.
+
+Simulator: `playbook-reuse`.
+
 ## Flight recorder
 
 The log is the `event` entity. `recordEvent` assigns the next `seq`. The key is the run id plus that seq. `replayRun` and `forkRun` are the Rovo actions `replay-run` and `fork-run`. They are not tools on the handoff agent or on MCP.

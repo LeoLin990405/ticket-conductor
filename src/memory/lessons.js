@@ -46,6 +46,7 @@ import {
   defaultConfidence,
   errorMessageOf,
   isAppliedNote,
+  isHiddenFromRecall,
   lessonCitation,
   lessonHow,
   lessonOutcome,
@@ -1256,7 +1257,9 @@ export async function applyMemoriesToPlan(input, deps) {
 
   const rankedMemories = [];
   for (const memory of memories) {
-    if (memory.supersededBy || isAppliedNote(memory) || parseLesson(memory)) {
+    // Playbooks are facts, but their text is a DAG, not a citation. Hiding
+    // them here keeps a reuse from pasting the template into a step input.
+    if (memory.supersededBy || isHiddenFromRecall(memory) || parseLesson(memory)) {
       continue;
     }
     if (!memory.scope) {
@@ -1442,7 +1445,7 @@ function finishRunMemory(run, memories, lessons, appliedMemories) {
   const visible = memories.filter((memory) => (
     memory.projectKey === run.projectKey &&
     (memory.runId === run.runId || memory.sourceIssue === run.epicKey) &&
-    !isAppliedNote(memory) &&
+    !isHiddenFromRecall(memory) &&
     !parseLesson(memory)
   ));
   const planLines = appliedMemories
