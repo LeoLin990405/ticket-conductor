@@ -6,9 +6,14 @@
  * step, the lesson operations on the Lessons tab, and Replay / Fork on the
  * Run tab. Replay is read-only. Fork creates a new run and does not rewrite
  * the copied prefix.
+ *
+ * Polling uses the same `getRunsForIssue` and `getRun` invokes. The wait
+ * comes from `nextPollDelayMs` and is rescheduled after every load, so a
+ * run that becomes active later starts polling and a finished run stops.
+ * Nothing is written back from the poll.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
   Button,
   ButtonGroup,
@@ -28,11 +33,13 @@ import ForgeReconciler, {
   Tabs,
   Text,
   Textfield,
+  Tooltip,
 } from '@forge/react';
 import { invoke, router, view } from '@forge/bridge';
 
 import { scrubTo } from '../recorder/timeline.js';
 import { dependencyIndent, layoutDependencyGraph } from './graph.js';
+import { initialPollState, nextPollDelayMs, pollSnapshot, reducePollState } from './poll.js';
 import {
   awaitingReviewCopy,
   blockedRunCopy,
@@ -44,8 +51,9 @@ import {
   eventAppearance,
   hasChaosActivity,
   hasEffectMetrics,
-  isRunning,
-  lozengeAppearance,
+  runWhy,
+  statusLozenge,
+  stepWhy,
   subAgentLines,
 } from './status.js';
 
@@ -57,10 +65,26 @@ function openIssue(issueKey) {
 }
 
 /**
- * @param {{status?: string}} props
+ * One status, one lozenge. The label is the status name (`Running`,
+ * `Applying`, …) so two states that share a UI Kit colour still read
+ * differently. `why` is the short reason from `stepWhy` or `runWhy`.
+ * `@forge/react` exports `Tooltip` (`content` is the hover string, one
+ * child). The banner already shows the same sentences when the run is
+ * blocked, waiting on a gate, or paused for the lead, so the hover is the
+ * per-row form, not the only copy. An empty reason is not wrapped: Tooltip
+ * requires content.
+ *
+ * @param {{status?: string, why?: string}} props
  */
-function StatusLozenge({ status }) {
-  return <Lozenge appearance={lozengeAppearance(status)}>{status || 'unknown'}</Lozenge>;
+function StatusLozenge({ status, why }) {
+  const view = statusLozenge(status);
+  const lozenge = <Lozenge appearance={view.appearance}>{view.label}</Lozenge>;
+  if (!why) return lozenge;
+  return (
+    <Tooltip content={why} position="top">
+      {lozenge}
+    </Tooltip>
+  );
 }
 
 /**
@@ -328,7 +352,7 @@ function StepTable({ run, onRetry, retrying }) {
       { key: 'idx', content: <Text>{step.idx}</Text> },
       { key: 'title', content: <Text>{step.title}</Text> },
       { key: 'type', content: <Text>{step.workerType}</Text> },
-      { key: 'status', content: <StatusLozenge status={step.status} /> },
+      { key: 'status', content: <StatusLozenge status={step.status} why={stepWhy(step)} /> },
       { key: 'attempt', content: <Text>{step.attempt}</Text> },
       {
         key: 'issue',
@@ -382,25 +406,32 @@ function StepTable({ run, onRetry, retrying }) {
  * @param {{steps?: Array<object>}} props
  */
 function DependencyGraph({ steps }) {
-  const nodes = layoutDependencyGraph(steps);
-  const hasSummarize = (steps || []).some((step) => step.workerType === 'summarize');
+  const list = Array.isArray(steps) ? steps : [];
+  const nodes = layoutDependencyGraph(list);
+  const hasSummarize = list.some((step) => step.workerType === 'summarize');
   if (nodes.length === 0) {
     return null;
   }
+  // The layout drops error, attempt, and the lesson citation. The why is
+  // computed from the original step so a status change cannot reorder rows.
+  const byKey = new Map(list.map((step) => [step.stepId || String(step.idx), step]));
   return (
     <Stack space="space.100">
       <Heading size="xsmall">Dependency graph</Heading>
-      {nodes.map((node) => (
-        <Inline key={node.stepId || String(node.idx)} space="space.100" alignBlock="center">
-          <Text>{`${dependencyIndent(node.depth)}wave ${node.wave} · ${node.idx}. ${node.title}`}</Text>
-          <StatusLozenge status={node.status} />
-          <Text>
-            {node.dependsOn.length > 0
-              ? `after ${node.dependsOn.join(', ')}`
-              : 'starts with the run'}
-          </Text>
-        </Inline>
-      ))}
+      {nodes.map((node) => {
+        const source = byKey.get(node.stepId || String(node.idx));
+        return (
+          <Inline key={node.stepId || String(node.idx)} space="space.100" alignBlock="center">
+            <Text>{`${dependencyIndent(node.depth)}wave ${node.wave} · ${node.idx}. ${node.title}`}</Text>
+            <StatusLozenge status={node.status} why={stepWhy(source)} />
+            <Text>
+              {node.dependsOn.length > 0
+                ? `after ${node.dependsOn.join(', ')}`
+                : 'starts with the run'}
+            </Text>
+          </Inline>
+        );
+      })}
       {hasSummarize ? <Text>Summarize runs after every planned step.</Text> : null}
     </Stack>
   );
@@ -492,29 +523,82 @@ function App() {
   const [forkInput, setForkInput] = useState('');
   const [forking, setForking] = useState(false);
   const [trace, setTrace] = useState('');
+  // Lazy initial state. `useState` calls this function once; it does not
+  // store the function itself.
+  const [poll, setPoll] = useState(() => initialPollState());
+  // The run the panel is showing. Polls pass it so a list-order change
+  // does not switch Epics out from under the person.
+  const preferRunId = useRef('');
+  // Only the latest load may update the panel. A slow poll must not
+  // overwrite Refresh, and it must not count as another error.
+  const loadSeq = useRef(0);
 
-  const load = useCallback(async (key, preferRunId) => {
-    const listed = await invoke('getRunsForIssue', { issueKey: key });
-    const nextRuns = listed?.runs || [];
-    setRuns(nextRuns);
-    if (nextRuns.length === 0) {
-      setDetail(null);
-      setCursor(0);
-      return null;
+  const load = useCallback(async (key, preferred, meta) => {
+    const seq = loadSeq.current + 1;
+    loadSeq.current = seq;
+    try {
+      const listed = await invoke('getRunsForIssue', { issueKey: key });
+      if (seq !== loadSeq.current) {
+        return null;
+      }
+      const nextRuns = listed?.runs || [];
+      setRuns(nextRuns);
+      if (nextRuns.length === 0) {
+        setDetail(null);
+        setCursor(0);
+        // A poll that recovers clears the warning. Refresh, Retry, and
+        // lesson updates set or keep their own message around this call.
+        if (meta?.scheduledDelayMs) {
+          setError('');
+        }
+        preferRunId.current = '';
+        const snapshot = pollSnapshot(null);
+        setPoll((prev) => reducePollState(prev, {
+          type: 'snapshot',
+          status: snapshot.status,
+          fingerprint: snapshot.fingerprint,
+          scheduledDelayMs: meta?.scheduledDelayMs,
+        }));
+        return null;
+      }
+      const wanted = preferred
+        ? nextRuns.find((item) => item.runId === preferred) || nextRuns[0]
+        : nextRuns[0];
+      const full = await invoke('getRun', { runId: wanted.runId });
+      if (seq !== loadSeq.current) {
+        return full;
+      }
+      setDetail(full);
+      const length = full?.timeline?.length || 0;
+      setCursor(length > 0 ? length - 1 : 0);
+      if (meta?.scheduledDelayMs) {
+        setError('');
+      }
+      preferRunId.current = full?.run?.runId || wanted.runId || '';
+      const snapshot = pollSnapshot(full);
+      setPoll((prev) => reducePollState(prev, {
+        type: 'snapshot',
+        status: snapshot.status,
+        fingerprint: snapshot.fingerprint,
+        scheduledDelayMs: meta?.scheduledDelayMs,
+      }));
+      return full;
+    } catch (loadError) {
+      // A newer load owns the screen. Drop this failure so it cannot
+      // start another backoff or replace the error the newer load set.
+      if (seq !== loadSeq.current) {
+        return null;
+      }
+      setPoll((prev) => reducePollState(prev, {
+        type: 'error',
+        scheduledDelayMs: meta?.scheduledDelayMs,
+      }));
+      throw loadError;
     }
-    const wanted = preferRunId
-      ? nextRuns.find((item) => item.runId === preferRunId) || nextRuns[0]
-      : nextRuns[0];
-    const full = await invoke('getRun', { runId: wanted.runId });
-    setDetail(full);
-    const length = full?.timeline?.length || 0;
-    setCursor(length > 0 ? length - 1 : 0);
-    return full?.run?.status;
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    let timer = null;
 
     async function start() {
       try {
@@ -524,17 +608,17 @@ function App() {
           return;
         }
         setIssueKey(key);
-        const status = await load(key);
-        if (cancelled) {
+        if (!key) {
+          // No issue context. Treat it as an empty panel and do not poll.
+          const snapshot = pollSnapshot(null);
+          setPoll((prev) => reducePollState(prev, {
+            type: 'snapshot',
+            status: snapshot.status,
+            fingerprint: snapshot.fingerprint,
+          }));
           return;
         }
-        if (isRunning(status)) {
-          timer = setInterval(() => {
-            load(key).catch((loadError) => {
-              setError(loadError instanceof Error ? loadError.message : String(loadError));
-            });
-          }, 5000);
-        }
+        await load(key);
       } catch (loadError) {
         if (!cancelled) {
           setError(loadError instanceof Error ? loadError.message : String(loadError));
@@ -549,11 +633,42 @@ function App() {
     start();
     return () => {
       cancelled = true;
-      if (timer) {
-        clearInterval(timer);
-      }
     };
   }, [load]);
+
+  // Reschedule from the latest snapshot. One `setTimeout` per wait, so the
+  // next wait can grow, shrink, or stop. Terminal runs, a plan that
+  // is still `planning`, and an Epic with no run return a null delay and
+  // this effect does not call the resolver again. Refresh stays a button.
+  useEffect(() => {
+    if (!issueKey) {
+      return undefined;
+    }
+    const delay = nextPollDelayMs({
+      status: poll.status,
+      consecutiveErrors: poll.errors,
+      changed: poll.changed,
+      previousDelayMs: poll.delayMs,
+    });
+    if (delay == null) {
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled) {
+        return;
+      }
+      load(issueKey, preferRunId.current, { scheduledDelayMs: delay }).catch((loadError) => {
+        if (!cancelled) {
+          setError(loadError instanceof Error ? loadError.message : String(loadError));
+        }
+      });
+    }, delay);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [issueKey, load, poll.changed, poll.delayMs, poll.errors, poll.fingerprint, poll.status]);
 
   async function refresh() {
     setError('');
@@ -694,7 +809,7 @@ function App() {
   return (
     <Stack space="space.200">
       <Heading size="small">{run?.goal || runs[0].goal}</Heading>
-      <StatusLozenge status={run?.status || runs[0].status} />
+      <StatusLozenge status={run?.status || runs[0].status} why={runWhy(run)} />
       {budgetCopy ? (
         <Inline space="space.100" alignBlock="center">
           <Lozenge appearance={budgetCopy.appearance}>{budgetCopy.label}</Lozenge>
@@ -797,9 +912,10 @@ function App() {
             {(detail?.effects || []).length === 0 ? <Text>No effects yet.</Text> : (
               <Stack space="space.050">
                 {detail.effects.map((effect) => (
-                  <Text key={effect.requestKey}>
-                    {`${effect.kind} · ${effect.status}`}
-                  </Text>
+                  <Inline key={effect.requestKey} space="space.100" alignBlock="center">
+                    <Text>{effect.kind}</Text>
+                    <StatusLozenge status={effect.status} />
+                  </Inline>
                 ))}
               </Stack>
             )}
