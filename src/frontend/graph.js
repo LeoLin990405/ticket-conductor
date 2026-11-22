@@ -9,6 +9,13 @@
  * The automatic `summarize` step is not part of the plan graph. It always
  * runs after the planned steps, and the panel says so separately.
  *
+ * Row order is structural and stable across polls. Nodes are sorted by
+ * depth, then by `idx`. Depth is the longest dependency chain above the
+ * step. `idx` is unique in one plan, so the pair is a total order. Wave is
+ * drawn on the row and is not a sort key. Status, the hover reason, and
+ * the order of the input array are not sort keys either, so a refresh that
+ * only changes a lozenge cannot move a row.
+ *
  * This file stays free of UI Kit so tests can import it.
  *
  * @module frontend/graph
@@ -69,6 +76,8 @@ export function layoutDependencyGraph(steps) {
     depth: depth(step.idx, new Set()),
     wave: Number.isInteger(step.wave) && step.wave > 0 ? step.wave : 1,
   }));
+  // Depth, then idx. Wave, status, title, and any `why` field on the step
+  // are ignored here. See the module comment.
   nodes.sort((left, right) => left.depth - right.depth || left.idx - right.idx);
   return nodes;
 }

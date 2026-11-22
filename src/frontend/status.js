@@ -15,28 +15,64 @@
 
 import { RUN_MAX_MODEL_CALLS, RUN_MAX_STEPS, RUN_WALL_CLOCK_MS } from '../run/budget.js';
 
-/** @type {Record<string, 'default'|'inprogress'|'moved'|'new'|'removed'|'success'>} */
-const APPEARANCE = {
-  planning: 'default',
-  queued: 'default',
-  waiting: 'new',
-  running: 'inprogress',
-  'awaiting-review': 'moved',
-  done: 'success',
-  blocked: 'removed',
-  failed: 'removed',
-  pending: 'inprogress',
-  applying: 'inprogress',
-  applied: 'success',
-  retrying: 'moved',
+/**
+ * Forge UI Kit exposes six Lozenge appearances and no raw CSS colours.
+ * Twelve run, step, and effect statuses therefore share appearances in
+ * pairs. The label is the part a person can tell apart: `Running` and
+ * `Applying` are both `inprogress`, and the words are different.
+ *
+ * Pairs, and why they share a colour:
+ * - default: `planning`, `queued` — accepted, not started
+ * - new: `waiting`, `pending` — held until something else finishes
+ * - inprogress: `running`, `applying` — work is in flight
+ * - moved: `awaiting-review`, `retrying` — paused for a person or another try
+ * - removed: `blocked`, `failed` — stopped on an error
+ * - success: `done`, `applied` — finished the thing they were asked to do
+ *
+ * The keys are the status strings the store actually writes
+ * (`RUN_STATUSES`, `STEP_STATUSES`, `EFFECT_STATUSES`). A status that is
+ * not in this map still renders, as the raw string on `default`, so a new
+ * value cannot look like one of these labels by accident unless it is
+ * literally the same word.
+ *
+ * @type {Record<string, {appearance: 'default'|'inprogress'|'moved'|'new'|'removed'|'success', label: string}>}
+ */
+const LOZENGE = {
+  planning: { appearance: 'default', label: 'Planning' },
+  queued: { appearance: 'default', label: 'Queued' },
+  waiting: { appearance: 'new', label: 'Waiting' },
+  pending: { appearance: 'new', label: 'Pending' },
+  running: { appearance: 'inprogress', label: 'Running' },
+  applying: { appearance: 'inprogress', label: 'Applying' },
+  'awaiting-review': { appearance: 'moved', label: 'Awaiting review' },
+  retrying: { appearance: 'moved', label: 'Retrying' },
+  blocked: { appearance: 'removed', label: 'Blocked' },
+  failed: { appearance: 'removed', label: 'Failed' },
+  done: { appearance: 'success', label: 'Done' },
+  applied: { appearance: 'success', label: 'Applied' },
 };
+
+/**
+ * Lozenge for one run, step, or effect status. `label` is what the panel
+ * prints. `appearance` is one of the six UI Kit colours.
+ *
+ * @param {string|undefined} status
+ * @returns {{appearance: 'default'|'inprogress'|'moved'|'new'|'removed'|'success', label: string}}
+ */
+export function statusLozenge(status) {
+  if (typeof status === 'string' && Object.prototype.hasOwnProperty.call(LOZENGE, status)) {
+    return LOZENGE[status];
+  }
+  const label = typeof status === 'string' && status.trim() ? status.trim() : 'Unknown';
+  return { appearance: 'default', label };
+}
 
 /**
  * @param {string|undefined} status
  * @returns {'default'|'inprogress'|'moved'|'new'|'removed'|'success'}
  */
 export function lozengeAppearance(status) {
-  return APPEARANCE[status] ?? 'default';
+  return statusLozenge(status).appearance;
 }
 
 /**
@@ -277,6 +313,125 @@ function blockedReason(step) {
   return 'It stopped before it could finish.';
 }
 
+/** Hover text stays short. The banner can be longer; the tooltip cannot. */
+const WHY_MAX = 180;
+
+/**
+ * A citation that looks like a credential is not shown. The lesson still
+ * counts, so the caller can say one was applied without the secret.
+ *
+ * @param {string} text
+ * @returns {boolean}
+ */
+function looksLikeSecret(text) {
+  return /\b(?:sk-[A-Za-z0-9]{8,}|Bearer\s+[A-Za-z0-9._-]{8,}|api[_-]?key\s*[:=]\s*\S+|password\s*[:=]\s*\S+|secret\s*[:=]\s*\S+|token\s*[:=]\s*\S+)/i.test(text);
+}
+
+/**
+ * @param {string} text
+ * @returns {string}
+ */
+function clipWhy(text) {
+  const flat = String(text).replace(/\s+/g, ' ').trim();
+  if (flat.length <= WHY_MAX) return flat;
+  return `${flat.slice(0, WHY_MAX - 3)}...`;
+}
+
+/**
+ * Lesson and memory lines already stored on the step input. `applyOneLesson`
+ * writes `citation` / `citations`. `applyMemoriesToPlan` writes `memoryNotes`,
+ * or appends a `Lesson ` / `Memory ` line when the input was a string.
+ * Worker output and the rest of the input stay out of the hover text.
+ *
+ * @param {Record<string, unknown>} step
+ * @returns {string[]}
+ */
+function citationLines(step) {
+  const input = step.input;
+  /** @type {string[]} */
+  const lines = [];
+  if (typeof input === 'string') {
+    for (const line of input.split('\n')) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('Lesson ') || trimmed.startsWith('Memory ')) {
+        lines.push(trimmed);
+      }
+    }
+    return lines;
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return lines;
+  const record = /** @type {Record<string, unknown>} */ (input);
+  if (typeof record.citation === 'string' && record.citation.trim()) {
+    lines.push(record.citation.trim());
+  }
+  if (Array.isArray(record.citations)) {
+    for (const item of record.citations) {
+      if (typeof item === 'string' && item.trim()) lines.push(item.trim());
+    }
+  }
+  if (Array.isArray(record.memoryNotes)) {
+    for (const item of record.memoryNotes) {
+      if (typeof item === 'string' && item.trim()) lines.push(item.trim());
+    }
+  }
+  return lines;
+}
+
+/**
+ * @param {Record<string, unknown>} step
+ * @returns {string}
+ */
+function lessonWhy(step) {
+  const lines = citationLines(step);
+  for (const line of lines) {
+    if (looksLikeSecret(line)) continue;
+    const clipped = clipWhy(line);
+    if (clipped) return clipped;
+  }
+  if (lines.length > 0) return 'A lesson is applied on this step.';
+  return '';
+}
+
+/**
+ * One short "why" for a step, from fields `loadRun` already returned.
+ * Empty when the row has nothing extra to say.
+ *
+ * Order, first match wins, so a poll that only changes status does not
+ * invent a second sentence:
+ * 1. Blocked or failed: the same sentence `blockedRunCopy` uses
+ *    (schema repair, refused tool, tool budget, watchdog, Jira write,
+ *    unknown worker).
+ * 2. Waiting approval gate: the same sentence `awaitingReviewCopy` uses.
+ * 3. Watchdog retry still in flight: `queued` or `running` with
+ *    `attempt` greater than 0. The attempt column shows the same number.
+ * 4. Lesson or memory citation stored on `step.input`.
+ *
+ * The lead pause is a run-level reason (`runWhy`), not a step reason.
+ * Nothing here reads KVS or the worker log.
+ *
+ * @param {object|null|undefined} step
+ * @returns {string}
+ */
+export function stepWhy(step) {
+  if (!step || typeof step !== 'object') return '';
+  const record = /** @type {Record<string, unknown>} */ (step);
+  if (record.status === 'blocked' || record.status === 'failed') {
+    return clipWhy(blockedReason(record));
+  }
+  if (record.workerType === 'approval' && record.status === 'waiting') {
+    return clipWhy(gateSentence(record));
+  }
+  const attempt = record.attempt;
+  if (
+    Number.isInteger(attempt)
+    && /** @type {number} */ (attempt) > 0
+    && (record.status === 'running' || record.status === 'queued')
+  ) {
+    return `Watchdog retry, attempt ${attempt}.`;
+  }
+  return lessonWhy(record);
+}
+
 /**
  * Blocked or failed run. The panel shows this when the run status is
  * `blocked` or `failed`, or when a step already is. Retry is the button
@@ -366,16 +521,40 @@ export function awaitingReviewCopy(detail) {
 }
 
 /**
+ * The sentence the lead stored on `run.ledger.lastDecision.why`. The same
+ * words go in the banner and on the run lozenge. The banner then adds the
+ * reply commands; the hover text stops at the reason.
+ *
+ * @param {{ledger?: {lastDecision?: {why?: string}}}|null|undefined} run
+ * @returns {string}
+ */
+function leadPauseReason(run) {
+  const why = typeof run?.ledger?.lastDecision?.why === 'string'
+    ? run.ledger.lastDecision.why.trim()
+    : '';
+  return why || 'Conductor paused this run and is waiting for you.';
+}
+
+/**
  * @param {{ledger?: {lastDecision?: {why?: string}}}|null|undefined} run
  * @returns {string}
  */
 function leadPauseBody(run) {
-  const why = typeof run?.ledger?.lastDecision?.why === 'string'
-    ? run.ledger.lastDecision.why.trim()
-    : '';
   const action = 'Reply on this Epic with conductor continue or conductor stop. Transition the Epic to Done to stop, or to In Progress to continue.';
-  const pause = why || 'Conductor paused this run and is waiting for you.';
-  return `${pause} ${action}`;
+  return `${leadPauseReason(run)} ${action}`;
+}
+
+/**
+ * Hover text for the run lozenge. Only the lead pause has a run-level
+ * reason today. Blocked and failed runs keep their explanation on the
+ * banner (`blockedRunCopy`), which already names the step.
+ *
+ * @param {{status?: string, ledger?: {lastDecision?: {why?: string}}}|null|undefined} run
+ * @returns {string}
+ */
+export function runWhy(run) {
+  if (!run || run.status !== 'awaiting-review') return '';
+  return clipWhy(leadPauseReason(run));
 }
 
 /**

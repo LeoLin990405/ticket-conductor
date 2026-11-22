@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { readFileSync } from 'node:fs';
 
+import { EFFECT_STATUSES, RUN_STATUSES, STEP_STATUSES } from '../../store/types.js';
 import {
   awaitingReviewCopy,
   blockedRunCopy,
@@ -16,8 +17,13 @@ import {
   hasEffectMetrics,
   isRunning,
   lozengeAppearance,
+  runWhy,
+  statusLozenge,
+  stepWhy,
   subAgentLines,
 } from '../status.js';
+
+const UI_KIT_APPEARANCES = ['default', 'inprogress', 'moved', 'new', 'removed', 'success'];
 
 test('lozenge appearance covers run, step, and effect statuses', () => {
   assert.equal(lozengeAppearance('running'), 'inprogress');
@@ -26,6 +32,40 @@ test('lozenge appearance covers run, step, and effect statuses', () => {
   assert.equal(lozengeAppearance('failed'), 'removed');
   assert.equal(lozengeAppearance('applied'), 'success');
   assert.equal(lozengeAppearance('mystery'), 'default');
+  assert.equal(statusLozenge('mystery').label, 'mystery');
+  assert.equal(statusLozenge('').label, 'Unknown');
+});
+
+test('every stored status has its own lozenge label', () => {
+  // UI Kit has six colours. Related statuses share one. The label is what
+  // distinguishes them, and it is explicit for every status the store writes.
+  const pairs = [
+    ['planning', 'queued', 'default'],
+    ['waiting', 'pending', 'new'],
+    ['running', 'applying', 'inprogress'],
+    ['awaiting-review', 'retrying', 'moved'],
+    ['blocked', 'failed', 'removed'],
+    ['done', 'applied', 'success'],
+  ];
+  /** @type {Set<string>} */
+  const seen = new Set();
+  for (const [left, right, appearance] of pairs) {
+    const a = statusLozenge(left);
+    const b = statusLozenge(right);
+    assert.equal(a.appearance, appearance);
+    assert.equal(b.appearance, appearance);
+    assert.notEqual(a.label, b.label);
+    assert.equal(lozengeAppearance(left), appearance);
+    seen.add(left);
+    seen.add(right);
+  }
+  const distinct = [...new Set([...RUN_STATUSES, ...STEP_STATUSES, ...EFFECT_STATUSES])];
+  assert.deepEqual([...seen].sort(), [...distinct].sort());
+  const labels = distinct.map((status) => statusLozenge(status).label);
+  assert.equal(new Set(labels).size, labels.length);
+  for (const status of distinct) {
+    assert.ok(UI_KIT_APPEARANCES.includes(statusLozenge(status).appearance));
+  }
 });
 
 test('flight-recorder markers use a distinct lozenge', () => {
@@ -284,6 +324,125 @@ test('budget badge shows used versus cap and the critical-path ETA', () => {
   assert.match(fromStatus.body, /Past the step cap and the time cap/);
 });
 
+test('step why reuses the banner sentences and stays short', () => {
+  const watchdog = {
+    idx: 0,
+    title: 'Research refunds',
+    status: 'failed',
+    error: {
+      code: 'WATCHDOG_ATTEMPTS_EXHAUSTED',
+      message: 'research step "Research refunds" is blocked because its deadline passed while it was still running. '.repeat(20),
+    },
+  };
+  const watchdogCopy = blockedRunCopy({ run: { status: 'blocked' }, steps: [watchdog] });
+  assert.equal(stepWhy(watchdog), 'The watchdog retried it until the deadline budget was used up.');
+  assert.ok(watchdogCopy.body.includes(stepWhy(watchdog)));
+  assert.ok(stepWhy(watchdog).length <= 180);
+
+  const schema = {
+    idx: 1,
+    title: 'Risk review',
+    status: 'blocked',
+    error: {
+      code: 'SCHEMA_INVALID',
+      message: 'schema after one repair',
+      details: ['$.notes must be an array'],
+    },
+  };
+  assert.match(stepWhy(schema), /after one repair/);
+  assert.match(stepWhy(schema), /\$\.notes must be an array/);
+
+  const tool = {
+    status: 'blocked',
+    error: { code: 'TOOL_NOT_ALLOWED', message: 'Tool "searchIssues" is not in this brief (allowed: none)' },
+  };
+  assert.equal(stepWhy(tool), 'searchIssues is not allowed on this step.');
+
+  const jira = {
+    status: 'blocked',
+    error: { code: 'EFFECT_APPLY_FAILED', message: 'Jira POST /issue returned status 500 and then a long worker log' },
+  };
+  assert.equal(stepWhy(jira), 'A Jira write for this step failed.');
+  assert.doesNotMatch(stepWhy(jira), /worker log|status 500/);
+
+  const unknown = {
+    status: 'failed',
+    error: { code: 'UNKNOWN_WORKER_TYPE', message: 'Unknown workerType "delegate-agent"' },
+  };
+  assert.equal(stepWhy(unknown), 'This step names a worker the app does not run.');
+
+  const gate = {
+    idx: 1,
+    title: 'Approve refunds',
+    workerType: 'approval',
+    status: 'waiting',
+    childIssueKey: 'PAY-11',
+  };
+  const review = awaitingReviewCopy({ run: { status: 'running' }, steps: [gate] });
+  assert.equal(stepWhy(gate), 'Move PAY-11 to Done to approve "Approve refunds".');
+  assert.ok(review.gate.body.includes(stepWhy(gate)));
+
+  assert.equal(
+    stepWhy({ status: 'running', attempt: 2, workerType: 'research' }),
+    'Watchdog retry, attempt 2.',
+  );
+  assert.equal(stepWhy({ status: 'running', attempt: 0, workerType: 'research' }), '');
+  assert.equal(stepWhy({ status: 'done', attempt: 2 }), '');
+
+  const cited = {
+    status: 'queued',
+    attempt: 0,
+    input: {
+      lessonId: 'les-1',
+      citation: 'Lesson les-1 (confidence 0.80, scope project): last run blocked on billing, so added a check-deps step first',
+    },
+  };
+  assert.match(stepWhy(cited), /^Lesson les-1/);
+  assert.match(stepWhy(cited), /check-deps/);
+
+  const memory = {
+    status: 'done',
+    input: { memoryNotes: ['Memory mem-9 (confidence 0.50, scope project): refunds settle next day'] },
+  };
+  assert.match(stepWhy(memory), /^Memory mem-9/);
+
+  const secret = {
+    status: 'queued',
+    input: { citation: 'Lesson les-2: api_key=sk-live-secret-value do not show this' },
+  };
+  assert.equal(stepWhy(secret), 'A lesson is applied on this step.');
+  assert.doesNotMatch(stepWhy(secret), /sk-live|api_key/);
+
+  const logged = {
+    status: 'done',
+    output: { log: 'x'.repeat(5000) },
+    input: 'plain task text without a citation',
+  };
+  assert.equal(stepWhy(logged), '');
+  assert.equal(stepWhy(null), '');
+});
+
+test('run why is the lead pause, clipped, and empty otherwise', () => {
+  const run = {
+    status: 'awaiting-review',
+    ledger: { lastDecision: { why: 'The next wave needs a person.' } },
+  };
+  const copy = awaitingReviewCopy({ run, steps: [] });
+  assert.equal(runWhy(run), 'The next wave needs a person.');
+  assert.ok(copy.lead.body.startsWith(runWhy(run)));
+
+  const quiet = { status: 'awaiting-review', ledger: {} };
+  const quietCopy = awaitingReviewCopy({ run: quiet, steps: [] });
+  assert.equal(runWhy(quiet), 'Conductor paused this run and is waiting for you.');
+  assert.ok(quietCopy.lead.body.startsWith(runWhy(quiet)));
+
+  const long = { status: 'awaiting-review', ledger: { lastDecision: { why: 'w'.repeat(400) } } };
+  assert.equal(runWhy(long).length, 180);
+  assert.ok(runWhy(long).endsWith('...'));
+  assert.equal(runWhy({ status: 'running' }), '');
+  assert.equal(runWhy(null), '');
+});
+
 test('the panel renders the four copy helpers', () => {
   const source = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8');
   assert.match(source, /emptyRunCopy\(/);
@@ -292,4 +451,19 @@ test('the panel renders the four copy helpers', () => {
   assert.match(source, /budgetBadgeCopy\(/);
   assert.doesNotMatch(source, /No Conductor run on this issue/);
   assert.doesNotMatch(source, /exhausted its retries/);
+  assert.match(source, /nextPollDelayMs/);
+  assert.match(source, /<Tooltip content=\{why\}/);
+  assert.match(source, /stepWhy\(/);
+  assert.match(source, /runWhy\(/);
+  assert.doesNotMatch(source, /setInterval\(/);
+  const invokes = [...source.matchAll(/invoke\('([^']+)'/g)].map((match) => match[1]);
+  assert.deepEqual(invokes, [
+    'getRunsForIssue',
+    'getRun',
+    'lessonOp',
+    'retryStep',
+    'replayRun',
+    'forkRun',
+    'exportRunTrace',
+  ]);
 });
