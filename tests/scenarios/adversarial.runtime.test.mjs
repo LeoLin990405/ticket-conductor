@@ -284,6 +284,9 @@ testSerial('try 4: planSplit rejects nine steps, non-JSON, and a bare object', a
     );
     assert.equal(world.sdk.debug.size('run'), 0);
     assert.equal(world.bus.size('step-queue'), 0);
+    assert.equal(world.bus.size('effect-queue'), 0);
+    assert.equal(world.jira.calls.length, 0);
+    assert.equal(world.jira.mutations.length, 0);
 
     // A missing input is stored as an empty string. That is the handler
     // that merged with WP5, so a one-field step still saves a planning run.

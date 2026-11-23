@@ -1390,6 +1390,62 @@ testSerial('a dependency cycle is rejected and a waiting step is not retried', a
     assert.equal(world.bus.size('step-queue'), 0);
     assert.equal((await world.store.listRunsByEpic(DEMO_KEYS.refundsEpic)).length, 0);
 
+    // An index that is not a step is an orphan edge. Same gate as the cycle:
+    // parse fails before the project memory list, so the counters stay put.
+    const beforeOrphan = world.sdk.usage();
+    const orphan = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [3] },
+      ],
+    });
+    const afterOrphan = world.sdk.usage();
+    assert.equal(orphan.ok, false);
+    assert.equal(orphan.code, 'VALIDATION');
+    assert.match(orphan.error, /references 3, which is not a step in this plan/);
+    assert.equal(afterOrphan.writes - beforeOrphan.writes, 0, 'an orphan edge must not write KVS');
+    assert.equal(afterOrphan.reads - beforeOrphan.reads, 0, 'an orphan edge must not read KVS');
+    assert.equal(world.jira.calls.length, 0);
+    assert.equal(world.jira.mutations.length, 0);
+    assert.equal(world.bus.size('effect-queue'), 0);
+    assert.equal(world.bus.size('step-queue'), 0);
+
+    // The 1 to 8 cap is this parse, not only run.budget.maxSteps. Zero steps
+    // and nine steps are the same 0-byte reject.
+    const beforeCount = world.sdk.usage();
+    const empty = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [],
+    });
+    const nine = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: Array.from({ length: 9 }, (_, index) => ({
+        title: `Step ${index}`,
+        workerType: 'research',
+        input: 'refunds',
+        dependsOn: [],
+      })),
+    });
+    const afterCount = world.sdk.usage();
+    assert.equal(empty.ok, false);
+    assert.equal(empty.code, 'VALIDATION');
+    assert.match(empty.error, /1 to 8/);
+    assert.equal(nine.ok, false);
+    assert.equal(nine.code, 'VALIDATION');
+    assert.match(nine.error, /1 to 8/);
+    assert.equal(afterCount.writes - beforeCount.writes, 0, 'a plan outside 1 to 8 must not write KVS');
+    assert.equal(afterCount.reads - beforeCount.reads, 0, 'a plan outside 1 to 8 must not read KVS');
+    assert.equal(world.jira.calls.length, 0);
+    assert.equal(world.jira.mutations.length, 0);
+    assert.equal(world.bus.size('effect-queue'), 0);
+    assert.equal(world.bus.size('step-queue'), 0);
+
     const planned = await world.invoke('plan-split', {
       epicKey: DEMO_KEYS.refundsEpic,
       projectKey: DEMO_KEYS.projectKey,
