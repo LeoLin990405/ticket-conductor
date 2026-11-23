@@ -57,6 +57,8 @@ export const KVS_BUDGETS = Object.freeze({
   // Measured reads 379540, writes 92916. Double dispatch, then redelivery.
   'duplicate-dispatch': { reads: 437_000, writes: 107_000 },
   // Measured reads 324837, writes 98077. Cycle reject, then one chain.
+  // An orphan index, an empty plan, and a nine-step plan are the same
+  // 0-byte reject. They do not move this total.
   'dependency-graph': { reads: 374_000, writes: 113_000 },
   // Measured reads 48934, writes 21181. One repair, then blocked.
   'schema-repair': { reads: 57_000, writes: 25_000 },
