@@ -106,6 +106,10 @@ export const KVS_BUDGETS = Object.freeze({
   // one-step success, then a failed step, a blocked step, and an
   // awaiting-review pause. Other scenarios did not move.
   'playbook-reuse': { reads: 462_000, writes: 243_000 },
+  // Measured reads 195666, writes 66052 on 2026-11-24. A rejected cycle,
+  // two plans, one research step with an assignee hint, then status twice.
+  // Other scenarios did not move.
+  'routing-hint': { reads: 226_000, writes: 76_000 },
 });
 
 /**

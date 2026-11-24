@@ -20,6 +20,7 @@
 
 import { clip, httpsUrl } from './guard.js';
 import { runningInForge } from './llm.js';
+import { routingFieldsFromJiraIssue } from './routingHint.js';
 
 /**
  * @param {unknown} value
@@ -247,6 +248,8 @@ export function normalizeIssues(result) {
   return raw.map((issue) => {
     if (issue && typeof issue === 'object' && 'summary' in issue && !issue.fields) {
       const key = String(issue.key ?? '');
+      // Spread is empty when the issue has no assignee, reporter, or
+      // component, so the stored issue keeps the keys it had before.
       return {
         key,
         summary: String(issue.summary ?? ''),
@@ -254,6 +257,7 @@ export function normalizeIssues(result) {
         issueType: String(issue.issueType ?? ''),
         excerpt: clip(cleanExcerpt(issue.excerpt ?? issue.description ?? ''), 500),
         url: httpsUrl(issue.url) || browseUrlFromSelf(issue.self, key),
+        ...routingFieldsFromJiraIssue(issue),
       };
     }
     const fields = asRecord(issue?.fields);
@@ -265,6 +269,7 @@ export function normalizeIssues(result) {
       issueType: String(asRecord(fields.issuetype).name ?? ''),
       excerpt: adfToText(fields.description, 500),
       url: browseUrlFromSelf(issue?.self, key),
+      ...routingFieldsFromJiraIssue(issue),
     };
   }).filter((issue) => issue.key.length > 0);
 }
@@ -379,7 +384,10 @@ async function searchJiraWithForge(jql, limit) {
   const { route } = forgeApi;
   const maxResults = String(limit);
   const response = await api.asApp().requestJira(
-    route`/rest/api/3/search/jql?jql=${jql}&maxResults=${maxResults}&fields=summary,status,issuetype,description`,
+    // The last three names are `JIRA_ROUTING_FIELDS`. They stay a literal
+    // inside `route` so Forge does not treat the field list as a built path.
+    // `read:jira-work` already allows them. This is not a Teamwork Graph call.
+    route`/rest/api/3/search/jql?jql=${jql}&maxResults=${maxResults}&fields=summary,status,issuetype,description,assignee,reporter,components`,
     { headers: { Accept: 'application/json' } },
   );
   const data = await readJson(response, 'Jira JQL search');

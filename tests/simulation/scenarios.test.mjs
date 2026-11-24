@@ -31,7 +31,7 @@ import { accountPreviewWrites, isRollbackResidue, planCompensations, plannedRequ
 import { RETRY_BASE_SECONDS } from '../../src/effects/applier.js';
 import { effectApplierHandler, enqueueCompensations } from '../../src/effects/index.js';
 import { requestKeyFor } from '../../src/effects/requestKey.js';
-import { chaosSummary, effectMetricsSummary, hasChaosActivity, hasEffectMetrics } from '../../src/frontend/status.js';
+import { chaosSummary, effectMetricsSummary, hasChaosActivity, hasEffectMetrics, routingHintCopy } from '../../src/frontend/status.js';
 import { acceptLesson, addLesson, listLessons } from '../../src/memory/index.js';
 import { buildPlaybookText, parsePlaybook } from '../../src/memory/playbook.js';
 import { SkillContractError } from '../../src/skills/errors.js';
@@ -70,6 +70,7 @@ import {
   createSimulationKvs,
   DEMO_KEYS,
   INJECTION_TOKEN,
+  jiraIssue,
   KVS_BYTE_FLOOR,
   PROMPT_INJECTION,
 } from './fakes.mjs';
@@ -3588,6 +3589,146 @@ testSerial('a finished run is reused by name and a bad template falls back', asy
     assert.equal(world.llm.calls.length, 0);
     assert.deepEqual(world.fetches, []);
     assertWithinBudget(world.sdk, 'playbook-reuse');
+  } finally {
+    await world.close();
+  }
+});
+
+testSerial('a research step suggests a likely owner from Jira assignees', async () => {
+  // Novelty #8. The graph API is not called. The research worker reads
+  // assignee and component off the Jira search it already runs. A cycle
+  // is rejected before that search. Planning twice does not store a hint.
+  // Dispatch stores one hint on the research output and copies it onto
+  // get-run-status. The panel reads the same step. Nobody is assigned.
+  const world = await createWorld();
+  try {
+    /**
+     * @param {string} key
+     * @param {string} summary
+     * @param {string} accountId
+     * @param {string} displayName
+     * @param {string} [component]
+     */
+    function assignedIssue(key, summary, accountId, displayName, component = 'Payments') {
+      const issue = jiraIssue({
+        key,
+        summary,
+        description: summary,
+        issueType: 'Story',
+        projectKey: DEMO_KEYS.projectKey,
+      });
+      issue.fields.assignee = { accountId, displayName };
+      issue.fields.components = [{ id: '10001', name: component }];
+      return issue;
+    }
+
+    const epicKey = DEMO_KEYS.refundsEpic;
+    const projectKey = DEMO_KEYS.projectKey;
+    const writesAtStart = world.sdk.usage().writes;
+    const rejected = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal: 'A cycle must not search or write',
+      steps: [
+        { title: 'Research A', workerType: 'research', input: { confluence: false }, dependsOn: [1] },
+        { title: 'Research B', workerType: 'research', input: { confluence: false }, dependsOn: [0] },
+      ],
+    });
+    assert.equal(rejected.ok, false);
+    assert.match(rejected.error, /cycle/i);
+    assert.equal(world.jira.mutations.length, 0);
+    assert.equal(world.jira.calls.length, 0);
+    assert.equal(world.sdk.usage().writes, writesAtStart);
+
+    world.jira.issues.set('PAY-80', assignedIssue('PAY-80', 'Refund API', 'acct-ada', 'Ada Lovelace'));
+    world.jira.issues.set('PAY-81', assignedIssue('PAY-81', 'Refund ledger', 'acct-ada', 'Ada Lovelace'));
+    world.jira.issues.set('PAY-82', assignedIssue('PAY-82', 'Ledger export', 'acct-grace', 'Grace Hopper', 'Ledger'));
+
+    const steps = [
+      {
+        title: 'Research who touched refunds',
+        workerType: 'research',
+        input: { confluence: false },
+        dependsOn: [],
+      },
+    ];
+    const firstPlan = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal: 'Suggest who already works on refunds',
+      steps,
+    });
+    assert.equal(firstPlan.ok, true, firstPlan.error);
+    assert.equal(firstPlan.budgetReplan.reason, 'within-budget');
+    const secondPlan = await world.invoke('plan-split', {
+      epicKey,
+      projectKey,
+      goal: 'Suggest who already works on refunds again',
+      steps,
+    });
+    assert.equal(secondPlan.ok, true, secondPlan.error);
+    assert.equal(world.jira.mutations.length, 0, 'planning wrote to Jira');
+    assert.equal(world.jira.calls.length, 0, 'planning searched Jira');
+    for (const runId of [firstPlan.runId, secondPlan.runId]) {
+      const plannedSteps = await world.store.listSteps(runId);
+      assert.equal(plannedSteps.length, 1);
+      assert.equal(plannedSteps[0].output, undefined);
+      assert.equal(plannedSteps[0].input.routingHint, undefined);
+    }
+
+    const dispatched = await world.invoke('dispatch-run', { runId: firstPlan.runId });
+    assert.equal(dispatched.ok, true, dispatched.error);
+    await world.drain();
+    const finished = await world.store.getRun(firstPlan.runId);
+    assert.equal(finished.status, 'done');
+    const finishedSteps = await world.store.listSteps(firstPlan.runId);
+    const research = finishedSteps.find((step) => step.workerType === 'research');
+    assert.ok(research);
+    assert.equal(research.status, 'done');
+    assert.equal(Object.hasOwn(research.output.issues[0], 'assignee'), false);
+    assert.deepEqual(research.output.routingHint, {
+      source: 'jira-work',
+      accountId: 'acct-ada',
+      displayName: 'Ada Lovelace',
+      role: 'assignee',
+      count: 2,
+      components: ['Payments'],
+      issueKeys: ['PAY-80', 'PAY-81'],
+    });
+    const sentence = 'Likely owner: Ada Lovelace (assignee on 2 related issues, component Payments).';
+    const childComments = world.jira.mutationsOf('comment')
+      .filter((comment) => comment.bodyText.includes('Likely owner:'));
+    assert.equal(childComments.length, 1);
+    assert.equal(childComments[0].bodyText.includes(sentence), true);
+    assert.equal(world.jira.mutations.some((mutation) => mutation.kind === 'updateIssue'), false);
+    assert.equal(world.jira.mutations.some((mutation) => mutation.kind === 'transition'), false);
+    assert.equal(world.jira.calls.some((call) => /teamwork|graphql|\/graph/i.test(call.path)), false);
+    const search = world.jira.calls.find((call) => call.pathname === '/rest/api/3/search/jql');
+    assert.ok(search);
+    assert.match(search.path, /fields=summary,status,issuetype,description,assignee,reporter,components/);
+
+    const status = await world.invoke('get-run-status', { runId: firstPlan.runId });
+    assert.equal(status.ok, true, status.error);
+    const visible = status.steps.find((step) => step.workerType === 'research');
+    assert.deepEqual(visible.routingHint, research.output.routingHint);
+    assert.equal(Object.hasOwn(visible, 'output'), false);
+    assert.equal(routingHintCopy(status.steps), sentence);
+    const detail = await loadRun(firstPlan.runId);
+    assert.equal(routingHintCopy(detail.steps), sentence);
+
+    const untouched = await world.invoke('get-run-status', { runId: secondPlan.runId });
+    assert.equal(untouched.steps.some((step) => step.routingHint), false);
+    const writesBeforeRepeat = world.sdk.usage().writes;
+    const repeated = await world.invoke('get-run-status', { runId: firstPlan.runId });
+    assert.deepEqual(
+      repeated.steps.find((step) => step.workerType === 'research').routingHint,
+      visible.routingHint,
+    );
+    assert.equal(world.sdk.usage().writes, writesBeforeRepeat, 'reading the hint wrote KVS');
+
+    assert.equal(world.llm.calls.length, 0);
+    assert.deepEqual(world.fetches, []);
+    assertWithinBudget(world.sdk, 'routing-hint');
   } finally {
     await world.close();
   }

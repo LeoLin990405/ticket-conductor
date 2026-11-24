@@ -38,6 +38,11 @@ import {
   SYSTEM_PROMPT,
 } from './prompts.js';
 import { gatherResearch, loadUpstream, normalizeLinks } from './sources.js';
+import {
+  issueWithoutRoutingFields,
+  routingHintFromIssues,
+  routingHintSentence,
+} from './routingHint.js';
 import { MEMORY_TYPES } from '../store/index.js';
 
 /**
@@ -192,6 +197,13 @@ function fallbackFindings(issues, pages) {
  */
 function renderResearchText(output) {
   const lines = ['Research', '', output.summary];
+  // The sentence is ours, built from the assignee the search returned.
+  // It is not a Jira write of its own: it rides on the research comment
+  // this function already enqueues. No person means the comment is unchanged.
+  const routing = routingHintSentence(output.routingHint);
+  if (routing) {
+    lines.push('', routing);
+  }
   if (output.findings.length > 0) {
     lines.push('', 'Findings:');
     for (const finding of output.findings) {
@@ -219,6 +231,10 @@ function renderResearchAdf(output) {
     heading(2, 'Research'),
     paragraph([textNode(output.summary)]),
   ];
+  const routing = routingHintSentence(output.routingHint);
+  if (routing) {
+    blocks.push(paragraph([textNode(routing)]));
+  }
   if (output.findings.length > 0) {
     blocks.push(heading(3, 'Findings'));
     blocks.push(bulletList(output.findings.map((finding) => [
@@ -267,7 +283,9 @@ export async function composeResearch(step, ctx) {
     confluence: gathered.confluence,
     count: gathered.issues.length,
     pageCount: gathered.pages.length,
-    issues: gathered.issues,
+    // Assignee and component stay off the stored issue list. The hint
+    // below is the only extra key, and only when a person was named.
+    issues: gathered.issues.map(issueWithoutRoutingFields),
     pages: gathered.pages,
     findings,
     gaps: [],
@@ -307,6 +325,14 @@ export async function composeResearch(step, ctx) {
         usage: llm.usage ?? null,
       };
     }
+  }
+
+  // After the model pass, so a model JSON object cannot supply this field.
+  // The same search result produces the same hint on a retry. Nothing here
+  // assigns the issue or adds an effect.
+  const routingHint = routingHintFromIssues(gathered.issues);
+  if (routingHint) {
+    output.routingHint = routingHint;
   }
 
   const bodyText = renderResearchText(output);

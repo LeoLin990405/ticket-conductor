@@ -252,7 +252,7 @@ These are code enums. The manifest test does not list them. The same test file s
 
 These are not on the M3–M6 calendar. They also need a manifest or a behaviour change this freeze forbids.
 
-- **Teamwork Graph routing** (novelty #8). New scopes, and a spike that has not been done.
+- **Teamwork Graph routing** (novelty #8). A graph read needs `read:graph:<object>:<product>` scopes (for example `read:graph:issue:jira`, `read:graph:user:atlassian`, and `read:graph:component:compass`) and a reinstall. The Teamwork Graph API is read-only, so the run cannot be written as linked graph objects. The 2026-11-24 spike does not call that API. It stores a Jira assignee hint on the research step's existing `output` when the `read:jira-work` search already named a person. No new scope, module, queue, action, or effect kind.
 - **A `lesson` entity.** Lessons stay on `memory`. Playbooks (novelty #9) stay on `memory` too, as facts. They are not waiting on a new entity.
 - **Deleting an issue**, and the scope that would allow it. Undo closes and labels.
 - **`setFields` and `restoreFields`.** The blast card can name them. `EFFECT_KINDS` does not include them, and the applier does not run them.
@@ -271,7 +271,7 @@ Optimisation items that are already in, and stay in: schema repair with one retr
 ## Open risks
 
 - **Older proposal.** `docs/blast-radius.md` still describes `blast.previewed` and `run.undone`. `docs/reference.md` lists the `journalDetail` byte budget for that kind. `EVENT_KINDS` does not include it, and the recorder does not append it. `docs/DESIGN.md` and `docs/superagent-architecture.md` already say so. Do not add the kinds to match the older proposal.
-- **Inside an `any` value.** `budget.chaos`, `budget.effects`, `ledger`, `brief`, `input.durationMs`, and `payload.batchedFrom` are not manifest attributes. The guard does not see a new key there. A new key still grows every row that writes it, and the KVS budgets would move. M3 and M4 do not add one.
+- **Inside an `any` value.** `budget.chaos`, `budget.effects`, `ledger`, `brief`, `input.durationMs`, `payload.batchedFrom`, and `output.routingHint` are not manifest attributes. The guard does not see a new key there. A new key still grows every row that writes it, and the KVS budgets would move. `output.routingHint` is written only when the research search named a person, so a plan with no assignee does not grow. M3 and M4 do not add another one.
 - **KVS reads.** The 2026-11-01 free-tier alert is why the watchdog gate exists. This freeze adds no query. The first live traffic is M4 (from 1 December), with `CONDUCTOR_LLM` still off.
 - **Skill bundle.** Editing `skills/*.md` without regenerating `src/skills/packs.generated.js` changes tests (they read the directory) and leaves the Forge bundle on the old text.
 - **`summarizeQueued`.** Dead attribute. A cleanup that deletes it fails on a site where the manifest was already installed.

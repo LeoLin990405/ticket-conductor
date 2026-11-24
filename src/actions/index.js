@@ -493,7 +493,8 @@ export async function getRunStatus(payload, _context, overrides) {
   const effects = await listEffectsByRun(run.runId);
   const effectMetrics = combineEffectMetrics(effects, run.budget, run.runId);
   // Same steps this handler already loaded. `publicStatusStep` drops
-  // `input`, so the card is built first. No Jira call.
+  // `input` and the rest of `output`. A research hint already stored on
+  // `output` is copied onto the step. No Jira call, and no second search.
   const blastRadius = previewBlastRadius({
     run,
     steps,

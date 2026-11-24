@@ -15,6 +15,8 @@
  * @module run/forgeJiraClient
  */
 
+import { routingFieldsFromJiraIssue } from '../worker/routingHint.js';
+
 /** Cached client so the dynamic import and app API lookup happen once. @type {object|null} */
 let cachedClient = null;
 
@@ -26,11 +28,14 @@ let cachedClient = null;
  */
 function simplifyIssue(issue) {
   const fields = issue?.fields ?? {};
+  // `routingFieldsFromJiraIssue` is empty when the issue has no person and
+  // no component, so the object the workers already expect does not grow.
   return {
     key: String(issue?.key ?? ''),
     summary: String(fields.summary ?? ''),
     status: String(fields.status?.name ?? ''),
     issueType: String(fields.issuetype?.name ?? ''),
+    ...routingFieldsFromJiraIssue(issue),
   };
 }
 
@@ -120,7 +125,7 @@ export async function getForgeJiraClient() {
     const limit = Number.isInteger(options.limit) ? options.limit : 10;
     const url =
       `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}` +
-      `&maxResults=${limit}&fields=summary,status,issuetype`;
+      `&maxResults=${limit}&fields=summary,status,issuetype,assignee,reporter,components`;
     const response = await api.asApp().requestJira(assumeTrustedRoute(url), {
       headers: { Accept: 'application/json' },
     });

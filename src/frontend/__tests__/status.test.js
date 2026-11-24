@@ -17,6 +17,7 @@ import {
   hasEffectMetrics,
   isRunning,
   lozengeAppearance,
+  routingHintCopy,
   runWhy,
   statusLozenge,
   stepWhy,
@@ -95,6 +96,24 @@ test('effect metrics stay quiet until a counter moves', () => {
     '4 applied, 1 deduped, 1 retried',
   );
   assert.equal(hasEffectMetrics({ applied: 0, deduped: 0, retried: 1 }), true);
+});
+
+test('routing hint copy is empty until a step already has one', () => {
+  assert.equal(routingHintCopy(null), '');
+  assert.equal(routingHintCopy([{ status: 'done', output: { summary: 'Found 1 related issue(s).' } }]), '');
+  const hint = {
+    source: 'jira-work',
+    accountId: 'acct-ada',
+    displayName: 'Ada Lovelace',
+    role: 'assignee',
+    count: 2,
+    components: ['Payments'],
+    issueKeys: ['PAY-80', 'PAY-81'],
+  };
+  const sentence = 'Likely owner: Ada Lovelace (assignee on 2 related issues, component Payments).';
+  assert.equal(routingHintCopy([{ output: { routingHint: hint } }]), sentence);
+  assert.equal(routingHintCopy([{ routingHint: hint }]), sentence);
+  assert.equal(routingHintCopy([{ routingHint: { source: 'teamwork-graph', accountId: 'x' } }]), '');
 });
 
 test('retry is offered only for failed and blocked steps', () => {
@@ -455,6 +474,7 @@ test('the panel renders the four copy helpers', () => {
   assert.match(source, /<Tooltip content=\{why\}/);
   assert.match(source, /stepWhy\(/);
   assert.match(source, /runWhy\(/);
+  assert.match(source, /routingHintCopy\(panelSteps\)/);
   assert.doesNotMatch(source, /setInterval\(/);
   const invokes = [...source.matchAll(/invoke\('([^']+)'/g)].map((match) => match[1]);
   assert.deepEqual(invokes, [

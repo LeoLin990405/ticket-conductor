@@ -51,6 +51,7 @@ import {
   eventAppearance,
   hasChaosActivity,
   hasEffectMetrics,
+  routingHintCopy,
   runWhy,
   statusLozenge,
   stepWhy,
@@ -803,6 +804,7 @@ function App() {
   const blockedCopy = blockedRunCopy({ run, steps: panelSteps });
   const reviewCopy = awaitingReviewCopy({ run, steps: panelSteps });
   const budgetCopy = run ? budgetBadgeCopy({ run, schedule: detail?.schedule }) : null;
+  const routingCopy = routingHintCopy(panelSteps);
   const projectKey = run?.projectKey || runs[0].projectKey || '';
   const epicKey = run?.epicKey || issueKey;
 
@@ -818,6 +820,7 @@ function App() {
       ) : null}
       {hasChaosActivity(detail?.chaos) ? <Text>{chaosSummary(detail.chaos)}</Text> : null}
       {hasEffectMetrics(detail?.effectMetrics) ? <Text>{effectMetricsSummary(detail.effectMetrics)}</Text> : null}
+      {routingCopy ? <Text>{routingCopy}</Text> : null}
       <Button onClick={refresh}>Refresh</Button>
       {error ? (
         <SectionMessage appearance="warning" title="The panel could not refresh">

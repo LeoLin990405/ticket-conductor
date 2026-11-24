@@ -15,6 +15,8 @@
  * succeeding.
  */
 
+import { routingFieldsFromJiraIssue } from '../../src/worker/routingHint.js';
+
 /** Header WP6 puts on the one Epic memory comment. @constant {string} */
 export const MEMORY_COMMENT_HEADER = '[Conductor memory]';
 
@@ -429,7 +431,7 @@ export function createWorkerJira(requestJira) {
       const limit = Number.isInteger(options.limit) ? options.limit : 10;
       const url =
         `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}` +
-        `&maxResults=${limit}&fields=summary,status,issuetype`;
+        `&maxResults=${limit}&fields=summary,status,issuetype,assignee,reporter,components`;
       const response = await requestJira(url, {
         method: 'GET',
         headers: { Accept: 'application/json' },
@@ -444,6 +446,7 @@ export function createWorkerJira(requestJira) {
         summary: String(issue?.fields?.summary ?? ''),
         status: String(issue?.fields?.status?.name ?? ''),
         issueType: String(issue?.fields?.issuetype?.name ?? ''),
+        ...routingFieldsFromJiraIssue(issue),
       }));
     },
 
