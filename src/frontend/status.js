@@ -8,12 +8,14 @@
  * helpers do not call the store, Jira, or `get-run-status` again. They
  * read the same fields that call returns: step status, worker type, child
  * issue key, `run.budget`, `criticalPath`, `eta`, and `budgetOutlook`.
+ * A research routing hint is read off the step this load already returned.
  * A blocked step's `error` is on the row the panel load already returned.
  *
  * @module frontend/status
  */
 
 import { RUN_MAX_MODEL_CALLS, RUN_MAX_STEPS, RUN_WALL_CLOCK_MS } from '../run/budget.js';
+import { routingHintSentence } from '../worker/routingHint.js';
 
 /**
  * Forge UI Kit exposes six Lozenge appearances and no raw CSS colours.
@@ -131,6 +133,27 @@ export function hasEffectMetrics(metrics) {
   return ['applied', 'deduped', 'retried'].some((field) => (
     Number.isInteger(metrics[field]) && metrics[field] > 0
   ));
+}
+
+/**
+ * One sentence naming a likely owner, from steps the panel or
+ * `get-run-status` already loaded. Empty when no research step stored a
+ * hint, so a run with unassigned related issues renders the same panel.
+ *
+ * The panel passes full steps (`output.routingHint`). The status tool
+ * passes the copied `routingHint`. Either is enough. This does not search
+ * Jira again.
+ *
+ * @param {Array<object>|null|undefined} steps
+ * @returns {string}
+ */
+export function routingHintCopy(steps) {
+  const list = Array.isArray(steps) ? steps : [];
+  for (const step of list) {
+    const sentence = routingHintSentence(step?.routingHint || step?.output?.routingHint);
+    if (sentence) return sentence;
+  }
+  return '';
 }
 
 /**

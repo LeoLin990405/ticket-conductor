@@ -28,6 +28,7 @@
  */
 
 import { MEMORY_INDEX_DEFINITIONS } from '../../src/store/memoryAdapter.js';
+import { routingFieldsFromJiraIssue } from '../../src/worker/routingHint.js';
 
 /**
  * Forge bills a read that returns nothing as 1 KiB. The watchdog gate comment
@@ -896,7 +897,7 @@ export function createWorkerJira(jira) {
         throw new Error('Jira 403 missing access to billing-api');
       }
       const limit = Number.isInteger(options.limit) ? options.limit : 10;
-      const url = `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&maxResults=${limit}&fields=summary,status,issuetype,description`;
+      const url = `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&maxResults=${limit}&fields=summary,status,issuetype,description,assignee,reporter,components`;
       const response = await jira.requestJira(url, { method: 'GET', headers: { Accept: 'application/json' } });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
@@ -911,6 +912,8 @@ export function createWorkerJira(jira) {
         status: String(issue?.fields?.status?.name ?? ''),
         issueType: String(issue?.fields?.issuetype?.name ?? ''),
         excerpt: adfText(issue?.fields?.description).slice(0, 240),
+        // Empty when the issue has no assignee, reporter, or component.
+        ...routingFieldsFromJiraIssue(issue),
       }));
     },
 

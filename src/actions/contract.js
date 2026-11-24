@@ -24,6 +24,7 @@
  */
 
 import { readRunBudget } from '../run/budget.js';
+import { publicRoutingHint } from '../worker/routingHint.js';
 
 /** CLI 14.2.0 `action.description` maxLength. @constant {number} */
 export const ACTION_DESCRIPTION_MAX = 255;
@@ -121,6 +122,10 @@ export function publicPlanStep(step) {
  * @param {import('../store/types.js').Step} step
  */
 export function publicStatusStep(step) {
+  // Copied off `output` when the research worker stored one. The rest of
+  // `output` stays off this payload. A step with no person omits the key,
+  // so the object other callers already compare does not grow.
+  const routingHint = publicRoutingHint(step?.output?.routingHint);
   return {
     idx: step.idx,
     title: step.title,
@@ -132,6 +137,7 @@ export function publicStatusStep(step) {
     skill: step.skill || null,
     brief: step.brief || null,
     wave: Number.isInteger(step.wave) && step.wave > 0 ? step.wave : 1,
+    ...(routingHint ? { routingHint } : {}),
   };
 }
 
