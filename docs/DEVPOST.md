@@ -42,7 +42,11 @@ Mention `conductor-router` on an Epic. It may call seven actions: `plan-split`, 
 
 9. Chaos mode is `injectFault`. `isFaultInjectionEnabled` opens only for the simulation flags, or for a development app with the development flag. Production and staging stay closed. The armed faults are a killed worker, a duplicate delivery of the same request key, and a Jira 429. `dev-dispatch` accepts that body and does not plan or dispatch. The chaos-proof scenario arms all three on one research step. After the run drains, the counters are 3 injected, 3 healed, and 0 duplicate writes, with one child and one comment. `chaosSummary` is that line. The watchdog retries the killed step. The effect queue retries the 429. The duplicate delivery does not create a second issue.
 
-10. The issue panel `run-panel` reads through `loadRun` in [src/resolvers/panelData.js](../src/resolvers/panelData.js). `loadRun` attaches the same schedule `scheduleFor` computes. [src/frontend/status.js](../src/frontend/status.js) turns that into panel copy: `emptyRunCopy`, `blockedRunCopy`, `awaitingReviewCopy`, and `budgetBadgeCopy`. The badge shows steps, model calls, elapsed time against the wall clock, and the ETA along the critical path. The chaos line appears once a counter has moved. Those strings are covered by the panel unit tests. They have not been checked in a live Jira session.
+10. The issue panel `run-panel` reads through `loadRun` in [src/resolvers/panelData.js](../src/resolvers/panelData.js). `loadRun` attaches the same schedule `scheduleFor` computes. [src/frontend/status.js](../src/frontend/status.js) turns that into panel copy: `emptyRunCopy`, `blockedRunCopy`, `awaitingReviewCopy`, and `budgetBadgeCopy`. The badge shows steps, model calls, elapsed time against the wall clock, and the ETA along the critical path. The chaos line appears once a counter has moved. While the run is running or awaiting review, `nextPollDelayMs` starts at 2 seconds and doubles to 30 seconds while the visible snapshot is unchanged. A done, blocked, or failed run, a plan still in planning, and an Epic with no run stop that timer. `layoutDependencyGraph` keeps row order as depth, then index. Status lozenges share six colours in pairs, and the label is the status name. The run, step, and graph lozenges show `runWhy` or `stepWhy` on hover, clipped to 180 characters. Those strings are covered by the panel unit tests. They have not been checked in a live Jira session.
+
+11. A run that reaches done with a name can leave a playbook. `savePlaybookFromRun` stores one memory fact. The text keeps step titles, worker types, skills, and dependency edges. Child issue keys and outputs stay out. `selectPlaybook` runs inside the next `planSplit`, on the project memories that call already loads. A hit still runs `applyMemoriesToPlan`, `applyBlastGate`, and `applyBudgetReplan`. A miss keeps the caller's steps. `conductor-playbook` stays the supervisor skill. No Confluence page is written.
+
+12. `routingHintFromIssues` runs in the research worker after the Jira search that worker already does. The most frequent assignee is the hint. The reporter is the hint when nobody is assigned. A component name with no person is not a hint. The object is stored on the step output only when a person is named. `getRunStatus` copies it through `publicRoutingHint`. The panel prints `routingHintCopy`. The research comment gains `routingHintSentence`. Nothing is assigned. This is a Jira search hint on the existing read scope. It does not call the Teamwork Graph API, and it does not add a scope.
 
 ## How we built it
 
@@ -84,6 +88,9 @@ Each item was verified in the simulation harness. Live end-to-end testing has no
 - Chaos proof. Three faults on one research step heal to one child, one comment, and zero duplicate writes.
 - Idempotent dispatch. A duplicate dispatch and a redelivered queue message do not write again. A dependency cycle is rejected with no KVS write.
 - KVS budgets. Every scenario above has a read cap and a write cap in `tests/simulation/budget.mjs`. The harness fails a run that exceeds a cap.
+- Playbooks. A done run with a name stores the DAG as a memory fact. The next plan can reuse it, and the lesson, blast, and budget checks still run. `conductor-playbook` is unchanged.
+- Assignee hint. The research step names the most frequent assignee from the Jira search it already ran, or the reporter when nobody is assigned. Nothing is assigned. This is not a Teamwork Graph read.
+- Panel poll. A running or awaiting-review panel backs off from 2 seconds to 30 seconds while the snapshot is unchanged. Hover text on a run, step, or graph lozenge is the short why, clipped to 180 characters.
 
 ## What we learned
 
@@ -105,7 +112,7 @@ The demo video is the shot list in [docs/VIDEO.md](VIDEO.md). It is not recorded
 
 The install link stays blank until that site install is the one judges should use.
 
-After the contest, the items in [docs/freeze.md](freeze.md) stay out: Teamwork Graph routing, a playbook saved from a finished run, a separate lesson entity, deleting issues, Forge SQL, a `rovo:agentConnector` module, Custom UI, and Marketplace publishing. This draft does not schedule them.
+After the contest, the items still listed under What waits in [docs/freeze.md](freeze.md) stay out: a Teamwork Graph client, a separate lesson entity, deleting issues, Forge SQL, a `rovo:agentConnector` module, Custom UI, and Marketplace publishing. A graph client would need new scopes and a reinstall. This draft does not schedule that work. A playbook saved from a finished run is already in, as a memory fact, and the supervisor skill is unchanged. The research assignee hint is already in as well. It is a Jira search hint from `routingHintFromIssues`, with no graph read, and nothing is assigned. Marketplace and Teamwork Graph stay unchecked.
 
 ## Built with
 
@@ -121,7 +128,7 @@ Live end-to-end testing has not run. Do not treat this draft as a site you can o
 2. Create the Payments project from [demo/seed.md](../demo/seed.md). The issue text is [demo/seed.json](../demo/seed.json). Project key PAY. Epic "Ship payment refunds". Related Epic "Reconcile refund ledger".
 3. Open Ship payment refunds. Mention `conductor-router`. Ask it to plan the Epic. Read the blast-radius card in the reply and on the Run panel `run-panel`. Nothing is created yet.
 4. Dispatch is a separate action. The prompt asks before it calls `dispatch-run`, unless you already asked it to run the plan. Rovo shows its own card because that action is an update. The panel then shows one child per step.
-5. The same panel is where replay, fork, lessons, the approval gate, the budget badge, and the chaos line show up. The shot list in [docs/VIDEO.md](VIDEO.md) names each one with the action key or the function that drives it. Undo is not a button. The harness calls `enqueueCompensations` directly. On a site, that call is still off camera until a button exists, and a button is not in this build.
+5. The same panel is where replay, fork, lessons, the approval gate, the budget badge, and the chaos line show up. Hover a lozenge for the short why. When a research step's search named a person, the panel shows that hint and the child comment repeats it. The hint does not assign the issue. The shot list in [docs/VIDEO.md](VIDEO.md) names each one with the action key or the function that drives it. Undo is not a button. The harness calls `enqueueCompensations` directly. On a site, that call is still off camera until a button exists, and a button is not in this build.
 
 The development site named in the seed notes is for the December pass. It is not a public judge site, and this page does not publish its hostname.
 
@@ -133,3 +140,4 @@ Do not paste this section into Devpost.
 - Do not add a YouTube URL. Record from [docs/VIDEO.md](VIDEO.md) in the December window.
 - Do not claim a live Rovo transcript for [tests/scenarios/06-adversarial-tries.md](../tests/scenarios/06-adversarial-tries.md). That page still says the tries have not been executed live.
 - `CONDUCTOR_LLM` stays off. Do not deploy from this doc change. No manifest, scope, queue, entity, or storage edit belongs in this draft.
+- Do not describe `routingHintFromIssues` as a Teamwork Graph read. The graph client is still out. A playbook is a memory fact that already lands when a named run is done, not a Confluence page still to be built.
