@@ -28,19 +28,19 @@ I go back to the lesson and press Accept. The next plan starts with check-deps, 
 
 A separate development proof arms three faults on one research step. The panel line then reads three injected, three healed, zero duplicate writes. One child. One comment.
 
-One chat. A card before the writes. A lesson that changes the next plan. A gate opened by moving the child. A budget and an ETA. An undo that keeps the issue. A replay that adds nothing.
+One chat. A card before the writes. A lesson that changes the next plan. A named playbook the next plan reuses. A research hint names one person and assigns nobody. A gate opened by moving the child. A budget and an ETA. An undo that keeps the issue. A replay that adds nothing.
 
 <!-- narration:end -->
 
 ## How to record
 
-Record on the development site in the M5 window, after [demo/seed.md](../demo/seed.md). This page does not change Forge variables. Leave CONDUCTOR_LLM off. The three-step plan, the six-step plan, the gate, the status reply, replay, fork, and undo are the deterministic path. Cut from a running panel to the finished panel. The step deadline is 12 minutes and the watchdog interval is five minutes. Do not film either wait.
+Record on the development site in the M5 window, after [demo/seed.md](../demo/seed.md). This page is the shot list for that later recording. It is not a claim that the cut has been filmed. This page does not change Forge variables. Leave CONDUCTOR_LLM off. The three-step plan, the six-step plan, the gate, the status reply, replay, fork, and undo are the deterministic path. Cut from a running panel to the finished panel. The step deadline is 12 minutes and the watchdog interval is five minutes. Do not film either wait. Do not film the poll climbing from 2 seconds to 30 seconds. `nextPollDelayMs` refreshes a `running` or `awaiting-review` panel on its own. Cut on the next status change. Hover a lozenge for the short why, and move on.
 
 Rovo's own confirm card is what a person accepts. `dispatchRun` does not read a confirm field. `plan-split` is CREATE and `dispatch-run` is UPDATE, so the product shows that card.
 
 Undo has no Rovo action and no panel button. Run `enqueueCompensations` off camera, the way scenario `blast-undo` does, then film the board and the Effects list.
 
-The budget and the ETA are the Rovo reply from `get-run-status`. `loadRun` already attaches `schedule` for a later badge. The panel header draws the status lozenge and, once a counter has moved, the chaos line. The badge copy is the 2026-11-28 item. Film the reply.
+The budget and the ETA are the Rovo reply from `get-run-status` and the header badge from `budgetBadgeCopy`. `loadRun` attaches `schedule`. The panel header draws the status lozenge, that badge, and, once a counter has moved, the chaos line. Film the reply and the badge. Hover the waiting-gate lozenge. The tooltip text is `stepWhy`, clipped to 180 characters. `runWhy` is the run lozenge, and only while the run is awaiting review. `planning` does not poll.
 
 The chaos shot is a second run. The development fault gate is the one `isFaultInjectionEnabled` opens for a development app. Do not film the webtrigger secret or the variable value. `devDispatchWebtrigger` with an injectFault body returns the gate result and does not plan.
 
@@ -55,9 +55,9 @@ The Seconds column is the picture, including a short hold after the spoken line.
 | 12 | Empty panel | Issue panel `run-panel` (title Conductor run) on Epic Ship payment refunds, then Rovo on `conductor-router`. The starter "Plan and run this Epic" is visible. | `loadRunsForIssue` |
 | 22 | Blast card, under the threshold | Rovo reply, then the Run tab blast card. Three steps, no new child in the navigator. | Action `plan-split`, `planSplit`, `previewBlastRadius`, `panelModel` |
 | 16 | Dispatch | Rovo reply with the run moving to running. Run tab step table, one child per step. | Action `dispatch-run`, `dispatchRun`, `startRun` |
-| 24 | Lesson, before | Lessons tab, status proposed. Then a second three-step plan whose graph matches the first. Leave it proposed. | `recordFailureLesson`, then action `plan-split` through `applyMemoriesToPlan` |
+| 22 | Lesson, before | Lessons tab, status proposed. Then a second three-step plan whose graph matches the first. Leave it proposed. | `recordFailureLesson`, then action `plan-split` through `applyMemoriesToPlan` |
 | 22 | Approval gate on the graph | Rovo plan reply and the Run tab graph. Six seed steps plus "Approve blast radius". The lesson is still proposed. | Action `plan-split`, `applyBlastGate`, `gateInsertion` |
-| 14 | Gate stays waiting | Run tab graph and step table after dispatch. Gate child exists. Dependents are waiting. | Action `dispatch-run`, `startRun`, `isApprovalGate` |
+| 14 | Gate stays waiting | Run tab graph and step table after dispatch. Gate child exists. Dependents are waiting. Hover the gate lozenge. | Action `dispatch-run`, `startRun`, `isApprovalGate`, `stepWhy`, `layoutDependencyGraph`, `nextPollDelayMs` |
 | 18 | Budget and critical-path ETA | Rovo reply of get-run-status while the gate is waiting. | Action `get-run-status`, `getRunStatus`, `scheduleFor`, `criticalPathOf` |
 | 20 | Approve by transitioning the child | The gate's child issue. Transition it to Done. Then the Run tab: the gate is done and a dependent leaves waiting. | Trigger `child-issue-updated`, `childIssueUpdated`, `approveGate` |
 | 20 | Replay | Run tab flight recorder, then Replay dry-run and the dry-run diff. | `buildTimeline`, `scrubTo`, action `replay-run`, `replayRun` |
@@ -65,8 +65,10 @@ The Seconds column is the picture, including a short hold after the spoken line.
 | 20 | Compensating undo | Jira board and the Run tab Effects list, after the off-camera call. Children are Done and labelled. Comments are gone. | `planCompensations`, `enqueueCompensations` |
 | 10 | Accept the lesson | Lessons tab, Accept. | Resolver `lessonOp`, `acceptLesson` |
 | 22 | Lesson, after | Rovo plan reply, Run tab dependency graph, Recall tab, Epic comment. Three steps, so the score stays under the threshold. | Action `plan-split`, `applyMemoriesToPlan`, `publishPlanCard` |
-| 22 | Chaos counters | Run tab header line on the proof run. | `injectFault`, `chaosSummary`, `readChaosCounters` |
-| 8 | End card | Title card: preview, lesson, gate, budget, undo, replay. | `loadRun` |
+| 20 | Chaos counters | Run tab header line on the proof run. | `injectFault`, `chaosSummary`, `readChaosCounters` |
+| 12 | Named playbook | Rovo plan reply, then the Run tab graph. The goal names the playbook. The second plan reuses that DAG. No Confluence page. | `savePlaybookFromRun`, `selectPlaybook`, action `plan-split` |
+| 10 | Assignee hint | Research child comment and the Run tab header line. One sentence. Nobody is assigned. | `routingHintFromIssues`, `routingHintSentence`, `routingHintCopy` |
+| 8 | End card | Title card: preview, lesson, playbook, hint, gate, budget, undo, replay. | `loadRun` |
 
 ### Empty panel
 
@@ -108,13 +110,15 @@ Send all six plan steps from the seed. Six children score 6, which meets `BLAST_
 
 `startRun` creates the gate's child with the same child-issue effect as any other step, stores the gate as waiting, and does not push `step-queue`. `isApprovalGate` is that check. A step whose dependsOn lists the gate stays waiting. The watchdog does not scan waiting rows. The step table shows the gate's child key and attempt 0.
 
+Hover the gate lozenge. Tooltip shows `stepWhy`, the same gate sentence as the banner, clipped to 180 characters. Row order is `layoutDependencyGraph`: depth, then `idx`. Wave, status, and the hover text are not sort keys, so the row stays put when the lozenge changes. While this run is `running`, `nextPollDelayMs` refreshes the panel. Do not hold for the 30 second cap. `planning` does not poll.
+
 ### Budget and critical-path ETA
 
 Ask Rovo for status while the gate is still waiting. Action key `get-run-status`. `getRunStatus` calls `scheduleFor` and `criticalPathOf` in `src/run/criticalPath.js` on the steps it already loaded, and `readRunBudget` in `src/run/budget.js`. `publicRun` in `src/actions/contract.js` puts the budget on the run. The reply also has `run.criticalPath` (indexes, keys, durationMs), `run.eta` (remainingMs, finishAt), and `run.budgetOutlook`.
 
 `initialRunBudget` sets the caps from `RUN_MAX_STEPS`, `RUN_MAX_MODEL_CALLS` (28), and `RUN_WALL_CLOCK_MS` (8 times `STEP_DEADLINE_MS` in `src/run/dependencies.js`). The waiting gate stays on the path. A done step contributes nothing, which is why this shot is before the transition. `isWithinRunBudget` is a read. Going over a cap would leave the run status unchanged. This plan is inside the caps. Nothing here is written back onto `run.budget`.
 
-The same numbers sit on `schedule` from `loadRun`. The header does not paint them in this build.
+The same numbers sit on `schedule` from `loadRun`. The header paints them with `budgetBadgeCopy`.
 
 ### Approve by transitioning the child
 
@@ -152,6 +156,14 @@ A second run, one research step, matching scenario `chaos-proof`. With the devel
 
 Cut across the deadline. The first drain leaves the step running. The watchdog pass after the deadline is the kill's heal.
 
+### Named playbook
+
+Film this after a run has reached `done` with a line `[Conductor playbook name]` and a slug in the goal. `savePlaybookFromRun` stores that DAG as a memory fact (memType fact). The supervisor skill `conductor-playbook` is unchanged. The next `plan-split` calls `selectPlaybook` on memories it was already going to load. A hit seeds the plan, and `applyMemoriesToPlan`, `applyBlastGate`, and `applyBudgetReplan` still run. Film the second plan's graph. Do not open Confluence. A run that is still `planning`, blocked, failed, or awaiting review does not write the fact. If there is no saved fact, the graph is the caller's steps.
+
+### Assignee hint
+
+Open the research child's comment after that step has finished, and the Run tab header on the same run. `routingHintFromIssues` counted people on the Jira search the research worker already ran. The sentence on both surfaces is `routingHintSentence`, also printed by `routingHintCopy`. An assignee reads as a likely owner. When nobody is assigned, the reporter reads as a likely prior contributor. A component name with no person leaves the comment and the panel as they were. Do not assign the child on camera. Do not open a Teamwork Graph screen. The seed issues do not name an assignee. On a site, the creator is often the reporter, so the sentence may name that person. If the search names nobody, skip the spoken hint and show the comment without that line.
+
 ### End card
 
 Hold the title. `loadRun` is the read behind every panel shot on this page: the card, the graph, the lesson lists, the recorder, the chaos line, and the schedule the badge will draw later.
@@ -164,9 +176,12 @@ Hold the title. `loadRun` is the read behind every panel shot on this page: the 
 - Blast-radius preview and compensating undo. `previewBlastRadius` before any child, then `enqueueCompensations` on the board.
 - Run budget and critical-path ETA. The Rovo reply of `get-run-status`, from `scheduleFor`, while a waiting gate is still on the path.
 - Chaos and self-heal. The header line from `chaosSummary` after `injectFault`.
+- A named playbook. `savePlaybookFromRun` after `done`, then `selectPlaybook` on the next `plan-split`. The graph is the picture. No Confluence page.
+- An assignee hint. `routingHintFromIssues` on the research search this app already runs. The comment and `routingHintCopy` show one sentence. Nothing is assigned, and the Teamwork Graph API is not on screen.
+- Panel poll and hover. `nextPollDelayMs` on a running panel, cut short. Hover is `stepWhy` on the waiting gate, clipped to 180 characters. `layoutDependencyGraph` keeps the row.
 
 The Best Agents beat is the allowlist in the narration, and the workers showing up as step rows on the panel.
 
 ## Files the shots read
 
-`src/actions/index.js`, `src/actions/contract.js`, `src/resolvers/index.js`, `src/resolvers/panelData.js`, `src/frontend/index.jsx`, `src/frontend/status.js`, `src/frontend/graph.js`, `src/blast/preview.js`, `src/run/approval.js`, `src/run/stateMachine.js`, `src/run/budget.js`, `src/run/criticalPath.js`, `src/run/dependencies.js`, `src/run/leadLoop.js`, `src/memory/lessons.js`, `src/memory/index.js`, `src/memory/lessonText.js`, `src/triggers/childIssueUpdated.js`, `src/effects/index.js`, `src/chaos/faults.js`, `src/chaos/counters.js`, `src/dev/devDispatch.js`, `src/watchdog/index.js`, `src/recorder/replay.js`, `src/recorder/fork.js`, `src/recorder/timeline.js`, `src/recorder/graph.js`, `prompts/router.md`, `demo/seed.md`, `demo/seed.json`, `docs/freeze.md`, `docs/DESIGN.md`, `docs/superagent-architecture.md`, `tests/simulation/scenarios.test.mjs`, `tests/simulation/budget.mjs`.
+`src/actions/index.js`, `src/actions/contract.js`, `src/resolvers/index.js`, `src/resolvers/panelData.js`, `src/frontend/index.jsx`, `src/frontend/status.js`, `src/frontend/graph.js`, `src/frontend/poll.js`, `src/blast/preview.js`, `src/run/approval.js`, `src/run/stateMachine.js`, `src/run/budget.js`, `src/run/criticalPath.js`, `src/run/dependencies.js`, `src/run/leadLoop.js`, `src/memory/lessons.js`, `src/memory/index.js`, `src/memory/lessonText.js`, `src/memory/playbook.js`, `src/worker/routingHint.js`, `src/triggers/childIssueUpdated.js`, `src/effects/index.js`, `src/chaos/faults.js`, `src/chaos/counters.js`, `src/dev/devDispatch.js`, `src/watchdog/index.js`, `src/recorder/replay.js`, `src/recorder/fork.js`, `src/recorder/timeline.js`, `src/recorder/graph.js`, `prompts/router.md`, `demo/seed.md`, `demo/seed.json`, `docs/freeze.md`, `docs/DESIGN.md`, `docs/superagent-architecture.md`, `tests/simulation/scenarios.test.mjs`, `tests/simulation/budget.mjs`.

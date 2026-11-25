@@ -248,6 +248,8 @@ These are code enums. The manifest test does not list them. The same test file s
 
 **Playbooks (novelty #9).** A saved DAG is a `memory` fact (`memType` `fact`), not a new entity and not a Confluence page. The supervisor skill `conductor-playbook` is unchanged: same seven actions. The name is a slug on `run.goal` after `[Conductor playbook name]`. The DAG is JSON after `[Conductor playbook]`. `savePlaybookFromRun` writes only when status is `done`. `selectPlaybook` runs inside `plan-split` on memories that call already loads. No new action, scope, queue, or attribute.
 
+**Panel poll, graph, and hover (optimisation item 1).** Landed. `nextPollDelayMs` waits 2 seconds on `running` and `awaiting-review`, then doubles to 30 seconds while the visible snapshot is unchanged. A failed load backs off and does not shorten a wait already in use. `done`, `blocked`, `failed`, `planning`, and an Epic with no run stop the timer. `layoutDependencyGraph` sorts by depth, then `idx`. The twelve stored statuses share six lozenge colours in pairs, and the label is the status name. Run, step, and graph lozenges show `stepWhy` or `runWhy`, clipped to 180 characters. No new resolver, KVS query, or write. Shorter per-type watchdog bases (optimisation item 3) stay unset.
+
 ## What waits until after Codegeist
 
 These are not on the M3–M6 calendar. They also need a manifest or a behaviour change this freeze forbids.
@@ -258,7 +260,6 @@ These are not on the M3–M6 calendar. They also need a manifest or a behaviour 
 - **`setFields` and `restoreFields`.** The blast card can name them. `EFFECT_KINDS` does not include them, and the applier does not run them.
 - **Event kinds `blast.previewed` and `run.undone`.** `docs/blast-radius.md` still describes them. `EVENT_KINDS` does not, and nothing appends them. `journalDetail` is unused by the recorder. The 2026-11-25 DESIGN.md edit says so, and does not add the kinds.
 - **Shorter per-workerType claim deadlines** (the rest of optimisation item 3). The claim is still 12 minutes for every worker, and every retry base is that same window. Later retries already double, with jitter that only shortens. Effect backoff stays 5/10/20/40 seconds with no jitter. A different base per type would be a new SLO and would move the first retry the chaos scenario waits out.
-- **Panel poll backoff and a hover reason** (optimisation item 1). The 2026-11-28 copy for an empty Epic, a blocked step, awaiting-review, and the budget badge landed in PR #67. The poll backoff did not.
 - **A run-level token cap.** `usedTokens` is recorded. The limit that exists is per-call `max_completion_tokens`.
 - **`rovo:agentConnector`.** Not in the manifest.
 - **Custom UI for the timeline.** The panel stays UI Kit.
@@ -266,7 +267,7 @@ These are not on the M3–M6 calendar. They also need a manifest or a behaviour 
 - **Forge SQL.** The store stays the Custom Entity Store. The spike report is `docs/spikes/WP0-REPORT.md`.
 - **Production and staging.** Not a contest environment.
 
-Optimisation items that are already in, and stay in: schema repair with one retry, the 1–8 step cap, cited lesson ids, `Retry-After`, effect counters, and comment batching. The injection scenario, including `injection-carry`, stays the check that a ticket cannot add effects. The 2026-11-29 review (PR #71) re-read the prompts against the allowlist. It did not add an action.
+Optimisation items that are already in, and stay in: schema repair with one retry, the 1–8 step cap, cited lesson ids, `Retry-After`, effect counters, comment batching, and panel poll backoff with the hover reason (`nextPollDelayMs`, `stepWhy`, `runWhy`). The injection scenario, including `injection-carry`, stays the check that a ticket cannot add effects. The 2026-11-29 review (PR #71) re-read the prompts against the allowlist. It did not add an action.
 
 ## Open risks
 

@@ -1,8 +1,8 @@
-# Ticket Conductor — Design (as built, 2026-11-11)
+# Ticket Conductor — Design (as built, 2026-11-24)
 
 > **中文摘要**：Ticket Conductor 是 Codegeist 2026 参赛作品。受限的 Router（`rovo:agent`）只受理和入队；每个子任务是一张 Jira 子工单，Forge 里有 run、step、effect、memory、event 五类记录；Worker 是异步队列消费者（最长 900 秒）；Jira 写操作走按 request key 去重的 effects 队列。已在模拟器里跑通的行为：爆炸半径预览与补偿撤销、审批门作为 DAG 节点（计划插入、lead 波次的 `gateLeadDrafts`、子工单流转审批）、运行预算与关键路径 ETA、混沌自愈。十一月只做架构、文档和模拟测试，不跑真实 Jira 或 Rovo，CONDUCTOR_LLM=off。截止：2026-12-22 12:00 PT。
 
-This note describes the code `src/` and `tests/simulation/` run. The attribute lists, scopes, queues, and module keys are [docs/freeze.md](freeze.md). The lead loop, lessons, flight recorder, and skill briefs are [docs/superagent-architecture.md](superagent-architecture.md). Where an older paragraph in this file disagrees with those two, or with the code, the code wins. Nothing here adds an entity, a scope, a queue, an attribute, or a step status.
+This note describes the code `src/` and `tests/simulation/` run. The attribute lists, scopes, queues, and module keys are [docs/freeze.md](freeze.md). The lead loop, lessons, flight recorder, and skill briefs are [docs/superagent-architecture.md](superagent-architecture.md). Where an older paragraph in this file disagrees with those two, or with the code, the code wins. Nothing here adds an entity, a scope, a queue, an attribute, or a step status. Sections 2.7 and 2.8 are the panel poll and the Jira assignee hint that landed after the 2026-11-11 manifest review in section 4. Playbooks are already in section 2.6.
 
 `src/__tests__/designDoc.test.js` fails `npm test` when a backticked repo path in this file is missing, or when a backticked name that contains a capital letter is not exported from `src/`. Status words, scenario names, and field paths are backticked as well. They are not exports, and the test does not treat them as exports.
 
@@ -12,11 +12,11 @@ Goals, demoable from the simulator:
 
 1. A caller asks for a plan. `planSplit` stores 1–8 work steps and returns a blast-radius card. It does not write to Jira.
 2. `dispatchRun` calls `startRun`. Each step gets one child issue. Ready steps run on `step-queue`. A step whose `step.dependsOn` is not done stays `waiting`.
-3. The issue panel shows the run, the card from `panelModel`, and the chaos line from `chaosSummary` once a counter has moved.
+3. The issue panel shows the run, the card from `panelModel`, and the chaos line from `chaosSummary` once a counter has moved. `nextPollDelayMs` refreshes a `running` or `awaiting-review` run. A lozenge hover is `stepWhy` or `runWhy`.
 4. The watchdog retries a stuck `queued` or `running` step. A duplicate effect key does not apply twice.
-5. On `done`, the summarize worker writes a summary and decisions. A later `planSplit` can apply an accepted lesson.
+5. On `done`, the summarize worker writes a summary and decisions. A later `planSplit` can apply an accepted lesson, or reuse a named playbook fact from a finished run (`savePlaybookFromRun`, `selectPlaybook`).
 
-Non-goals for the contest: Marketplace publishing, Teamwork Graph writes, a lesson entity, deleting an issue, production or staging deploys, and a paid external LLM. `CONDUCTOR_LLM=off` stays set except the recording window in [docs/milestones.md](milestones.md).
+Non-goals for the contest: Marketplace publishing, a Teamwork Graph client (a graph read or a graph write needs new scopes and a reinstall), a lesson entity, deleting an issue, production or staging deploys, and a paid external LLM. The research assignee hint in section 2.8 is the Jira search the worker already runs. `CONDUCTOR_LLM=off` stays set except the recording window in [docs/milestones.md](milestones.md).
 
 ## 2. Architecture
 
@@ -79,6 +79,24 @@ On run `done`, the summarize worker calls `writeBack`. That stores memory rows a
 `planSplit` calls `applyMemoriesToPlan` before it stores steps. Only an accepted lesson with votes at least 1 and keyword overlap changes the plan. Recall returns accepted lessons inside 1536 bytes. The lead loop is specified in [docs/superagent-architecture.md](superagent-architecture.md).
 
 A finished run can also leave a playbook. That is a `memory` fact, not the supervisor skill `conductor-playbook`, and not a Confluence page. `planSplit` reads an explicit slug from `playbook` on the handler payload or from a line `[Conductor playbook name]` in the goal, and stores that line on `run.goal`. `savePlaybookFromRun` runs only when the run status is `done` and that line is present. The text after `[Conductor playbook]` is the step titles, worker types, skills, and `step.dependsOn` edges. Child issue keys, outputs, and effect results are left out. A later `planSplit` calls `selectPlaybook` on the project memories it was already going to load. A hit seeds the plan, then `applyMemoriesToPlan`, `applyBlastGate`, and `applyBudgetReplan` still run. A miss, an expired row, or a template that fails those checks keeps the caller's steps. A second plan that stays in `planning` does not write another fact. The same name on a newer `done` run supersedes the old row. Scenario `playbook-reuse`.
+
+### 2.7 Panel poll, layout, and hover
+
+Optimisation item 1. The code is `src/frontend/poll.js`, `src/frontend/graph.js`, `src/frontend/status.js`, and `src/frontend/index.jsx`. No new resolver, no new KVS query, and no write.
+
+`nextPollDelayMs` is the wait. `isRunning` is true for `running` and `awaiting-review`. Those start at `POLL_MIN_MS` (2 seconds) and double up to `POLL_MAX_MS` (30 seconds) while `pollSnapshot` is unchanged. The fingerprint is the run id and status, `runWhy`, each step's status, attempt, child key, and `stepWhy`, the effect statuses, and how many flight-recorder events there are. The lozenge colour is not a separate field in that fingerprint. A refresh that leaves those values unchanged doubles the wait. A status change, a step attempt, a lesson line, or an effect status starts the wait at 2 seconds again. A failed load backs off, and that backoff does not shorten a wait already in use. `done`, `blocked`, `failed`, `planning`, and an Epic with no run return null, and the timer stops. `planning` stays on Refresh. The next load that sees `running` starts the timer. The panel still loads through `loadRunsForIssue` and `loadRun`.
+
+`layoutDependencyGraph` orders rows by depth, then `idx`. Depth is the longest dependency chain above the step. Wave, status, and the hover reason are not sort keys. `summarize` stays off the graph.
+
+`statusLozenge` maps the twelve stored run, step, and effect statuses onto UI Kit's six lozenge colours, in pairs. `planning` and `queued` are `default`. `waiting` and `pending` are `new`. `running` and `applying` are `inprogress`. `awaiting-review` and `retrying` are `moved`. `blocked` and `failed` are `removed`. `done` and `applied` are `success`. The label is the status name, so two statuses that share a colour still read as different words.
+
+The run lozenge, the step-table lozenge, and the graph lozenge use Tooltip from `@forge/react` when the reason string is non-empty. The run text is `runWhy` (the lead pause). The step and graph text is `stepWhy` (a blocked or failed reason, a waiting gate, a watchdog retry, or a lesson citation). Both are clipped to 180 characters. An empty reason leaves the lozenge unwrapped.
+
+### 2.8 Research assignee hint
+
+A spike of novelty #8 that stays on the frozen scopes. `routingHintFromIssues` in `src/worker/routingHint.js` runs inside the research worker, after the Jira search that worker already performs with `read:jira-work`. The extra fields are `JIRA_ROUTING_FIELDS` (assignee, reporter, components). The most frequent assignee wins. A reporter is used when the search named no assignee. A component name with no person returns null. The stored object has source `jira-work`. It is written on `step.output.routingHint` only when a person was named, so a search that names nobody does not grow the row. The issue list on that output drops those routing fields and keeps the shape the comment already used.
+
+`publicRoutingHint` checks that shape. `publicStatusStep` copies a valid hint onto the step `getRunStatus` already returns, and omits the key otherwise. The panel prints `routingHintCopy`. That string is `routingHintSentence`: "Likely owner" for an assignee, and "Likely prior contributor" for a reporter. The research comment gains the same sentence inside the comment this worker already enqueues (`research-comment`). Nothing is assigned. No effect kind is added. This function does not call the Teamwork Graph API. Scenario `routing-hint` in `tests/simulation/scenarios.test.mjs`. The measured totals in `tests/simulation/budget.mjs` are 195,666 reads (cap 226,000) and 66,052 writes (cap 76,000).
 
 ## 3. Data model
 
@@ -213,7 +231,7 @@ Novelty #6. `initialRunBudget` in `src/run/budget.js` sets `budget.maxSteps` fro
 
 `criticalPathOf` and `scheduleFor` in `src/run/criticalPath.js` run on steps the caller already holds. Nothing is written back onto `run.budget`. Duration is the 12 minute deadline unless the step or its input carries a positive integer `input.durationMs`. `summarize` contributes nothing and is omitted. A `done` step contributes nothing. A waiting approval gate stays on the path. A running step with no specific duration uses the time left until `step.deadlineAt`. `scheduleFor` returns criticalPath (indexes, keys, durationMs), eta (remainingMs, finishAt), and budgetOutlook (over, reasons). Outlook reasons are `wall-clock`, `steps`, and `model-calls`. Equal to a cap is still inside, so eight serial default steps are not merged.
 
-`getRunStatus` calls `scheduleFor` and returns budget, criticalPath, eta, budgetOutlook, and effectMetrics (`applied`, `deduped`, `retried`). `applied` and `retried` are counted from effect rows. `deduped` is the in-process tally plus `budget.effects.deduped` when a budget write that was already happening flushed it. `loadRun` attaches the same schedule for a later panel badge. The panel does not draw that badge yet. That copy is the 2026-11-28 item in [docs/milestones.md](milestones.md).
+`getRunStatus` calls `scheduleFor` and returns budget, criticalPath, eta, budgetOutlook, and effectMetrics (`applied`, `deduped`, `retried`). `applied` and `retried` are counted from effect rows. `deduped` is the in-process tally plus `budget.effects.deduped` when a budget write that was already happening flushed it. `loadRun` attaches the same schedule. The panel header draws `budgetBadgeCopy` from it: steps, model calls, elapsed time against the wall clock, and the ETA.
 
 `planSplit` calls `applyBudgetReplan` once, after lessons and the blast gate, before `prepareStepDraft` and `createSteps`. One call joins one cheap pair or joins nothing. Cheap means a planned duration of at most 12 minutes, and the step is not `approval`, `summarize`, `running`, `done`, `failed`, or `blocked`. The merged step keeps the upstream worker type. Its duration is the longer of the two, not the sum. Indexes come back as 0..n-1. Reasons: `within-budget`, `merged`, `merged-still-over`, `no-cheap-pair`, `merge-would-not-help`. A merge adds `detail.budgetReplan` on the existing `plan.created` event. It does not append kind `replan`. `replan` is the stall note from the watchdog. The lead does not merge. Spawned steps are created after the plan is stored.
 
