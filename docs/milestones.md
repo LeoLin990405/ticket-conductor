@@ -73,7 +73,7 @@ First live use of the demo site. The LLM stays off (`CONDUCTOR_LLM=off`) so this
 - **2026-12-03** — Live happy path with the LLM off: plan, dispatch, one child per step, one comment per child, one Epic memory comment.
 - **2026-12-04** — Live dependency waves and the lead stop/spawn path on the demo Epic.
 - **2026-12-05** — Live stuck step via `CONDUCTOR_DEMO_STUCK_STEP`, one watchdog retry, then turn the flag off.
-- **2026-12-06** — Live approval gate and a human resume from a comment on the Epic.
+- **2026-12-06** — Live approval gate: move the gate's child issue to Done. That transition calls `approveGate`. An Epic comment does not release the gate; `conductor continue` resumes an awaiting-review run.
 - **2026-12-07** — Live lesson: one failed run, accept the lesson, the next plan starts with check-deps. Note the KVS read delta.
 - **2026-12-08** — Live flight recorder: replay adds no writes; fork reruns only the downstream step.
 - **2026-12-09** — Rovo UI pass for conductor-router and the handoff agent. Actions only. Fix prompt or manifest bugs found in that pass.
