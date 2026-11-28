@@ -1,6 +1,6 @@
 # Blast radius and compensating undo
 
-Design for novelty #4 (see [docs/novelty.md](novelty.md)). The preview is wired. `plan-split`, `startRun` (before it enqueues), `get-run-status`, and the Run panel call `previewBlastRadius` on steps they already hold. The card is not stored. Compensating kinds are still descriptors only. `enqueueEffect` still accepts only `createIssue`, `comment`, and `transition`.
+Design for novelty #4 (see [docs/novelty.md](novelty.md)). The preview is wired. `plan-split`, `startRun` (before it enqueues), `get-run-status`, and the Run panel call `previewBlastRadius` on steps they already hold. The card is not stored. `enqueueEffect` accepts `createIssue`, `comment`, `transition`, `closeIssue`, `recordRemovedComment`, and `restoreStatus`. `planCompensations` describes the undo. `enqueueCompensations` pushes those descriptors. There is no panel Undo button and no Rovo undo action. `setFields` and `restoreFields` are still descriptors only. `blast.previewed` and `run.undone` are not event kinds. They are not in `EVENT_KINDS`, and the recorder does not append them. `journalDetail` can build a small detail. Nothing in the log calls it. Later sections that say M2 may add those two kinds are the older proposal. They were not added.
 
 The pure functions live in `src/blast/preview.js`. Unit tests are in `src/blast/__tests__/preview.test.js`. They do not boot the simulator and they do not call Jira.
 
@@ -21,13 +21,13 @@ A plan does not choose its Jira writes at runtime. The writes are templates.
 | Lead, after a wave | `comment` on the Epic | `wave-report:<wave>` | `postWaveReport` in `src/run/leadLoop.js`. Header `[Conductor wave]`. |
 | Watchdog, when a step exhausts retries | `comment` on the Epic | `watchdog-blocked` | `src/watchdog/watchdog.js` |
 
-The request key is `sha256("<runId>|<stepId>|<kind>|<discriminator>")` from `requestKeyFor` (`src/effects/requestKey.js`). The attempt number is not part of it. A run-level comment uses an empty step segment. `plannedRequestKey` in the stub uses that same string. For the three kinds the queue accepts today, the digest matches `requestKeyFor`. The stub also hashes `setFields` and the compensating kinds, which `requestKeyFor` still rejects.
+The request key is `sha256("<runId>|<stepId>|<kind>|<discriminator>")` from `requestKeyFor` (`src/effects/requestKey.js`). The attempt number is not part of it. A run-level comment uses an empty step segment. `plannedRequestKey` in the stub uses that same string. `requestKeyFor` accepts the six `EFFECT_KINDS`, including the compensating kinds, so those digests match. It rejects `setFields`. The stub still hashes `setFields`.
 
-The effect applier (`src/effects/applier.js`) is the only Jira writer. It claims the row (`pending` or `retrying` to `applying`), calls `applyJiraEffect`, and stores `result`. A comment that only has `childOfStepId` waits until the step's `childIssueKey` appears, then re-pushes itself without spending a try. Applied and failed rows are never sent to Jira again. `result` today is `{issueKey}`, `{commentId}`, or `{transitionId}`. There is no before-image.
+The effect applier (`src/effects/applier.js`) is the only Jira writer. It claims the row (`pending` or `retrying` to `applying`), calls `applyJiraEffect`, and stores `result`. A comment that only has `childOfStepId` waits until the step's `childIssueKey` appears, then re-pushes itself without spending a try. Applied and failed rows are never sent to Jira again. A create stores `{issueKey}`. A comment stores `{commentId}`. A transition stores `{transitionId}`, and `before` plus `after` when the issue had a status. `setFields` is not applied, so it has no result.
 
-`src/effects/jira.js` has no field-edit route and no delete route. The manifest scopes are `read:jira-work` and `write:jira-work`. Undo must stay inside those scopes.
+`src/effects/jira.js` deletes a comment for `recordRemovedComment`. It does not delete an issue, and it has no `setFields` route. The manifest scopes are `read:jira-work` and `write:jira-work`. Undo stays inside those scopes.
 
-The fake board (`tests/simulation/fakes.mjs`) matches that surface. `POST /rest/api/3/issue` creates `PAY-101` upward (`nextNumber` starts at 100). Seed issues are `PAY-1` through `PAY-6`. Comments are appended to `mutations` and are not stored on the issue. `GET/POST .../transitions` knows `In Progress` (id `21`) and `Done` (id `31`). Any other path, including comment delete and issue edit, returns 404. `mutations` is append-only.
+The fake board (`tests/simulation/fakes.mjs`) matches that surface. `POST /rest/api/3/issue` creates `PAY-101` upward (`nextNumber` starts at 100). Seed issues are `PAY-1` through `PAY-6`. A comment is stored on the issue and appended to `mutations`. `DELETE .../comment/{id}` removes it, and a missing comment is 404. `PUT .../issue/{key}` updates `fields`, including `labels`. `GET/POST .../transitions` knows `In Progress` (id `21`) and `Done` (id `31`). An issue delete is not a route. `mutations` is append-only.
 
 The Run panel (`src/frontend/index.jsx`) already shows a plan card, the dependency graph, the flight recorder, and a flat effect list (`kind · status`). `loadRun` in `src/resolvers/panelData.js` loads steps, events, and effects. Effects use `listEffectsByRun(runId, { limit: 50 })`.
 
@@ -44,7 +44,7 @@ Certain rows, in step order:
 - One `createIssue` / `child-issue` per remaining step, including a planned `summarize` step. `startRun` creates that child. The description text is not copied onto the card. Dispatch still builds it with `buildCreateIssuePayload` (goal, step title, brief). The card records project, parent, summary, and issue type.
 - One child comment when the template table has a discriminator. `research`, `draft-spec`, and `check-deps` win even if `step.skill` is set, because the builtin skill path keeps the worker comment. `risk-review` and `test-plan`, and any other step that has a `skill` but no builtin comment, use `skill-full-output`. `summarize` and `approval` get no child comment.
 - One `transition` when `step.input.transitionTo` is a non-empty string. No built-in worker reads this field yet. It is the template slot M2 enqueues, and the card lists it so the gate can see it. `transitionTarget: 'epic'` or `transitionIssueKey` aims it at an existing issue. Otherwise the target is the child of that step.
-- One `setFields` when `step.input.fields` is a non-empty object. Same target rules, with `fieldsTarget` and `fieldsIssueKey`. Values on the card are clipped to 80 characters. `setFields` is not in `EFFECT_KINDS` yet. M2 adds it beside the other three kinds, in the allowlist, in `validateEffectPayload`, and in `applyJiraEffect` (`PUT /rest/api/3/issue/{key}` with only the named fields).
+- One `setFields` when `step.input.fields` is a non-empty object. Same target rules, with `fieldsTarget` and `fieldsIssueKey`. Values on the card are clipped to 80 characters. `setFields` is not in `EFFECT_KINDS`. The applier does not run it. The card can still name the field edit.
 - The plan-citation comment when `planCard` is non-empty. Certainty `certain`. `stepId` null.
 - The memory comment when the plan has any step. Certainty `if-done`. It is not enqueued at dispatch.
 
@@ -112,11 +112,11 @@ M2 renders `panelModel(card)` on the Run tab, above the existing plan-card `Sect
 
 Show the card while the run is `planning`, and keep showing the recomputed card after dispatch. `loadRun` already has the steps. Do not add a store query just for the card. `appliedRequestKeys` can be taken from the effects that load already returned.
 
-The Undo button is M2, under the Effects heading. `appearance="danger"`. Disabled unless the run is `done` or `blocked` and at least one effect is `applied`. A `Modal` confirms it. The copy says the children will be closed, not deleted. The button calls a resolver that enqueues the compensations. It is not a new Rovo action. Adding one later is an interface change and belongs in `docs/TASKS.md` in that PR.
+The Undo button was sketched for M2, under the Effects heading: `appearance="danger"`, disabled unless the run is `done` or `blocked` and at least one effect is `applied`, a `Modal` that says the children will be closed, not deleted, calling a resolver that enqueues the compensations. That button was not added. There is no panel button and no Rovo undo action. Scenario `blast-undo` calls `enqueueCompensations`. Adding an action later is an interface change and belongs in `docs/TASKS.md` in that PR.
 
 ## (b) Compensating effects
 
-`planCompensations(effects)` reads effect rows and returns descriptors. It does not enqueue. M2 enqueues each descriptor with the existing `enqueueEffect` once the new kinds are on `EFFECT_KINDS`. Same `effect-queue`, same applier, same `putEffectIfAbsent`.
+`planCompensations(effects)` reads effect rows and returns descriptors. It does not enqueue. `enqueueCompensations` enqueues each descriptor with `enqueueEffect`. The compensating kinds are on `EFFECT_KINDS`. Same `effect-queue`, same applier, same `putEffectIfAbsent`. `setFields` and `restoreFields` are not.
 
 Pass `listEffectsByRun(runId)` with **no limit**. The panel helper's `limit: 50` is the wrong call. The Forge adapter already pages at 100 when limit is omitted. Do not also scan `by-status`.
 
@@ -200,19 +200,19 @@ Lead loop: wired. `gateLeadDrafts` runs before the spawned rows are stored. It c
 
 - Replay does not call `planCompensations` and does not enqueue. It may attach a recomputed card. Each certain request key is classified with `lookupAppliedEffect`, the same as today. After undo, forward keys are still `already-applied-skipped`. Compensation keys are separate. `duplicateWrites` stays 0.
 - Fork preview omits `done` prefix steps, so Undo of the fork does not close the original children. Those children have no `applied` `createIssue` on the fork's run id. Compensations are planned from effects whose `runId` is the run being undone.
-- M2 may append `blast.previewed` once, with `journalKey` `blast-preview:<runId>`, skipping the append when that key already has an event. `detail` is `journalDetail(card)`. M2 may append `run.undone` when the compensations have been enqueued. Both kinds are added to `EVENT_KINDS` in that change, not in this one. Scrubbing the timeline does not undo. Undo is the button.
-- Do not copy `blast.previewed` across a fork. The fork computes its own card for the steps it will actually run.
+- An older proposal said M2 may append `blast.previewed` once, with `journalKey` `blast-preview:<runId>`, skipping the append when that key already has an event, and `detail` from `journalDetail(card)`, and may append `run.undone` when the compensations have been enqueued. Those kinds were not added. `EVENT_KINDS` does not include them, and the recorder does not append them. Scrubbing the timeline does not undo. Undo is `enqueueCompensations`, not a panel button.
+- Do not copy `blast.previewed` across a fork. The kind is not written, so a fork has nothing to copy. The fork computes its own card for the steps it will actually run.
 
 ## (d) Simulation
 
-Do not add these scenarios in the design PR. They land with the implementation, in `tests/simulation/scenarios.test.mjs`, and their budgets land in `tests/simulation/budget.mjs`. The harness bills every KVS get, query page, set, and compare-and-set, with a 1 KiB floor (`KVS_BYTE_FLOOR`). A scenario fails on zero usage and on a cap breach. Measure with `SIM_BUDGET_DEBUG=1`, then set the cap the way the existing keys were set: the measured total plus a little room. The numbers below are the starting caps, taken from a real `createWorld` run on this tree (LLM disabled, goal `Ship payment refunds`).
+Do not add these scenarios in the design PR. They land with the implementation, in `tests/simulation/scenarios.test.mjs`, and their budgets land in `tests/simulation/budget.mjs`. The harness bills every KVS get, query page, set, and compare-and-set, with a 1 KiB floor (`KVS_BYTE_FLOOR`). A scenario fails on zero usage and on a cap breach. Measure with `SIM_BUDGET_DEBUG=1`, then set the cap the way the existing keys were set: the measured total plus a little room. The numbers below are the starting caps, taken from a real `createWorld` run on this tree (LLM disabled, goal `Ship payment refunds`). They are not the locked caps. `tests/simulation/budget.mjs` is the lock: `blast-preview` reads 401,000 and writes 137,000, `blast-undo` reads 911,000 and writes 228,000.
 
 | Scenario | What it asserts | Starting KVS cap |
 |---|---|---|
 | `blast-preview` | `plan-split` of the 3-step DAG. `jira.mutations.length === 0` (already true today before dispatch). `previewBlastRadius` certain `createIssue` keys equal the `child-issue` keys dispatch will enqueue. Certain comments are `research-comment`, `check-deps-comment`, `draft-spec-comment`. Memory comment is `if-done`. No `wave-report` row. `gate.insert === false`. An 8-step plan in the same process sets `gate.insert` and `gate.fits === false`. | reads `20_000`, writes `30_000`. Measured plan-only usage was reads 4,096 / writes 8,192 (3 steps) and writes 18,432 (8 steps). A full drain is ~334k reads and fails this cap. |
 | `blast-undo` | Dispatch and `drain()` the same 3-step plan. Then `planCompensations` on `listEffectsByRun` with no limit, enqueue, drain again. Open issues (everything `isRollbackResidue` rejects) match a snapshot of the seed issue map taken before dispatch: same keys (`PAY-1`..`PAY-6`), same status, labels, summary. Residue keys are exactly the created children (`PAY-101` upward), each Done and labelled `conductor-rolled-back`, with no comments left on them. Seed issues have no comments left on them. A second Undo enqueues nothing new (`created: false`) and adds no further Jira mutations. `duplicateWrites` on a following `replay-run` is 0. | reads `500_000`, writes `200_000`. Measured run with no undo was reads 333,741 / writes 118,563 (3 creates, 5 comments, 0 transitions: 3 child comments, 1 wave report, 1 memory comment). Tighten to measured-undo × ~1.3 after the first green run. If it does not fit, the scenario is re-reading too much (a `by-status` scan, or the panel's `limit: 50` in a loop). |
 
-`blast-undo` cannot go green until the fake grows three routes. That change belongs to the simulation PR, not this one:
+The fake has the routes scenario `blast-undo` uses. `setFields` is still not an applier kind:
 
 - `POST .../comment` also pushes the comment onto the issue, not only onto `mutations`.
 - `DELETE .../comment/{id}` removes it. 404 if it is already gone, and the applier treats that 404 as applied so a redelivery is safe.
@@ -230,7 +230,7 @@ Byte budgets that are not the scenario caps:
 | Value | Cap | Where |
 |---|---|---|
 | Recomputed card | 20 KiB (`BLAST_CARD_BUDGET`) | Not stored. `overBudget` on the card. |
-| `blast.previewed` detail | 2 KiB (`BLAST_JOURNAL_BUDGET`) | `event.detail`, counts and request keys. |
+| `blast.previewed` detail | 2 KiB (`BLAST_JOURNAL_BUDGET`) | `journalDetail` can build it. The kind is not in `EVENT_KINDS`, and the recorder does not append it. |
 | `effect.result.before` | 2 KiB (`BEFORE_SNAPSHOT_BUDGET`) | Existing `result` attribute. |
 | Effect payload | 64 KiB (`MAX_VALUE_BYTES`) | Already enforced by the store. |
 | Effect value, platform | 240 KiB | Do not approach it. |
@@ -244,9 +244,9 @@ Preview itself adds no KVS read when the caller already holds the steps. Undo ad
 Changes, in the implementation PRs:
 
 - Allow the new kinds in `EFFECT_KINDS`, `requestKeyFor`, and `validateEffectPayload`. Implement them in `applyJiraEffect`.
-- On `transition` and `setFields`, write `result.before` through `fitBeforeSnapshot`.
+- On `transition` and `setFields`, write `result.before` through `fitBeforeSnapshot`. A transition does this when the issue had a status. `setFields` is not applied, so that result is not written.
 - Teach the applier to wait on `dependsOnKeys` for compensations.
-- Render the card. Add the Undo resolver. Append `blast.previewed` and `run.undone`.
+- Render the card. Add the Undo resolver. Append `blast.previewed` and `run.undone`. The card is rendered. The Undo resolver and those two event kinds were not added.
 - Register `approval` when #5 starts, and call `gateInsertion` from `plan-split` and from the lead.
 - Add the two scenarios and the two `KVS_BUDGETS` keys. Extend the fake routes in that same PR.
 
