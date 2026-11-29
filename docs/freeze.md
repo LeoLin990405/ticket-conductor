@@ -2,7 +2,7 @@
 
 Frozen **2026-11-10** from `main` at `5387dda` (PR #62, comment batching), ahead of the 2026-11-23 calendar item. The simulator on that commit is the architecture. This note does not add an entity, an attribute, a scope, a queue, or an action.
 
-`docs/superagent-architecture.md` (2026-11-24) and `docs/DESIGN.md` (2026-11-25) were edited toward this note. They do not move the boundary. `docs/blast-radius.md` still describes `blast.previewed` and `run.undone`. Those kinds are not in `EVENT_KINDS`.
+`docs/superagent-architecture.md` (2026-11-24) and `docs/DESIGN.md` (2026-11-25) were edited toward this note. They do not move the boundary. An older proposal in `docs/blast-radius.md` named `blast.previewed` and `run.undone`. Those kinds were not added. They are not in `EVENT_KINDS`, and the recorder does not append them. Do not add them.
 
 The check is `src/__tests__/architectureFreeze.test.js`. It reads `manifest.yml` and fails `npm test` when a scope, a queue name, an action key, a module key, or a storage entity, attribute, type, or index changes. It also requires `src/store/entities.manifest.yml` to carry the same storage block. Copy in a description or a prompt does not fail it.
 
@@ -258,7 +258,7 @@ These are not on the M3–M6 calendar. They also need a manifest or a behaviour 
 - **A `lesson` entity.** Lessons stay on `memory`. Playbooks (novelty #9) stay on `memory` too, as facts. They are not waiting on a new entity.
 - **Deleting an issue**, and the scope that would allow it. Undo closes and labels.
 - **`setFields` and `restoreFields`.** The blast card can name them. `EFFECT_KINDS` does not include them, and the applier does not run them.
-- **Event kinds `blast.previewed` and `run.undone`.** `docs/blast-radius.md` still describes them. `EVENT_KINDS` does not, and nothing appends them. `journalDetail` is unused by the recorder. The 2026-11-25 DESIGN.md edit says so, and does not add the kinds.
+- **Event kinds `blast.previewed` and `run.undone`.** An older proposal in `docs/blast-radius.md` named them. They were not added. `EVENT_KINDS` does not include them, and the recorder does not append them. `journalDetail` is unused by the recorder. The 2026-11-25 DESIGN.md edit says so. Do not add the kinds.
 - **Shorter per-workerType claim deadlines** (the rest of optimisation item 3). The claim is still 12 minutes for every worker, and every retry base is that same window. Later retries already double, with jitter that only shortens. Effect backoff stays 5/10/20/40 seconds with no jitter. A different base per type would be a new SLO and would move the first retry the chaos scenario waits out.
 - **A run-level token cap.** `usedTokens` is recorded. The limit that exists is per-call `max_completion_tokens`.
 - **`rovo:agentConnector`.** Not in the manifest.
@@ -271,7 +271,7 @@ Optimisation items that are already in, and stay in: schema repair with one retr
 
 ## Open risks
 
-- **Older proposal.** `docs/blast-radius.md` still describes `blast.previewed` and `run.undone`. `docs/reference.md` lists the `journalDetail` byte budget for that kind. `EVENT_KINDS` does not include it, and the recorder does not append it. `docs/DESIGN.md` and `docs/superagent-architecture.md` already say so. Do not add the kinds to match the older proposal.
+- **Older proposal.** `docs/blast-radius.md` records `blast.previewed` and `run.undone` as an older proposal. They were not added. `docs/reference.md` lists the `journalDetail` byte budget for that detail. `EVENT_KINDS` does not include those kinds, and the recorder does not append them. `docs/DESIGN.md` and `docs/superagent-architecture.md` already say so. Do not add the kinds to match the older proposal.
 - **Inside an `any` value.** `budget.chaos`, `budget.effects`, `ledger`, `brief`, `input.durationMs`, `payload.batchedFrom`, and `output.routingHint` are not manifest attributes. The guard does not see a new key there. A new key still grows every row that writes it, and the KVS budgets would move. `output.routingHint` is written only when the research search named a person, so a plan with no assignee does not grow. M3 and M4 do not add another one.
 - **KVS reads.** The 2026-11-01 free-tier alert is why the watchdog gate exists. This freeze adds no query. The first live traffic is M4 (from 1 December), with `CONDUCTOR_LLM` still off.
 - **Skill bundle.** Editing `skills/*.md` without regenerating `src/skills/packs.generated.js` changes tests (they read the directory) and leaves the Forge bundle on the old text.

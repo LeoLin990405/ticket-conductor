@@ -106,8 +106,9 @@ The first four, plus `risk-review` and `test-plan`, are the six skill packs in
 Every plan, dispatch, retry, effect, and memory write appends an `event` row. Kinds:
 `plan.created`, `step.queued`, `step.started`, `step.succeeded`, `step.failed`, `step.retried`,
 `watchdog.self-heal`, `effect.written`, `memory.written`, `replan`, `run.forked`, `wave_started`,
-`lead_decision`, `digest_written`. `blast.previewed` and `run.undone` are designed in
-[`blast-radius.md`](blast-radius.md) and are not in `EVENT_KINDS` yet.
+`lead_decision`, `digest_written`. `blast.previewed` and `run.undone` were an older proposal in
+[`blast-radius.md`](blast-radius.md). They were not added. They are not in `EVENT_KINDS`, and the
+recorder does not append them. Do not add them.
 
 - **Replay** re-runs the read-only workers against today's Jira, classifies every proposed effect
   with `lookupAppliedEffect`, and reports `duplicateWrites: 0`. It does not enqueue.

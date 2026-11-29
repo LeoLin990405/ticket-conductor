@@ -108,7 +108,7 @@ Five entities. Attribute names, types, and indexes are the tables in [docs/freez
 
 **Effect status and kinds:** section 2.4.
 
-**Event kinds** (`EVENT_KINDS`): `plan.created`, `step.queued`, `step.started`, `step.succeeded`, `step.failed`, `step.retried`, `watchdog.self-heal`, `effect.written`, `memory.written`, `replan`, `run.forked`, `wave_started`, `lead_decision`, `digest_written`. There is no `blast.previewed` and no `run.undone`. `journalDetail` in `src/blast/preview.js` can build a small card summary. Nothing in the recorder appends it. [docs/blast-radius.md](blast-radius.md) still names those two event kinds. The code does not.
+**Event kinds** (`EVENT_KINDS`): `plan.created`, `step.queued`, `step.started`, `step.succeeded`, `step.failed`, `step.retried`, `watchdog.self-heal`, `effect.written`, `memory.written`, `replan`, `run.forked`, `wave_started`, `lead_decision`, `digest_written`. There is no `blast.previewed` and no `run.undone`. `journalDetail` in `src/blast/preview.js` can build a small card summary. Nothing in the recorder appends it. An older proposal in [docs/blast-radius.md](blast-radius.md) named those two event kinds. They were not added. Do not add them.
 
 `run.budget` is one `any` value: the caps and the counters in section 9, and optionally `chaos` and `effects.deduped`. The critical path, the ETA, and the blast card are not stored. `run.ledger` holds digests, the last lead decision, and resume. `run.reviewedThroughWave` is the integer the lead compare-and-swaps.
 
