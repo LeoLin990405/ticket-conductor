@@ -170,6 +170,54 @@ export function spawnBudget(input) {
 }
 
 /**
+ * @param {string} value
+ * @returns {string}
+ */
+function squash(value) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().replace(/[.:]+$/, '').toLowerCase();
+}
+
+/**
+ * What a finished step produced, in one line, without repeating its title.
+ *
+ * A draft-spec with no model uses the step title as its summary, so a line
+ * built as `${title}: ${summary}` read "Draft Spec: X: Draft Spec: X". A
+ * summary that only repeats the title is skipped. A summary that starts
+ * with the title loses that prefix. A spec then shows its first acceptance
+ * criterion instead.
+ *
+ * @param {any} step
+ * @param {number} max
+ * @param {string} [fallback]
+ * @returns {string}
+ */
+export function stepGist(step, max, fallback = 'completed') {
+  const output = asRecord(step?.output);
+  const title = squash(step?.title);
+  /** @type {string[]} */
+  const texts = [];
+  for (const value of [output.summary, output.result, output.text, output.note]) {
+    if (typeof value !== 'string') continue;
+    let text = value.replace(/\s+/g, ' ').trim();
+    if (title && squash(text).startsWith(title)) {
+      text = text.slice(String(step?.title ?? '').trim().length).replace(/^[\s:.\-–—]+/, '');
+    }
+    if (text && squash(text) !== title) texts.push(text);
+  }
+  const criteria = Array.isArray(output.acceptanceCriteria)
+    ? output.acceptanceCriteria.filter((item) => typeof item === 'string' && item.trim())
+    : [];
+  let gist = texts[0] || '';
+  if (!gist && criteria.length > 0) {
+    gist = `${criteria.length} acceptance criteria. First: ${criteria[0]}`;
+  }
+  if (!gist && Array.isArray(output.issues)) {
+    gist = `${output.issues.length} related issue(s)`;
+  }
+  return clip(gist || fallback, max) || fallback;
+}
+
+/**
  * One line of digest text for a finished step. This is the only step text
  * the lead's model is shown. Issue lists and spec bodies stay on the step.
  *
@@ -179,14 +227,7 @@ export function spawnBudget(input) {
  */
 function digestLine(step, summaryBudget) {
   const output = asRecord(step?.output);
-  let summary = '';
-  if (typeof step?.output === 'string') {
-    summary = step.output;
-  } else if (typeof output.summary === 'string') {
-    summary = output.summary;
-  } else if (typeof output.result === 'string') {
-    summary = output.result;
-  }
+  let summary = typeof step?.output === 'string' ? step.output : stepGist(step, 600, '');
   if (Array.isArray(output.followUps) && output.followUps.length > 0) {
     const titles = output.followUps
       .map((item) => clip(item?.title, 80))

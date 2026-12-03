@@ -122,3 +122,58 @@ export function sourceLine(output) {
   }
   return 'Source: deterministic fallback (Forge LLM unavailable).';
 }
+
+/**
+ * Flatten an ADF document to plain text with one line per block. A list
+ * item becomes "- item" on its own line and a heading stays a line of its
+ * own, so the requirement reader can still tell an acceptance list from
+ * prose. Text is data: nothing here follows a link or renders markup.
+ *
+ * @param {unknown} node
+ * @param {number} [max] Character cap on the result.
+ * @returns {string}
+ */
+export function adfToPlainLines(node, max = 3000) {
+  /** @type {string[]} */
+  const lines = [];
+  let current = '';
+  let size = 0;
+  const flush = () => {
+    const line = current.replace(/\s+/g, ' ').trim();
+    if (line) {
+      lines.push(line);
+      size += line.length + 1;
+    }
+    current = '';
+  };
+  const BLOCKS = new Set(['paragraph', 'heading', 'listItem', 'codeBlock', 'blockquote', 'tableCell', 'tableHeader']);
+  /**
+   * @param {unknown} value
+   */
+  const walk = (value) => {
+    if (size >= max || value === null || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      for (const child of value) walk(child);
+      return;
+    }
+    const record = /** @type {Record<string, any>} */ (value);
+    if (record.type === 'hardBreak') {
+      flush();
+      return;
+    }
+    if (typeof record.text === 'string') current += record.text;
+    if (record.type === 'listItem') {
+      flush();
+      current = '- ';
+    }
+    const isBlock = BLOCKS.has(record.type);
+    if (isBlock && record.type !== 'listItem' && current.trim() !== '-') flush();
+    if (Array.isArray(record.content)) walk(record.content);
+    if (isBlock) flush();
+  };
+  if (typeof node === 'string') return node.slice(0, max);
+  walk(node);
+  flush();
+  const text = lines.join('\n');
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}

@@ -38,7 +38,7 @@ import {
   SYSTEM_PROMPT,
 } from './prompts.js';
 import { gatherResearch, loadUpstream, normalizeLinks } from './sources.js';
-import { goalRequirements, relevantRequirements } from './requirements.js';
+import { goalHeadline, goalRequirements, relevantRequirements, requirementText } from './requirements.js';
 import { stripPlaybookName } from '../memory/playbook.js';
 import {
   issueWithoutRoutingFields,
@@ -46,6 +46,7 @@ import {
   routingHintSentence,
 } from './routingHint.js';
 import { MEMORY_TYPES } from '../store/index.js';
+import { stepGist } from '../run/digest.js';
 
 /**
  * @param {unknown} value
@@ -55,6 +56,23 @@ function asRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? /** @type {Record<string, any>} */ (value)
     : {};
+}
+
+/**
+ * The Epic title and description, read once per step attempt by the
+ * worker (`ctx.loadEpic`). Null when the worker was called without it, as
+ * unit tests and replay do: the step then uses the stored goal only.
+ *
+ * @param {any} ctx
+ * @returns {Promise<{summary: string, description: string}|null>}
+ */
+async function loadEpic(ctx) {
+  if (typeof ctx?.loadEpic !== 'function') return null;
+  try {
+    return await ctx.loadEpic();
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -496,12 +514,19 @@ export async function composeDraft(step, ctx) {
   // Without plan criteria, the spec takes its acceptance criteria from the
   // rule sentences of the Epic goal that match this step. Before, a spec
   // with no model and no plan criteria was only the step input repeated.
+  const epic = planCriteria.length > 0 ? null : await loadEpic(ctx);
   const goalCriteria = planCriteria.length > 0
     ? []
     // Three is enough to make the spec concrete. Each line is stored on the
     // step output, in the markdown and in the comment effect, so more lines
     // cost KVS bytes on every later read of the run.
-    : relevantRequirements(goalRequirements(ctx.run?.goal), `${step.title} ${description}`, 3);
+    // The Epic description joins the goal when the worker could read it:
+    // the agent often passes only a paraphrase as the goal.
+    : relevantRequirements(
+      goalRequirements(requirementText(ctx.run?.goal, epic?.description)),
+      `${step.title} ${description}`,
+      3,
+    );
   const criteria = planCriteria.length > 0 ? planCriteria : goalCriteria;
   const context = typeof input.context === 'string' ? input.context : '';
   const upstream = await loadUpstream(step, ctx);
@@ -703,15 +728,7 @@ export async function composeDeps(step, ctx) {
  * @returns {string}
  */
 function summarizeStepOutput(step) {
-  const output = asRecord(step.output);
-  const candidate = output.summary
-    ?? output.description
-    ?? output.text
-    ?? output.note
-    ?? (Array.isArray(output.issues) ? `${output.issues.length} related issue(s)` : '');
-  const text = clip(typeof candidate === 'string' ? candidate : String(candidate ?? ''), 180)
-    || 'completed';
-  return `- ${step.title}: ${text}`;
+  return `- ${step.title}: ${stepGist(step, 180)}`;
 }
 
 /**
@@ -835,12 +852,11 @@ export async function composeSummary(step, ctx) {
     (candidate) => candidate.status === 'done' && candidate.stepId !== step.stepId,
   );
   const collected = collectDecisions(completed);
-  // Quote the first sentence of the goal, not the whole paragraph and not
-  // the playbook name line. The Epic already shows the full description.
-  const headline = clip(
-    stripPlaybookName(ctx.run.goal).goal.split(/(?<=[.!?])\s+|\n+/)[0] || '',
-    160,
-  );
+  // The Epic's own title when the worker read it. Otherwise the first goal
+  // sentence that is not a greeting: a support ticket that opens with
+  // "Hey Support Team," must not name the run "Hey Support Team,".
+  const epic = await loadEpic(ctx);
+  const headline = clip(epic?.summary || '', 160) || goalHeadline(ctx.run.goal, 160);
   const lead = completed.length === 0
     ? `Run "${headline}" finished with no completed steps.`
     : `Run "${headline}" completed ${completed.length} step(s).`;

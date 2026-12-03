@@ -46,11 +46,13 @@ export const STEP_DEADLINE_MS = 12 * 60 * 1000;
  * `searchIssues(jql, {limit})` resolves to an array of
  * `{key, summary, status, issueType}` objects. `getIssueLinks(issueKey)`
  * resolves to an array of `{key, summary, status, type, direction}` objects.
+ * `getIssueText(issueKey)` resolves to `{key, summary, description}`, the
+ * description flattened to plain lines.
  *
  * The lazy proxy keeps `@forge/api` out of the unit-test import graph.
  * Production code loads `./forgeJiraClient.js` on the first call.
  *
- * @type {{searchIssues: (jql: string, options?: {limit?: number}) => Promise<Array<object>>, getIssueLinks: (issueKey: string) => Promise<Array<object>>}}
+ * @type {{searchIssues: (jql: string, options?: {limit?: number}) => Promise<Array<object>>, getIssueLinks: (issueKey: string) => Promise<Array<object>>, getIssueText: (issueKey: string) => Promise<{key: string, summary: string, description: string}>}}
  */
 export const defaultJiraClient = Object.freeze({
   async searchIssues(jql, options) {
@@ -62,6 +64,11 @@ export const defaultJiraClient = Object.freeze({
     const { getForgeJiraClient } = await import('./forgeJiraClient.js');
     const client = await getForgeJiraClient();
     return client.getIssueLinks(issueKey);
+  },
+  async getIssueText(issueKey) {
+    const { getForgeJiraClient } = await import('./forgeJiraClient.js');
+    const client = await getForgeJiraClient();
+    return client.getIssueText(issueKey);
   },
 });
 

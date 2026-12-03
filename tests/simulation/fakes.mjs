@@ -28,6 +28,7 @@
  */
 
 import { MEMORY_INDEX_DEFINITIONS } from '../../src/store/memoryAdapter.js';
+import { adfToPlainLines } from '../../src/worker/adf.js';
 import { routingFieldsFromJiraIssue } from '../../src/worker/routingHint.js';
 
 /**
@@ -915,6 +916,26 @@ export function createWorkerJira(jira) {
         // Empty when the issue has no assignee, reporter, or component.
         ...routingFieldsFromJiraIssue(issue),
       }));
+    },
+
+    /**
+     * Epic title and description, as `src/run/forgeJiraClient.js` returns
+     * them. Draft-spec, the checklist skills and summarize read this once.
+     *
+     * @param {string} issueKey
+     */
+    async getIssueText(issueKey) {
+      const url = `/rest/api/3/issue/${encodeURIComponent(issueKey)}?fields=summary,description`;
+      const response = await jira.requestJira(url, { method: 'GET', headers: { Accept: 'application/json' } });
+      if (!response.ok) {
+        throw new Error(`Jira issue text failed with HTTP ${response.status} for ${issueKey}`);
+      }
+      const data = await response.json();
+      return {
+        key: String(data?.key ?? issueKey),
+        summary: String(data?.fields?.summary ?? ''),
+        description: adfToPlainLines(data?.fields?.description, 3000),
+      };
     },
 
     /**

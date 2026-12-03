@@ -41,6 +41,7 @@ import { tryLoadSkill } from '../skills/library.js';
 import { runSubAgent } from '../skills/runSubAgent.js';
 import { coalesceCommentEffects } from '../effects/commentBatch.js';
 import { transitionEffect } from './content.js';
+import { readEpicText } from './sources.js';
 import { isApprovalGate } from '../run/approval.js';
 import {
   checkDepsWorker,
@@ -466,6 +467,18 @@ export async function stepWorkerHandler(event, overrides) {
         new Error(`Run ${claimedStep.runId} disappeared while starting a step`),
       );
     }
+    // Steps that quote the Epic read its title and description at most once,
+    // and only when they use it. The stored goal is what the agent passed,
+    // often one paraphrased sentence. Research and check-deps never call
+    // this, so they make no extra Jira read.
+    /** @type {Promise<{summary: string, description: string}|null>|null} */
+    let epicRead = null;
+    ctx.loadEpic = () => {
+      if (!epicRead) {
+        epicRead = readEpicText(dependencies.jira, ctx.run?.epicKey, dependencies.logger);
+      }
+      return epicRead;
+    };
 
     // Demo switch owned by WP4. Hang once, on attempt 0, and leave the step
     // running so the watchdog can retry it. The sleep is injectable so tests
