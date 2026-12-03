@@ -474,7 +474,9 @@ test('devpost draft has the form sections and a blank install link', () => {
   assert.equal(/atlassian\.net/i.test(plain), false, 'DEVPOST.md must not name a site hostname');
 
   assert.match(plain, /verified in the simulation harness/);
-  assert.match(plain, /Live end-to-end testing has not run\./);
+  // Honest live status: what ran live, and that the rest has not.
+  assert.match(plain, /ran live on a development site/);
+  assert.match(plain, /have not run live yet/);
   assert.match(plain, /CONDUCTOR_LLM/);
   assert.ok(plain.includes('`' + BUDGET_PATH + '`'), `draft dropped ${BUDGET_PATH}`);
   assert.match(plain, /KVS/);

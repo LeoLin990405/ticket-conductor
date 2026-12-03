@@ -12,7 +12,7 @@ The check is `src/__tests__/architectureFreeze.test.js`. It reads `manifest.yml`
 - Docs, prompt wording, skill-pack wording, panel copy, Devpost copy, and the video script. Wording stays inside the action allowlist below.
 - Tests.
 
-`CONDUCTOR_LLM` stays `off` except the M5 recording window. November does not run live Jira or Rovo. No deploy to staging or production. The app id stays `ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd`.
+`CONDUCTOR_LLM` stays `off` except the M5 recording window. November does not run live Jira or Rovo. No deploy to staging. Production was deployed once on 2026-12-03, on the owner's instruction, so judges get an installation link. It runs with `CONDUCTOR_LLM=off` and `CONDUCTOR_APP_ENV=production` and has no `DEV_WEBTRIGGER_SECRET`. A production deploy still needs the owner's say-so each time. The app id stays `ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd`.
 
 A new entity, attribute, index, scope, queue, action, or module waits until after Codegeist. So does a new effect kind, event kind, or step status. Forge also refuses to delete an attribute that has already shipped, so the lists below are append-only in production even after the contest. `run.summarizeQueued` is unused and stays.
 
@@ -265,7 +265,7 @@ These are not on the M3–M6 calendar. They also need a manifest or a behaviour 
 - **Custom UI for the timeline.** The panel stays UI Kit.
 - **Marketplace publishing.** M6 checks the install link.
 - **Forge SQL.** The store stays the Custom Entity Store. The spike report is `docs/spikes/WP0-REPORT.md`.
-- **Production and staging.** Not a contest environment.
+- **Staging.** Not a contest environment. Production exists only for the judge installation link (2026-12-03).
 
 Optimisation items that are already in, and stay in: schema repair with one retry, the 1–8 step cap, cited lesson ids, `Retry-After`, effect counters, comment batching, and panel poll backoff with the hover reason (`nextPollDelayMs`, `stepWhy`, `runWhy`). The injection scenario, including `injection-carry`, stays the check that a ticket cannot add effects. The 2026-11-29 review (PR #71) re-read the prompts against the allowlist. It did not add an action.
 

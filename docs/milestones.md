@@ -104,6 +104,34 @@ The model is on only for the recording. Turn it off again when the file is expor
 
 ## Status log
 
+- **2026-12-03 (evening)** — Contest review, production, and the first live fixes.
+  - **Rules.** The owner asked for a review against the Codegeist 2026 rules (codegeist2026.devpost.com/rules) and the contest emails.
+    - Judging has five equal criteria: Technological Implementation, Design, Potential Impact, Innovation/Idea, and Presentation.
+    - Implementation asks for "not just a shallow wrapper or a single hardcoded demo path".
+    - An installation link is required.
+    - One submission can win one grand prize and one bonus.
+  - **Production.** The Forge sharing docs say a sharing link needs a production deploy, so the owner allowed production. Production had no variables, and an unset `CONDUCTOR_LLM` means the model is on (`src/worker/llm.js`). Before the deploy, production got `CONDUCTOR_LLM=off` and `CONDUCTOR_APP_ENV=production`; `DEV_WEBTRIGGER_SECRET` is not set there. Main ecffae4 was deployed to production as 2.0.0, and all entity indexes are ACTIVE. No production install exists yet, and distribution is still Not sharing.
+  - **Sharing form.** It needs a company or department, a public support contact, a privacy policy URL, and a personal-data answer. The app stores account IDs in the routing hint and keeps run data with no expiry, so the honest answer is Yes. docs/PRIVACY.md is the draft. The owner fills the form.
+  - **Live fixes.** PR #95 fixes the live output problems from the first run:
+    - research JQL;
+    - check-deps checking the Epic;
+    - goal-derived spec, risk and test lines instead of a fixed refund checklist;
+    - no internal brief or raw JSON in comments;
+    - the playbook line hidden from people;
+    - the wave report named on the blast summary.
+  - **Second live run.** On development 5.22.0, run 2e2edd1d on PAY-1, children PAY-14 to PAY-20:
+    - research found PAY-2 to PAY-6;
+    - check-deps named PAY-2;
+    - comments were clean;
+    - the agent passed only the Epic title as goal, so a prompt rule was added (commit 9e06fe0, deployed to development, not re-run live).
+  - **KVS headroom.** On #95, `blast-preview` reads are at 90.7% of the cap (warning, no cap raised).
+  - **Docs.** This entry's PR also updates DEVPOST.md (pitch, live status, Best Agents write-up), the README judge section, docs/PRIVACY.md, and the production lines in freeze.md and AGENTS-PROTOCOL.md.
+  - **Still open.**
+    - The sharing form (owner).
+    - A payment method or a read estimate for judge usage.
+    - The README.zh-CN.md judge section.
+    - The MCP bonus check with one external client.
+
 - **2026-12-03 (live)** — First live M4 session. It covers the 12-01, 12-02 and 12-03 items.
   - **Deploy.** Forge CLI ran under Node 24 because the CLI does not support Node 26. `forge deploy -e development` failed in `forge lint` on main 0858848: `src/run/__tests__/criticalPath.test.js` repeated `idx`, `workerType` and `dependsOn` in one object literal. That file did not exist at the last deploy (2026-11-02). The fix removes the first copy of each key. The later copy already won, so no test behaviour changes. PR #93 is test-only. Its CI `test` is green, and it was not merged when this entry was written. Development was deployed from that branch as 5.21.0. The packaged app code is the same as main. Scopes had not changed since PR #31, so the major version stayed 5 and no `--upgrade` was needed. All entity indexes were ACTIVE.
   - **Demo site.** The app was first installed on zhongyuelin990405.atlassian.net (Jira and Confluence, development, major 5). That site has no usable Rovo: the admin Agents page has no site to pick, and the Rovo chat URL redirects to the Rovo marketing page. The only way to add it was a Teamwork Collection trial, which was not started. The demo site is back to one-atlas-wbha.atlassian.net. That site has Jira Enterprise Demo and Rovo Free Site Instance, and the app's agents are listed there. demo/seed.md, demo/seed.json and the wp7 scenario test now name one-atlas-wbha. The zhongyuelin990405 installs are still in place, so the watchdog runs on both sites until the owner decides whether to uninstall them.
