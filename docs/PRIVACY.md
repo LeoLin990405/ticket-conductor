@@ -1,6 +1,6 @@
-# Ticket Conductor privacy policy (draft)
+# Ticket Conductor privacy policy
 
-Draft for the Forge distribution form. The owner reviews it before it is published at a public URL. It describes what the code in this repository stores. If the code changes, this page changes in the same pull request.
+Source for the public page at https://gist.github.com/LeoLin990405/abf1489d3fb1ced72c31ab82d8e24173, which the Forge distribution form links as both the privacy policy and the support contact. The public copy drops this paragraph, says "the app's scopes" instead of naming `manifest.yml`, and asks for support as a comment on the gist. It describes what the code in this repository stores. If the code changes, update this file and the gist together.
 
 Last updated: 3 December 2026.
 
@@ -43,4 +43,4 @@ The app stores Atlassian account IDs. It does not store email addresses. Data st
 
 ## Contact
 
-Use the support contact shown on the app's installation page.
+Leave a comment on the public page (sign in to GitHub to comment). Do not post secrets or personal data in a comment.
