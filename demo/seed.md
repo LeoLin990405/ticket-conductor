@@ -4,7 +4,7 @@ Source of truth for the issue text: [seed.json](seed.json). If this page and the
 
 This creates Jira issues only. It does not create a Conductor run, a step, an effect, or a memory. The first live run writes those. `expectedWriteBack` in the JSON is what that run should store. Do not insert it by hand.
 
-Site: `zhongyuelin990405.atlassian.net`, product Jira, environment development. Do not create this data in production.
+Site: `one-atlas-wbha.atlassian.net`, product Jira, environment development. Do not create this data in production.
 
 Do not commit `JIRA_EMAIL`, `JIRA_API_TOKEN`, or any Forge variable value. Set them in the shell for the REST checks, then leave them out of the repo.
 
@@ -58,7 +58,7 @@ curl -sS -u "$JIRA_EMAIL:$JIRA_API_TOKEN" \
   --data-urlencode "jql=project = PAY AND labels = conductor-demo ORDER BY created ASC" \
   --data-urlencode "fields=summary,issuetype,labels" \
   --data-urlencode "maxResults=20" \
-  "https://zhongyuelin990405.atlassian.net/rest/api/3/search/jql"
+  "https://one-atlas-wbha.atlassian.net/rest/api/3/search/jql"
 ```
 
 If your site still serves the older search route, the same JQL works at `/rest/api/3/search`.
@@ -102,7 +102,7 @@ curl -sS -u "$JIRA_EMAIL:$JIRA_API_TOKEN" \
   -H "Accept: application/json" \
   -H "Content-Type: application/json" \
   -X POST \
-  "https://zhongyuelin990405.atlassian.net/rest/api/3/issue" \
+  "https://one-atlas-wbha.atlassian.net/rest/api/3/issue" \
   -d @- <<'JSON'
 {
   "fields": {
@@ -137,7 +137,7 @@ curl -sS -u "$JIRA_EMAIL:$JIRA_API_TOKEN" \
   -H "Accept: application/json" \
   -H "Content-Type: application/json" \
   -X POST \
-  "https://zhongyuelin990405.atlassian.net/rest/api/3/issueLink" \
+  "https://one-atlas-wbha.atlassian.net/rest/api/3/issueLink" \
   -d @- <<'JSON'
 {
   "type": { "name": "Relates" },

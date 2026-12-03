@@ -140,7 +140,7 @@ test('demo/seed.json parses and describes the Payments demo', () => {
   assert.doesNotMatch(raw, /ATATT|AKIA|BEGIN PRIVATE KEY/);
   const seed = JSON.parse(raw);
 
-  assert.equal(seed.site, 'zhongyuelin990405.atlassian.net');
+  assert.equal(seed.site, 'one-atlas-wbha.atlassian.net');
   assert.equal(seed.product, 'jira');
   assert.equal(seed.environment, 'development');
   assert.equal(seed.project.key, 'PAY');
@@ -213,7 +213,7 @@ test('demo/seed.json parses and describes the Payments demo', () => {
   assert.match(memory.text, /payment id/);
 
   const guide = read('demo/seed.md');
-  assert.match(guide, /zhongyuelin990405\.atlassian\.net/);
+  assert.match(guide, /one-atlas-wbha\.atlassian\.net/);
   assert.match(guide, /Do not commit/);
   for (const issue of seed.issues) {
     assert.ok(guide.includes(issue.summary), `seed.md is missing ${issue.summary}`);
