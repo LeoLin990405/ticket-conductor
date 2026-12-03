@@ -19,6 +19,7 @@
  */
 
 import { tryLoadSkill } from './library.js';
+import { stripPlaybookName } from '../memory/playbook.js';
 
 /**
  * @param {unknown} value
@@ -87,7 +88,8 @@ function upstreamLine(step) {
  * @returns {string}
  */
 function defaultObjective(step, run) {
-  const goal = run && typeof run.goal === 'string' ? run.goal.trim() : '';
+  // The playbook name line is a label for memory, not part of the goal.
+  const goal = run && typeof run.goal === 'string' ? stripPlaybookName(run.goal).goal : '';
   const title = typeof step.title === 'string' ? step.title.trim() : '';
   if (title && goal) return `${title}. Goal: ${goal}`;
   return title || goal || 'Complete the step.';

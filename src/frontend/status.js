@@ -676,3 +676,20 @@ export function budgetBadgeCopy(source) {
     body: `${usedSteps}/${maxSteps} steps · ${usedCalls}/${maxCalls} model calls · ${elapsed} of ${wall} · ${tail}`,
   };
 }
+
+/**
+ * The goal as the person wrote it, for the panel heading.
+ *
+ * A named run stores `[Conductor playbook name] <slug>` on its own line in
+ * `run.goal` (see `src/memory/playbook.js`). That line is a label for
+ * memory. The heading showed it after the Epic text. This copy of the
+ * marker keeps the UI bundle free of the memory module.
+ *
+ * @param {unknown} goal
+ * @returns {string}
+ */
+export function displayGoal(goal) {
+  const text = typeof goal === 'string' ? goal : '';
+  const at = text.indexOf('[Conductor playbook name]');
+  return (at === -1 ? text : text.slice(0, at)).trim();
+}

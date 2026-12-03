@@ -18,6 +18,7 @@
  * @module worker/sources
  */
 
+import { stripPlaybookName } from '../memory/playbook.js';
 import { clip, httpsUrl } from './guard.js';
 import { runningInForge } from './llm.js';
 import { routingFieldsFromJiraIssue } from './routingHint.js';
@@ -56,37 +57,77 @@ export function looksLikeJql(text) {
 }
 
 /**
- * Up to six words from the title and the goal, for a quoted text search.
+ * Words that say nothing about the subject of a search. A plan title such
+ * as "Find issues related to payment capture" should search for "payment"
+ * and "capture", not for "find" or "issues".
+ *
+ * @constant {ReadonlySet<string>}
+ */
+const SEARCH_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'onto', 'over',
+  'are', 'was', 'were', 'will', 'must', 'should', 'can', 'cannot', 'not',
+  'all', 'any', 'each', 'per', 'one', 'two', 'its', 'our', 'your', 'their',
+  'when', 'then', 'than', 'also', 'only', 'same', 'other', 'there', 'here',
+  'find', 'search', 'research', 'review', 'check', 'draft', 'create', 'define', 'write',
+  'list', 'identify', 'confirm', 'existing', 'related', 'issue', 'issues',
+  'epic', 'project', 'step', 'work', 'item', 'items', 'ticket', 'tickets',
+  'spec', 'plan', 'run', 'goal',
+]);
+
+/**
+ * Up to `max` distinct subject words from the step title and the goal.
  *
  * Punctuation is removed first, so a URL in the goal becomes words. It is
- * not fetched. The words are then escaped inside one JQL/CQL string.
+ * not fetched. Stop words and very short words are dropped. The playbook
+ * name line is not part of the goal a person wrote, so it is ignored.
  *
  * @param {import('../store/types.js').Run} run
  * @param {{title?: string}} step
+ * @param {number} [max]
  * @returns {string[]}
  */
-function searchWords(run, step) {
-  const words = `${step?.title ?? ''} ${run?.goal ?? ''}`
+function searchWords(run, step, max = 4) {
+  const goal = stripPlaybookName(run?.goal ?? '').goal;
+  /** @type {string[]} */
+  const words = [];
+  for (const raw of `${step?.title ?? ''} ${goal}`
     .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
-    .split(/\s+/)
-    .filter((word) => word.length > 2)
-    .slice(0, 6);
+    .split(/\s+/)) {
+    const word = raw.toLowerCase().replace(/^-+|-+$/g, '');
+    if (word.length <= 3 || SEARCH_STOP_WORDS.has(word) || words.includes(word)) continue;
+    words.push(word);
+    if (words.length >= max) break;
+  }
   return words.length > 0 ? words : [String(step?.title ?? 'work')];
 }
 
 /**
- * Build a conservative JQL query when the plan did not provide one.
+ * Build a JQL query when the plan did not provide one.
+ *
+ * The search looks in two places inside the run's project:
+ *
+ * 1. Work already filed under the Epic (`parent = EPIC`).
+ * 2. Issues that mention any one of the subject words. The words are
+ *    joined with OR. One quoted phrase of six words, as before, matched
+ *    almost nothing on a real site because Jira needs every term.
+ *
+ * Sub-tasks are left out, so a run does not find the child issues it just
+ * created for its own steps. The Epic itself is left out too.
  *
  * @param {import('../store/types.js').Run} run
  * @param {{title?: string}} step
  * @returns {string}
  */
 export function defaultResearchJql(run, step) {
-  const searchTerm = searchWords(run, step).join(' ');
+  const epic = escapeQuoted(run.epicKey);
+  const mentions = searchWords(run, step)
+    .map((word) => `text ~ "${escapeQuoted(word)}"`)
+    .join(' OR ');
   return (
     `project = "${escapeQuoted(run.projectKey)}" ` +
-    `AND text ~ "${escapeQuoted(searchTerm)}" ` +
-    `AND key != "${escapeQuoted(run.epicKey)}" ` +
+    `AND key != "${epic}" ` +
+    'AND issuetype not in subTaskIssueTypes() ' +
+    `AND (parent = "${epic}" OR ${mentions}) ` +
     'ORDER BY updated DESC'
   );
 }
@@ -102,8 +143,10 @@ export function defaultResearchJql(run, step) {
  * @returns {string}
  */
 export function defaultResearchCql(run, step) {
-  const searchTerm = searchWords(run, step).join(' ');
-  return `type = page AND text ~ "${escapeQuoted(searchTerm)}" ORDER BY lastmodified DESC`;
+  const mentions = searchWords(run, step)
+    .map((word) => `text ~ "${escapeQuoted(word)}"`)
+    .join(' OR ');
+  return `type = page AND (${mentions}) ORDER BY lastmodified DESC`;
 }
 
 /**

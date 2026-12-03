@@ -198,10 +198,14 @@ test('risk-review runs from the markdown file with no worker function', async ()
   assert.equal(result.status, 'done');
   const [step] = await harness.store.listSteps(run.runId);
   assert.equal(step.skill, 'risk-review');
-  assert.match(step.output.summary, /3 check/);
+  // One line from the Epic goal, then the three general checks.
+  assert.match(step.output.summary, /4 check/);
   assert.equal(step.output.notes, undefined);
   const comment = harness.enqueuedEffects.find((effect) => effect.kind === 'comment');
-  assert.match(comment.payload.bodyText, /must not charge or credit twice/);
+  assert.match(comment.payload.bodyText, /Risk if missed: /);
+  assert.match(comment.payload.bodyText, /must not repeat a write the first attempt already made/);
+  // The comment is for a person: no internal brief and no raw JSON.
+  assert.doesNotMatch(comment.payload.bodyText, /Objective:|Done when:|Allowed tools:|Full output:/);
 });
 
 test('a schema that cannot be repaired blocks the step after one retry', async () => {
@@ -279,7 +283,7 @@ test('the model hook can fill a checklist skill, and null keeps the checklist', 
   const [again] = await harness2.processAll();
   assert.equal(again.status, 'done');
   const [step2] = await harness2.store.listSteps(run2.runId);
-  assert.match(step2.output.summary, /3 check/);
+  assert.match(step2.output.summary, /4 check/);
 });
 
 test('recall-memory returns skillIndex beside the budgeted memories', async () => {

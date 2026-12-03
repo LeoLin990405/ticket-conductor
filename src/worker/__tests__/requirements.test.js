@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { goalRequirements, relevantRequirements } from '../requirements.js';
+import { runChecklist } from '../../skills/procedures.js';
+import { displayGoal } from '../../frontend/status.js';
+import { goalWithPlaybookName, PLAYBOOK_NAME_MARK } from '../../memory/playbook.js';
+
+// The PAY-1 description from demo/seed.json, as the live agent used it.
+const PAY_GOAL = 'Ship partial and full refunds for captured payments. A refund is idempotent on the payment id. A partial refund cannot exceed the captured amount. One ledger line is written per successful refund, and a duplicate request returns that same line. The webhook refund.succeeded must keep the original ledger line when it is delivered twice. The payments service owns capture. This Epic owns the refund API, the ledger line, and the webhook handler.';
+
+test('goalRequirements keeps the rule sentences and drops the playbook line', () => {
+  const goal = goalWithPlaybookName(PAY_GOAL, 'ship-refunds');
+  const rules = goalRequirements(goal);
+  assert.ok(rules.includes('A refund is idempotent on the payment id.'));
+  assert.ok(rules.includes('A partial refund cannot exceed the captured amount.'));
+  // "refund.succeeded" is one token, not a sentence break.
+  assert.ok(rules.some((rule) => rule.includes('refund.succeeded must keep the original ledger line')));
+  assert.ok(rules.every((rule) => !rule.includes(PLAYBOOK_NAME_MARK)));
+});
+
+test('goalRequirements returns every sentence when none states a rule', () => {
+  assert.deepEqual(goalRequirements('Improve onboarding docs. Add screenshots.'), [
+    'Improve onboarding docs.',
+    'Add screenshots.',
+  ]);
+  assert.deepEqual(goalRequirements(''), []);
+});
+
+test('relevantRequirements picks the sentences that share words with the step', () => {
+  const rules = goalRequirements(PAY_GOAL);
+  const webhook = relevantRequirements(rules, 'Draft Webhook Handler Spec refund.succeeded duplicate delivery', 2);
+  assert.ok(webhook.some((rule) => rule.includes('refund.succeeded')));
+  assert.ok(webhook.length <= 2);
+  // No overlap still returns the Epic's own rules, never an empty spec.
+  assert.deepEqual(relevantRequirements(rules, 'zzz', 2), rules.slice(0, 2));
+});
+
+test('a checklist lists different lines for a different Epic', () => {
+  const skill = {
+    name: 'risk-review',
+    body: '## Checklist\n- A retry must not repeat a write the first attempt already made\n',
+  };
+  const brief = { objective: 'Review delivery risks' };
+  const refunds = runChecklist({ skill, brief, step: { title: 'Review risks' }, run: { goal: PAY_GOAL } });
+  const onboarding = runChecklist({
+    skill,
+    brief,
+    step: { title: 'Review risks' },
+    run: { goal: 'New hires must get laptop access on day one. Each request needs a manager approval.' },
+  });
+  assert.ok(refunds.notes.some((note) => note.startsWith('Risk if missed: ') && /refund|ledger|payment/.test(note)));
+  assert.ok(onboarding.notes.some((note) => /manager approval/.test(note)));
+  assert.ok(onboarding.notes.every((note) => !/refund/.test(note)));
+});
+
+test('displayGoal hides the playbook line with the same marker the memory module writes', () => {
+  const stored = goalWithPlaybookName('Ship payment refunds.', 'ship-refunds');
+  assert.ok(stored.includes(PLAYBOOK_NAME_MARK));
+  assert.equal(displayGoal(stored), 'Ship payment refunds.');
+  assert.equal(displayGoal('No marker here.'), 'No marker here.');
+  assert.equal(displayGoal(undefined), '');
+});

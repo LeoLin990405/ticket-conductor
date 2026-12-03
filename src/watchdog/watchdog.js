@@ -26,6 +26,7 @@
  * @module watchdog/watchdog
  */
 
+import { stripPlaybookName } from '../memory/playbook.js';
 import { recordKillHealed, safeChaos } from '../chaos/counters.js';
 import { isFaultInjectionEnabled } from '../chaos/faults.js';
 import { isApprovalGate } from '../run/approval.js';
@@ -303,7 +304,7 @@ function buildFailureComment(run, step, nowMs, reason) {
     '[Conductor watchdog] Step retry budget exhausted; the run is blocked.',
     `Reason: ${reason}`,
     `Run: ${run.runId}`,
-    `Goal: ${run.goal}`,
+    `Goal: ${stripPlaybookName(run.goal).goal}`,
     `Step ${step.idx + 1}: ${step.title} (${step.workerType})`,
     `Attempt: ${step.attempt}`,
     `Time: ${new Date(nowMs).toISOString()}`,

@@ -45,6 +45,7 @@ import {
   normalizePlanGraph,
 } from './graph.js';
 import { withLock } from './locks.js';
+import { stripPlaybookName } from '../memory/playbook.js';
 import { briefForStep } from '../skills/brief.js';
 import { maybeReviewWave } from './leadLoop.js';
 import { workSteps } from './digest.js';
@@ -119,7 +120,7 @@ export function buildCreateIssuePayload(run, step) {
   const description = appendBrief(
     typeof input.description === 'string' && input.description.length > 0
       ? input.description
-      : `Goal: ${run.goal}\n\nStep: ${step.title}`,
+      : `Goal: ${stripPlaybookName(run.goal).goal}\n\nStep: ${step.title}`,
     step,
   );
   return {
@@ -206,7 +207,7 @@ export async function ensureSummarizeStep(dependencies, run, steps) {
       run.runId,
       [
         {
-          title: `Summarize run: ${run.goal}`,
+          title: `Summarize run: ${stripPlaybookName(run.goal).goal}`,
           workerType: SUMMARIZE_WORKER_TYPE,
           input: { auto: true },
         },

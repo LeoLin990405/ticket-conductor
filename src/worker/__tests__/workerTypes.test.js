@@ -103,8 +103,13 @@ test('research uses an explicit JQL query and comments on the child issue', asyn
 test('research builds a safe default JQL query from the goal', async () => {
   const jql = defaultResearchJql(run, step());
   assert.match(jql, /^project = "TC"/);
-  assert.match(jql, /text ~ "Research refunds Ship payment/);
   assert.match(jql, /AND key != "TC-1"/);
+  // Work already under the Epic, or any one subject word. One six-word
+  // phrase matched nothing on a live site (2026-12-03).
+  assert.match(jql, /AND \(parent = "TC-1" OR text ~ "refunds" OR /);
+  assert.match(jql, /issuetype not in subTaskIssueTypes\(\)/);
+  // A step verb is not a subject word.
+  assert.doesNotMatch(jql, /text ~ "research"/);
 });
 
 test('draft-spec renders the plan input as a markdown specification', async () => {
@@ -137,7 +142,8 @@ test('check-deps reports linked issues that are not done', async () => {
     ctx({
       jira: {
         async getIssueLinks(issueKey) {
-          assert.equal(issueKey, 'TC-2');
+          // The Epic, not the step's own new child, which has no links yet.
+          assert.equal(issueKey, 'TC-1');
           return [
             {
               key: 'TC-7',
@@ -276,7 +282,8 @@ test('research turns plain-language string input into a safe text search (live J
     { run: { projectKey: 'TD', epicKey: 'TD-1', goal: 'onboarding' }, jira: { async searchIssues(jql) { calls.push(jql); return []; } } },
   );
   assert.ok(result);
-  assert.match(calls[0], /^project = "TD" AND text ~ "/);
+  assert.match(calls[0], /^project = "TD" AND key != "TD-1" AND /);
+  assert.match(calls[0], /text ~ "onboarding"/);
   assert.doesNotMatch(calls[0], /^Search TD/);
 });
 
