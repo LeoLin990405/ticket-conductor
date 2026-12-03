@@ -35,11 +35,8 @@ const LONG = 70 * 60 * 1000;
 
 function step(idx, workerType, dependsOn, extra = {}) {
   return {
-    idx,
     title: extra.title || `${workerType}-${idx}`,
-    workerType,
     input: extra.input === undefined ? '' : extra.input,
-    dependsOn,
     ...extra,
     idx,
     workerType,
