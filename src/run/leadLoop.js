@@ -68,6 +68,9 @@ const SPAWNABLE = new Set([
   'risk-review',
 ]);
 
+/** A Jira issue key: `PAY-21`. */
+const ISSUE_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
+
 /**
  * @param {unknown} value
  * @returns {Record<string, any>}
@@ -123,7 +126,7 @@ function transitionFromSuggestion(record) {
   const issueKey = typeof record.transitionIssueKey === 'string'
     ? record.transitionIssueKey.trim()
     : '';
-  if (/^[A-Z][A-Z0-9]*-\d+$/.test(issueKey)) {
+  if (ISSUE_KEY.test(issueKey)) {
     fields.transitionIssueKey = issueKey;
   }
   return fields;
@@ -161,15 +164,48 @@ function normalizeSuggestions(raw) {
 }
 
 /**
+ * The key of the first search result whose title matches `pattern`.
+ *
+ * Read from the step's structured `issues` (the research worker's Jira
+ * search), not from the summary text, so a title cannot name some other
+ * key. A key outside the run's project is skipped here, so the step title
+ * and the issue it checks agree. `gateLeadDrafts` checks the project again.
+ *
+ * @param {unknown} issues
+ * @param {RegExp} pattern
+ * @param {string} [projectKey] Keep only keys in this project.
+ * @returns {string|null}
+ */
+export function issueNaming(issues, pattern, projectKey) {
+  if (!Array.isArray(issues)) {
+    return null;
+  }
+  for (const issue of issues) {
+    const record = asRecord(issue);
+    if (
+      typeof record.key === 'string'
+      && ISSUE_KEY.test(record.key)
+      && (!projectKey || record.key.startsWith(`${projectKey}-`))
+      && typeof record.summary === 'string'
+      && pattern.test(record.summary)
+    ) {
+      return record.key;
+    }
+  }
+  return null;
+}
+
+/**
  * Structured signals plus a few phrases. The phrases are matched on the
  * short summary, not on the full issue list, so a long spec cannot invent
  * a follow-up by accident. `followUps` and `askHuman` are fields our own
  * workers set; ticket text cannot add those keys.
  *
  * @param {Array<any>} steps
+ * @param {string} [projectKey] The run's project. A follow-up names only its issues.
  * @returns {{ask: boolean, followUps: Array<{title: string, workerType: string, note?: string}>, why: string}}
  */
-export function collectSignals(steps) {
+export function collectSignals(steps, projectKey) {
   /** @type {Array<{title: string, workerType: string, note?: string}>} */
   const followUps = [];
   /** @type {string[]} */
@@ -189,10 +225,20 @@ export function collectSignals(steps) {
     }
     followUps.push(...normalizeSuggestions(output.followUps));
     if (/unknown dependency/i.test(text)) {
-      followUps.push({
-        title: 'Check the unknown dependency',
-        workerType: 'check-deps',
-      });
+      // Check the issue that names the dependency. Without a key the
+      // follow-up checked the Epic again and repeated the wave's own
+      // check-deps word for word (live run 67d069e4, 2026-12-03).
+      const named = issueNaming(output.issues, /unknown dependency/i, projectKey);
+      followUps.push(named
+        ? {
+          title: `Check the unknown dependency in ${named}`,
+          workerType: 'check-deps',
+          issueKey: named,
+        }
+        : {
+          title: 'Check the unknown dependency',
+          workerType: 'check-deps',
+        });
       reasons.push(`${step.title || 'A step'} found an unknown dependency`);
     }
     if (/linked bugs?/i.test(text)) {
@@ -214,12 +260,12 @@ export function collectSignals(steps) {
  * Rule set used when the model is not called or its JSON is unusable.
  * Exported so tests can pin the caps without standing up a run.
  *
- * @param {{goal?: string, wave: number, steps: Array<any>, existingSteps: number}} input
+ * @param {{goal?: string, projectKey?: string, wave: number, steps: Array<any>, existingSteps: number}} input
  * @returns {{action: 'spawn'|'stop'|'ask', why: string, suggestions: Array<{title: string, workerType: string, note?: string}>, wave: number, generator: 'fallback', model: null}}
  */
 export function deterministicDecision(input) {
   const wave = input.wave;
-  const signals = collectSignals(input.steps);
+  const signals = collectSignals(input.steps, input.projectKey);
   const budget = spawnBudget({
     goal: input.goal,
     existingSteps: input.existingSteps,
@@ -330,7 +376,7 @@ function parseJsonObject(text) {
 /**
  * Ask the model, then fall back to {@link deterministicDecision}.
  *
- * @param {{goal?: string, wave: number, digests: Array<{wave: number, text: string}>, steps: Array<any>, existingSteps: number, allowLlm?: boolean, llm?: object}} input
+ * @param {{goal?: string, projectKey?: string, wave: number, digests: Array<{wave: number, text: string}>, steps: Array<any>, existingSteps: number, allowLlm?: boolean, llm?: object}} input
  * @returns {Promise<{action: 'spawn'|'stop'|'ask', why: string, suggestions: Array<{title: string, workerType: string, note?: string}>, wave: number, generator: 'llm'|'fallback', model: string|null}>}
  */
 export async function decideLead(input) {
@@ -859,6 +905,7 @@ export async function maybeReviewWave(dependencies, run, steps) {
   const modelMeter = { calls: 0, tokens: 0 };
   let decision = await decideLead({
     goal: run.goal,
+    projectKey: run.projectKey,
     wave,
     digests: [...prior.filter((item) => item && item.wave !== wave), digest],
     steps: waveRows,

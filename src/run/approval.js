@@ -266,7 +266,7 @@ function personGateOnLeadDrafts(raw, planSteps, startIdx, wave, room) {
  *   run: {runId: string, epicKey: string, projectKey: string, goal?: string},
  *   existingSteps?: Array<any>,
  *   predecessors?: Array<any>,
- *   suggestions?: Array<{title: string, workerType: string, note?: string, transitionTo?: string, transitionTarget?: string, transitionIssueKey?: string}>,
+ *   suggestions?: Array<{title: string, workerType: string, note?: string, issueKey?: string, transitionTo?: string, transitionTarget?: string, transitionIssueKey?: string}>,
  *   wave?: number,
  *   digestText?: string,
  *   store?: object,
@@ -307,6 +307,17 @@ export async function gateLeadDrafts(input) {
       if (typeof suggestion.transitionIssueKey === 'string' && suggestion.transitionIssueKey.length > 0) {
         suggestionInput.transitionIssueKey = suggestion.transitionIssueKey;
       }
+    }
+    // The issue a check-deps follow-up should read. It comes from the
+    // lead's own rules (a research result's key), and is kept only inside
+    // the run's project, so a search that left the project cannot point a
+    // new step at an issue elsewhere. Without it, check-deps reads the Epic.
+    const issueKey = typeof suggestion?.issueKey === 'string' ? suggestion.issueKey : '';
+    if (
+      /^[A-Z][A-Z0-9]*-\d+$/.test(issueKey)
+      && (!run.projectKey || issueKey.startsWith(`${run.projectKey}-`))
+    ) {
+      suggestionInput.issueKey = issueKey;
     }
     return {
       title: suggestion.title,
