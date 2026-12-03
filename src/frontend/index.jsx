@@ -46,6 +46,7 @@ import {
   budgetBadgeCopy,
   canRetry,
   chaosSummary,
+  displayGoal,
   effectMetricsSummary,
   emptyRunCopy,
   eventAppearance,
@@ -810,7 +811,7 @@ function App() {
 
   return (
     <Stack space="space.200">
-      <Heading size="small">{run?.goal || runs[0].goal}</Heading>
+      <Heading size="small">{displayGoal(run?.goal || runs[0].goal)}</Heading>
       <StatusLozenge status={run?.status || runs[0].status} why={runWhy(run)} />
       {budgetCopy ? (
         <Inline space="space.100" alignBlock="center">

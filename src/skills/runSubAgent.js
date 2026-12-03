@@ -239,20 +239,31 @@ export function renderFullOutput(skill, brief, output) {
   const record = output !== null && typeof output === 'object'
     ? /** @type {Record<string, any>} */ (output)
     : {};
-  const lines = [
-    `Sub-agent: ${skill.name}`,
-    `Objective: ${brief.objective}`,
-    `Done when: ${brief.doneWhen}`,
-    `Allowed tools: ${brief.allowedTools.join(', ') || 'none'}`,
-    '',
-  ];
+  // This text is a Jira comment a person reads. The brief (objective,
+  // done-when, allowed tools) and the raw JSON are internal: the brief is
+  // on the step row and the output is on the step row. Posting them made
+  // every checklist comment open with plumbing instead of the result.
+  const title = typeof skill.description === 'string' && skill.description
+    ? skill.description
+    : skill.name;
+  const lines = [title, ''];
   if (typeof record.description === 'string' && record.description.includes('\n')) {
     lines.push(record.description, '');
   }
-  if (typeof record.summary === 'string') {
+  const notes = Array.isArray(record.notes)
+    ? record.notes.filter((note) => typeof note === 'string' && note.trim())
+    : [];
+  if (notes.length > 0) {
+    // The summary repeats the first note. With the list below, the count
+    // is enough.
+    lines.push(`${notes.length} item(s):`);
+    for (const note of notes) lines.push(`- ${note}`);
+    lines.push('');
+  } else if (typeof record.summary === 'string') {
     lines.push(record.summary, '');
   }
-  lines.push('Full output:', JSON.stringify(output, null, 2));
+  const procedure = skill.procedure === 'checklist' ? 'checklist, no model call' : String(skill.procedure || 'builtin');
+  lines.push(`Source: skill ${skill.name} (${procedure}).`);
   // Effect payloads share the 64 KiB store cap. Stay well under it.
   return lines.join('\n').slice(0, 30_000);
 }

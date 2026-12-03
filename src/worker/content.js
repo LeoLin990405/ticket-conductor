@@ -38,6 +38,8 @@ import {
   SYSTEM_PROMPT,
 } from './prompts.js';
 import { gatherResearch, loadUpstream, normalizeLinks } from './sources.js';
+import { goalRequirements, relevantRequirements } from './requirements.js';
+import { stripPlaybookName } from '../memory/playbook.js';
 import {
   issueWithoutRoutingFields,
   routingHintFromIssues,
@@ -487,15 +489,25 @@ export async function composeDraft(step, ctx) {
     ? input.description
     : typeof step.input === 'string' && step.input.trim().length > 0
       ? step.input.trim()
-      : `Implement "${step.title}" for the goal: ${ctx.run?.goal ?? ''}`;
+      : `Implement "${step.title}" for the goal: ${stripPlaybookName(ctx.run?.goal ?? '').goal}`;
   const planCriteria = criteriaOf(
     input.acceptanceCriteria ?? input.acceptance ?? input.criteria,
   );
+  // Without plan criteria, the spec takes its acceptance criteria from the
+  // rule sentences of the Epic goal that match this step. Before, a spec
+  // with no model and no plan criteria was only the step input repeated.
+  const goalCriteria = planCriteria.length > 0
+    ? []
+    // Three is enough to make the spec concrete. Each line is stored on the
+    // step output, in the markdown and in the comment effect, so more lines
+    // cost KVS bytes on every later read of the run.
+    : relevantRequirements(goalRequirements(ctx.run?.goal), `${step.title} ${description}`, 3);
+  const criteria = planCriteria.length > 0 ? planCriteria : goalCriteria;
   const context = typeof input.context === 'string' ? input.context : '';
   const upstream = await loadUpstream(step, ctx);
   const killCheckpoint = beginFaultCheckpoint(ctx, 'after-evidence');
   if (killCheckpoint) await killCheckpoint;
-  const markdown = legacySpecMarkdown(summary, description, context, planCriteria);
+  const markdown = legacySpecMarkdown(summary, description, context, criteria);
 
   /** @type {Record<string, any>} */
   let output = {
@@ -504,7 +516,7 @@ export async function composeDraft(step, ctx) {
     description: markdown,
     problem: '',
     proposal: description,
-    acceptanceCriteria: planCriteria,
+    acceptanceCriteria: criteria,
     outOfScope: [],
     openQuestions: [],
     context,
@@ -610,9 +622,13 @@ function renderDepsAdf(output) {
  */
 export async function composeDeps(step, ctx) {
   const input = asRecord(step.input);
+  // The Epic carries the dependencies a plan cares about. The step's own
+  // child issue was created a moment ago by this run, so it has no links
+  // yet: checking it always answered "No linked issues". The child key is
+  // only a last resort when the run has no Epic.
   const issueKey = typeof input.issueKey === 'string' && input.issueKey.length > 0
     ? input.issueKey
-    : step.childIssueKey ?? ctx.run?.epicKey;
+    : ctx.run?.epicKey || step.childIssueKey;
   const links = normalizeLinks(await ctx.jira.getIssueLinks(issueKey));
   const killCheckpoint = beginFaultCheckpoint(ctx, 'after-evidence');
   if (killCheckpoint) await killCheckpoint;
@@ -819,9 +835,15 @@ export async function composeSummary(step, ctx) {
     (candidate) => candidate.status === 'done' && candidate.stepId !== step.stepId,
   );
   const collected = collectDecisions(completed);
+  // Quote the first sentence of the goal, not the whole paragraph and not
+  // the playbook name line. The Epic already shows the full description.
+  const headline = clip(
+    stripPlaybookName(ctx.run.goal).goal.split(/(?<=[.!?])\s+|\n+/)[0] || '',
+    160,
+  );
   const lead = completed.length === 0
-    ? `Run "${ctx.run.goal}" finished with no completed steps.`
-    : `Run "${ctx.run.goal}" completed ${completed.length} step(s).`;
+    ? `Run "${headline}" finished with no completed steps.`
+    : `Run "${headline}" completed ${completed.length} step(s).`;
   const fallbackSummary = completed.length === 0
     ? lead
     : [lead, ...completed.map(summarizeStepOutput)].join('\n');

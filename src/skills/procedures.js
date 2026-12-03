@@ -15,8 +15,26 @@
  * If WP11 later registers a model runner, the harness may ask it to fill
  * the same output shape. A null result falls back to this procedure.
  *
+ * A checklist also gets up to four lines from the Epic goal: the rule
+ * sentences that match the step (`worker/requirements.js`, a pure text
+ * helper with no worker registry import). They come first, so the child
+ * comment opens with what this Epic asked for.
+ *
  * @module skills/procedures
  */
+
+import { goalRequirements, relevantRequirements } from '../worker/requirements.js';
+
+/**
+ * How a goal sentence is introduced, per skill. A risk review asks what
+ * breaks if the rule is missed. A test plan turns the rule into a case.
+ *
+ * @constant {Readonly<Record<string, string>>}
+ */
+const DERIVED_PREFIX = Object.freeze({
+  'risk-review': 'Risk if missed',
+  'test-plan': 'Case',
+});
 
 /**
  * Bullets under the first `## Checklist` heading.
@@ -64,11 +82,15 @@ function shorten(text, max) {
  */
 export function runChecklist({ skill, brief, step, run }) {
   const items = checklistItems(skill.body);
-  const subject = shorten(
-    `${brief.objective} ${run?.goal || ''} ${step?.title || ''}`,
-    120,
-  );
-  const notes = items.map((item) => `${item} — checked against "${subject}"`);
+  // The skill file holds the general checks. The goal-specific lines come
+  // from the Epic itself: its rule sentences that match this step. Without
+  // them, every Epic got the same fixed list, whatever it asked for.
+  const derived = relevantRequirements(
+    goalRequirements(run?.goal),
+    `${step?.title || ''} ${brief?.objective || ''}`,
+    4,
+  ).map((sentence) => `${DERIVED_PREFIX[skill.name] || 'Check'}: ${sentence}`);
+  const notes = [...derived, ...items].map((note) => shorten(note, 300));
   const summary = notes.length === 0
     ? `${skill.name}: no checklist items in the skill file.`
     : `${skill.name}: ${notes.length} check(s). ${shorten(notes[0], 240)}`;

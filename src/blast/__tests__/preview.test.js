@@ -325,7 +325,7 @@ test('the panel model is plain text for UI Kit', () => {
   const model = panelModel(card);
   assert.equal(model.title, 'Blast radius');
   assert.equal(model.appearance, 'information');
-  assert.match(model.summary, /^3 child issues, 4 comments \(1 after the run finishes\), 0 transitions, 0 field changes$/);
+  assert.match(model.summary, /^3 child issues, 4 comments \(1 after the run finishes\), 0 transitions, 0 field changes, plus one wave report on the Epic per wave$/);
   assert.equal(model.rows.length, card.writes.length);
   assert.equal(typeof model.rows[0].cells[0].content, 'string');
 });

@@ -1363,7 +1363,14 @@ export function panelModel(card) {
   const ifDone = counts.ifDone
     ? ` (${counts.ifDone} after the run finishes)`
     : '';
-  const summary = `${counts.issues ?? 0} child issues, ${counts.comments ?? 0} comments${ifDone}, ${counts.transitions ?? 0} transitions, ${counts.fieldChanges ?? 0} field changes`;
+  // The lead's wave report is listed under `omitted`, not counted, because
+  // the lead has not decided yet. Say so on the summary line. A live run
+  // on 2026-12-03 showed "7 comments" and then wrote 8, which looked like
+  // the preview had missed a write.
+  const waveNote = (card?.omitted || []).some((item) => item?.template === 'wave-report')
+    ? ', plus one wave report on the Epic per wave'
+    : '';
+  const summary = `${counts.issues ?? 0} child issues, ${counts.comments ?? 0} comments${ifDone}, ${counts.transitions ?? 0} transitions, ${counts.fieldChanges ?? 0} field changes${waveNote}`;
   const rows = (card?.writes ?? []).map((write) => ({
     key: write.requestKey,
     cells: [
