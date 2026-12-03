@@ -104,6 +104,18 @@ The model is on only for the recording. Turn it off again when the file is expor
 
 ## Status log
 
+- **2026-12-03 (night)** — Production updated and sharing on.
+  - **Production.** Main 028a7b7 (with #95) was deployed to production as 2.2.0. The first attempt stopped in the CLI with an OpenSSL `bad decrypt` error after `forge lint`; `forge whoami` was fine, and a retry deployed. All 16 indexes are ACTIVE. Variables are unchanged: `CONDUCTOR_LLM=off`, `CONDUCTOR_APP_ENV=production`.
+  - **Sharing.** On the owner's instruction, distribution is now "Sharing with anyone" for Jira.
+    - Company/Department: Independent developer.
+    - Support contact and privacy policy: the public gist https://gist.github.com/LeoLin990405/abf1489d3fb1ced72c31ab82d8e24173, published from docs/PRIVACY.md, so no email address is published.
+    - Stores personal data: Yes, because the routing hint keeps account IDs and run data has no expiry.
+    - The installation link was generated in the developer console. It is not copied into this repo: DEVPOST.md keeps `Install link: (blank)` until the form is filled.
+    - No production installation exists yet.
+  - **Owner decisions.**
+    - No payment method is added as a backstop. If KVS goes over the free tier during judging, there is no card on file. The Forge usage emails at 50/75/90/100% are the warning.
+    - The zhongyuelin990405 development installs (Jira and Confluence) stay. Their watchdog keeps running.
+
 - **2026-12-03 (evening)** — Contest review, production, and the first live fixes.
   - **Rules.** The owner asked for a review against the Codegeist 2026 rules (codegeist2026.devpost.com/rules) and the contest emails.
     - Judging has five equal criteria: Technological Implementation, Design, Potential Impact, Innovation/Idea, and Presentation.
