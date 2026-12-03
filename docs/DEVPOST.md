@@ -4,15 +4,17 @@ Draft for Codegeist 2026. Deadline 22 December 2026, 12:00 PT. Paste each sectio
 
 Category to select: Apps for Software Teams. Bonus to select: Best Agents. Marketplace and Teamwork Graph stay unchecked. `conductor-mcp` is declared in the manifest. No MCP client has been connected, so this draft does not claim that bonus.
 
-The feature list is frozen in [docs/freeze.md](freeze.md). The seven behaviours are the list in [docs/novelty.md](novelty.md). Each one below was verified in the simulation harness. Live end-to-end testing has not run.
+The feature list is frozen in [docs/freeze.md](freeze.md). The seven behaviours are the list in [docs/novelty.md](novelty.md). Each one below was verified in the simulation harness. The happy path also ran live on a development site on 2026-12-03, twice, with `CONDUCTOR_LLM` off: plan, dispatch, an approval gate, one child and one comment per step, and the Epic memory comment. The other flows have not run live yet.
 
 App id: `ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd`
 
 ## Tagline
 
-A Rovo agent that stores a Jira plan, runs it as child issues, and can replay the writes.
+Let a Rovo agent run your Epic in Jira, and see every write before it happens, never get a duplicate, and replay the run afterwards.
 
 ## Inspiration
+
+Teams are starting to let AI agents act in Jira, not just answer questions about it. The first time an agent creates a pile of child issues you did not expect, posts the same comment twice after a retry, or repeats last sprint's mistake, the team turns it off. The problem is trust in what the agent writes, not the model. Ticket Conductor is for software teams who want an agent to break an Epic into work and do the routine parts, but who need to know what it will write, that a retry is safe, and what it did afterwards. The contest's own line, ship with confidence, is the job.
 
 A chat that splits an Epic into child issues leaves three gaps. The chat does not show the writes before they happen. A retry can create a second child. The next Epic does not change its plan when the last run failed.
 
@@ -76,7 +78,7 @@ The five chat scripts in [tests/scenarios/06-adversarial-tries.md](../tests/scen
 
 ## Accomplishments
 
-Each item was verified in the simulation harness. Live end-to-end testing has not run.
+Each item was verified in the simulation harness. The happy path, including the approval gate, also ran live on 2026-12-03.
 
 - Flight recorder. Replay writes nothing. Fork reruns only the downstream step.
 - Conductor as a tool. The handoff scenario calls the four actions and a second dispatch does not enqueue.
@@ -106,7 +108,7 @@ Computing the card and the ETA, instead of storing them, is what kept later scen
 
 ## What's next
 
-Live end-to-end testing on the development site starts in December, with `CONDUCTOR_LLM` still off. That pass seeds the Payments project from [demo/seed.md](../demo/seed.md) and [demo/seed.json](../demo/seed.json), then walks the same flows the harness already runs: plan, dispatch, waves, a stuck step, an approval gate, a lesson, replay and fork, the blast card, undo, and the chaos proof. Fixes from that pass have to stay inside the KVS caps.
+Live end-to-end testing on the development site started on 2026-12-03, with `CONDUCTOR_LLM` still off. The happy path passed. That pass seeds the Payments project from [demo/seed.md](../demo/seed.md) and [demo/seed.json](../demo/seed.json), then walks the same flows the harness already runs: plan, dispatch, waves, a stuck step, an approval gate, a lesson, replay and fork, the blast card, undo, and the chaos proof. Fixes from that pass have to stay inside the KVS caps.
 
 The demo video is the shot list in [docs/VIDEO.md](VIDEO.md). It is not recorded yet. There is no YouTube URL. The model stays off until that recording window.
 
@@ -122,15 +124,23 @@ Forge, Jira Cloud, Rovo, Node.js, Custom Entity Store, Forge key-value storage, 
 
 Install link: (blank)
 
-Live end-to-end testing has not run. Do not treat this draft as a site you can open. The steps below are the script the simulation harness already runs, written so a judge can follow them once the link exists.
+Live end-to-end testing has not run for every flow below: the happy path and the approval gate have run live, the rest are verified in the simulation harness. Production is deployed with `CONDUCTOR_LLM` off, so the app makes no model calls on your site. Comments come from your Epic text, Jira search, and fixed checklists. The steps below work once the link exists.
 
 1. Install the app on a Jira Cloud site where Rovo is enabled. Use the install link above. It is blank in this draft on purpose.
 2. Create the Payments project from [demo/seed.md](../demo/seed.md). The issue text is [demo/seed.json](../demo/seed.json). Project key PAY. Epic "Ship payment refunds". Related Epic "Reconcile refund ledger".
-3. Open Ship payment refunds. Mention `conductor-router`. Ask it to plan the Epic. Read the blast-radius card in the reply and on the Run panel `run-panel`. Nothing is created yet.
+3. Open Ship payment refunds. In the issue's Agents menu pick Ticket Conductor (`conductor-router`), or pick it in Rovo chat. Ask it to plan the Epic. Read the blast-radius card in the reply and on the Run panel `run-panel`. Nothing is created yet.
 4. Dispatch is a separate action. The prompt asks before it calls `dispatch-run`, unless you already asked it to run the plan. Rovo shows its own card because that action is an update. The panel then shows one child per step.
 5. The same panel is where replay, fork, lessons, the approval gate, the budget badge, and the chaos line show up. Hover a lozenge for the short why. When a research step's search named a person, the panel shows that hint and the child comment repeats it. The hint does not assign the issue. The shot list in [docs/VIDEO.md](VIDEO.md) names each one with the action key or the function that drives it. Undo is not a button. The harness calls `enqueueCompensations` directly. On a site, that call is still off camera until a button exists, and a button is not in this build.
 
 The development site named in the seed notes is for the December pass. It is not a public judge site, and this page does not publish its hostname.
+
+## Bonus prize: Best Agents
+
+Ticket Conductor is two `rovo:agent` modules backed by seven `rovo:action` modules and one `rovo:skill`, all in one Forge app.
+
+- `conductor-router` is the supervisor. On a Jira Epic it opens from the issue's Agents menu as an agent session, or from Rovo chat. It plans, asks once, then dispatches. Its only tools are the seven actions, and it never writes to Jira itself.
+- `conductor-handoff` is a second agent that hands a goal to Conductor through the first four actions and reads the run back. It shows the actions working as tools that other agents can call, not only as one agent's private functions.
+- The `conductor-playbook` skill and the action allowlist keep both agents inside the same rules. Ticket text is fenced as data, and the injection scenarios assert that a ticket cannot add a Jira write.
 
 ## Notes for the submitter
 

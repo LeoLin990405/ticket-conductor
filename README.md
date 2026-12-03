@@ -19,10 +19,10 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
 </div>
 
 > [!NOTE]
-> **Current state.** Development-stage entry for Codegeist 2026. The two agents, seven actions, two
-> queue consumers, the watchdog, the Flight Recorder, and the simulation harness are in this
-> repository, and nothing here is deployed to production. Live end-to-end runs are development-site
-> work only, scheduled in [`docs/milestones.md`](docs/milestones.md).
+> **Current state.** Codegeist 2026 entry. The two agents, seven actions, two queue consumers, the
+> watchdog, the Flight Recorder, and the simulation harness are in this repository. The first live
+> end-to-end runs passed on a development site on 2026-12-03 (see [`docs/milestones.md`](docs/milestones.md)).
+> Production is deployed with `CONDUCTOR_LLM=off` so judges can install it from a sharing link.
 
 ## ✨ Features
 
@@ -36,6 +36,31 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
 - **Memory that reaches the next plan.** A finished run writes one `[Conductor memory]` comment; recalled memories are injected inside a 1,536-byte budget.
 - **Blast-radius preview.** `previewBlastRadius` lists the Jira writes a plan will make, before anything is dispatched.
 - **Simulation-tested.** 54 test files under `node --test`, including in-memory fakes for KVS, queues, Jira REST, Confluence CQL, and `@forge/llm`, with per-scenario KVS byte budgets.
+
+## 🧑‍⚖️ Try it (judges)
+
+You need a Jira Cloud site where you are an admin and **Rovo is on**. If the site has no Rovo
+button, Ticket Conductor cannot be called. The app makes no model calls of its own
+(`CONDUCTOR_LLM=off`), so the comments it writes come from your Epic's text, Jira search, and
+fixed checklists.
+
+1. Install the app from the installation link on the Devpost page. Approve its four scopes:
+   `read:jira-work`, `write:jira-work`, `storage:app`, `search:confluence`.
+2. Create a company-managed software project with an Epic and a few child issues. To use the
+   demo data, follow [`demo/seed.md`](demo/seed.md): project `PAY`, Epic "Ship payment refunds".
+3. Open the Epic. In the issue's **Agents** menu pick **Ticket Conductor**, or open Rovo chat and
+   pick it there. Ask it to plan the Epic. It replies with a plan and asks before saving.
+4. Accept the two Rovo confirmations: **Plan split** stores the plan, and **Dispatch run** starts
+   it. Nothing is created in Jira before Dispatch.
+5. Open the **Conductor run** panel on the Epic (the apps button under the title). If the plan
+   creates many issues, the run waits on an approval child named "Approve blast radius". Move that
+   issue to Done to let the run continue.
+6. Within about a minute each step has a child issue with one comment. The Epic gets a
+   `[Conductor wave]` report and a `[Conductor memory]` comment.
+
+Known limits: undo has no button, the five adversarial chat scripts in
+[`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) have not run
+live, and the app stores data only in Forge hosted storage ([`docs/PRIVACY.md`](docs/PRIVACY.md)).
 
 ## 🧠 Architecture
 
@@ -131,9 +156,10 @@ forge tunnel                                                                    
 ```
 
 > [!WARNING]
-> **Development environment only.** [`docs/AGENTS-PROTOCOL.md`](docs/AGENTS-PROTOCOL.md) forbids
-> `forge deploy -e production` and installs on any other site. Production deploys belong to the
-> coordinator, and several files here are marked "development only" for that reason.
+> **Production is the owner's.** The owner allowed one production deploy on 2026-12-03 so judges
+> get an installation link. Production runs with `CONDUCTOR_LLM=off` and
+> `CONDUCTOR_APP_ENV=production`, and has no `DEV_WEBTRIGGER_SECRET`. Agents still deploy to
+> development only, as [`docs/AGENTS-PROTOCOL.md`](docs/AGENTS-PROTOCOL.md) says.
 
 > [!TIP]
 > `dev-dispatch` plans or dispatches a run without Rovo chat. It answers 403 unless the request
@@ -240,13 +266,13 @@ tests actually enforce.
 | Agents | Forge has no agent-to-agent call, so workers are queue consumers and are not presented as agents |
 | `rovo:mcp` | Preview, one module per app; external clients are disabled until a site admin enables them |
 | Live evidence | Several scenarios in [`tests/scenarios/`](tests/scenarios) say "not yet run live"; the repo does not claim otherwise |
-| Distribution | No Marketplace publish, no production deploy, no install link |
+| Distribution | Production deployed 2026-12-03 for the judge installation link; sharing is not on yet. No Marketplace publish |
 
 Roadmap, taken from [`docs/milestones.md`](docs/milestones.md) and [`docs/novelty.md`](docs/novelty.md):
 
 - [ ] Run the five adversarial tries in [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) against a live Router
 - [ ] Enable `rovo:mcp` for one external client and confirm `tools/list`
-- [ ] Finish the live end-to-end pass on the demo site (M4)
+- [ ] Finish the live end-to-end pass on the demo site (M4). Happy path passed on 2026-12-03
 - [x] `approval` DAG nodes and risk-triggered gates (novelty #5), covered in simulation
 - [x] `result.before` on a transition, so undo can restore the status
 - [ ] `setFields` and `restoreFields` (not in `EFFECT_KINDS`; see [`docs/freeze.md`](docs/freeze.md))
