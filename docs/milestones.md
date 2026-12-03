@@ -112,8 +112,13 @@ The model is on only for the recording. Turn it off again when the file is expor
     - Panel: Done, 8/8 steps, 0/28 model calls, 18 effects applied, 0 deduped, 0 retried. Flight recorder: 2 each of Wave started, Digest written and Lead decision.
     - Budget: 7 existing steps left room for 1, so a large goal still spawned only 1.
   - **Finding, fixed in #101.** PAY-29's comment is word for word the same as wave 1's check-deps (PAY-26): "1 linked issue(s) on PAY-1; 1 not done", PAY-2 relates. The fallback follow-up carries no `issueKey`, so check-deps reads the Epic's links again and never looks at PAY-21. Spawn, wave numbering, dependsOn and stop work; the spawned step added nothing with the model off. #101 takes the key of the research result whose title names the unknown dependency (structured search results only, same project only) and passes it to check-deps, titled "Check the unknown dependency in KEY". Not re-run live yet. Also: the trigger phrase reached the lead through a ticket title inside the research summary. The `collectSignals` comment says ticket text cannot add the `followUps` or `askHuman` keys, which holds, but titles can trigger the phrase rules. The 3-wave and 8-step caps and `gateLeadDrafts` still apply.
+  - **Live re-run after #101.** Development 5.26.0 (main 4c2fbf7), `CONDUCTOR_LLM` off, run `5f37891d-a339-494b-bb5b-69ffd68e0cff` on PAY-1. Children PAY-30 to PAY-36; gate PAY-36 moved to Done.
+    - Wave 1 research again listed PAY-21 first, and the lead spawned.
+    - Wave 2 is PAY-37 "Check the unknown dependency in PAY-21", "wave 2 · after 0, 1, 2, 3, 4, 5, 6". Its comment: "No linked issues on PAY-21." Wave 1's check-deps (PAY-33) still reports PAY-1's link to PAY-2, so the two comments now differ.
+    - Then "Wave 2 finished. Decision: stop." and the memory comment. Panel: Done, 8/8 steps, 0/28 model calls, 18 applied, 0 deduped, 0 retried. Flight recorder: 2 each of Wave started, Digest written and Lead decision.
+    - Usage after this run: KVS reads 0.0057 GB, writes 0.0016 GB, LLM 0 credits, functions 140.2 GB-s, $0 (may lag up to an hour).
   - **Usage.** Forge console, December so far: KVS reads 0.0043 GB of 0.1 GB, writes 0.0011 GB, LLM 0 credits, functions 121.7 GB-s, $0. The console can lag by up to an hour. No code changed, so the headroom simulation was not re-run.
-  - **Unchanged.** No entity, scope, queue or action change. `CONDUCTOR_LLM` off. PAY-21 and PAY-22 to PAY-29 wait for the 12-13 cleanup.
+  - **Unchanged.** No entity, scope, queue or action change. `CONDUCTOR_LLM` off. PAY-21, PAY-22 to PAY-29 and PAY-30 to PAY-37 wait for the 12-13 cleanup. Production is still 2.3.0, without #101.
 
 - **2026-12-04** — Non-demo Epics, and the model-off output fixed for them.
   - **Live test (2026-12-03 night).** On one-atlas-wbha, development 5.22.0, `CONDUCTOR_LLM` off:
