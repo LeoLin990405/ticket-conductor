@@ -689,3 +689,73 @@ test('a high-blast follow-up at the step cap asks instead of adding a ninth step
   assert.equal(moved.status, 'queued');
   assert.equal((await harness.store.getRun(run.runId)).status, 'running');
 });
+
+test('the unknown-dependency follow-up checks the search result that named it, not the Epic again', async () => {
+  // Live run 67d069e4 (2026-12-03): the follow-up had no issue key, so
+  // check-deps read the Epic's links again and repeated wave 1 word for word.
+  const harness = createHarness();
+  const run = await harness.createRun('Ship refunds');
+  const [step] = await harness.createSteps(run.runId, [
+    { title: 'Research refunds', workerType: 'research', input: {} },
+  ]);
+  await startRun(run.runId, harness.dependencies);
+  await reportStep(
+    step.stepId,
+    {
+      status: 'done',
+      output: {
+        summary: 'Found 2 related issue(s): TC-21 Refund capture has an unknown dependency on the settlement batch; TC-5 Payment capture.',
+        issues: [
+          { key: 'TC-21', summary: 'Refund capture has an unknown dependency on the settlement batch' },
+          { key: 'TC-5', summary: 'Payment capture' },
+        ],
+      },
+    },
+    harness.dependencies,
+  );
+
+  const spawned = (await harness.store.listSteps(run.runId)).find((item) => item.wave === 2);
+  assert.ok(spawned);
+  assert.equal(spawned.workerType, 'check-deps');
+  assert.equal(spawned.title, 'Check the unknown dependency in TC-21');
+  assert.equal(spawned.input.issueKey, 'TC-21');
+
+  // check-deps reads the links of that issue.
+  const { checkDepsWorker } = await import('../../worker/workerTypes.js');
+  const asked = [];
+  const result = await checkDepsWorker(spawned, {
+    run,
+    jira: {
+      async getIssueLinks(issueKey) {
+        asked.push(issueKey);
+        return [];
+      },
+    },
+  });
+  assert.deepEqual(asked, ['TC-21']);
+  assert.match(result.output.summary, /No linked issues on TC-21\./);
+});
+
+test('an unknown-dependency result from another project, or only in prose, falls back to the Epic', async () => {
+  for (const issues of [
+    [{ key: 'OPS-3', summary: 'Settlement has an unknown dependency' }],
+    undefined,
+  ]) {
+    const harness = createHarness();
+    const run = await harness.createRun('Ship refunds');
+    const [step] = await harness.createSteps(run.runId, [
+      { title: 'Research refunds', workerType: 'research', input: {} },
+    ]);
+    await startRun(run.runId, harness.dependencies);
+    await reportStep(
+      step.stepId,
+      { status: 'done', output: { summary: 'Capture has an unknown dependency.', issues } },
+      harness.dependencies,
+    );
+    const spawned = (await harness.store.listSteps(run.runId)).find((item) => item.wave === 2);
+    assert.ok(spawned);
+    assert.equal(spawned.workerType, 'check-deps');
+    assert.equal(spawned.title, 'Check the unknown dependency');
+    assert.equal(spawned.input.issueKey, undefined);
+  }
+});
