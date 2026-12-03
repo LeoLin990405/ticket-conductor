@@ -71,7 +71,7 @@ First live use of the demo site. The LLM stays off (`CONDUCTOR_LLM=off`) so this
 - **2026-12-01** — Done late, on 2026-12-03. Confirm KVS reads are inside the free tier. Upgrade the development install only if scopes changed since the last install. Do not deploy production. KVS reads and writes were 0 GB for December before the deploy. Scopes had not changed since the last install, so there was no upgrade. Development was redeployed as 5.21.0 (major 5), and the existing installs stayed Up-to-date.
 - **2026-12-02** — Done late, on 2026-12-03. Seed the Payments project from demo/seed.json on the demo site. The demo site is now one-atlas-wbha.atlassian.net (see the status log for why). PAY-1 to PAY-6 match seed.json.
 - **2026-12-03** — Done. Live happy path with the LLM off: plan, dispatch, one child per step, one comment per child, one Epic memory comment. Run `95095bdb-7950-480f-9671-1c30f1c554d6` on PAY-1. plan-split also inserted an approval gate, and the lead wrote a wave comment on the Epic. Details are in the status log.
-- **2026-12-04** — Live dependency waves and the lead stop/spawn path on the demo Epic.
+- **2026-12-04** — Done early, on 2026-12-03. Live dependency waves and the lead stop/spawn path on the demo Epic. Spawn needed one extra live-test issue (PAY-21, demo/seed.md section 4a). Details in the status log.
 - **2026-12-05** — Live stuck step via `CONDUCTOR_DEMO_STUCK_STEP`, one watchdog retry, then turn the flag off.
 - **2026-12-06** — Live approval gate: move the gate's child issue to Done. That transition calls `approveGate`. An Epic comment does not release the gate; `conductor continue` resumes an awaiting-review run.
 - **2026-12-07** — Live lesson: one failed run, accept the lesson, the next plan starts with check-deps. Note the KVS read delta.
@@ -103,6 +103,17 @@ The model is on only for the recording. Turn it off again when the file is expor
 - **2026-12-22** — Deadline 12:00 Pacific. Buffer only.
 
 ## Status log
+
+- **2026-12-04 item, done 2026-12-03** — Live dependency waves and the lead spawn and stop.
+  - **Why an extra issue.** With `CONDUCTOR_LLM` off, `collectSignals` spawns only when a step summary says "unknown dependency" or "linked bug(s)". No worker writes `followUps` or `askHuman` without a model. check-deps writes "N linked issue(s)", which does not match. The seed has neither phrase, so every PAY-1 run so far stopped after wave 1. The owner chose to add one issue. PAY-21 (Task under PAY-1, "Refund capture has an unknown dependency on the settlement batch") was created through REST in the owner's signed-in browser. It is not in seed.json, so the simulations are unchanged.
+  - **Run.** Production 2.3.0 and development run the same code. This was development on one-atlas-wbha, `CONDUCTOR_LLM` off, run `67d069e4-3c1a-4fef-a0dd-9d7c9ec7fda7` on PAY-1. The plan had 6 steps plus the approval gate. Children PAY-22 to PAY-28; the gate PAY-28 was moved to Done.
+    - Wave 1: research ranked PAY-21 first (`ORDER BY updated DESC`, `parent = "PAY-1"`), so its summary carried the phrase. The `[Conductor wave]` comment read "Wave 1 finished. Decision: spawn. Effort is large. The wave left 1 follow-up(s)."
+    - Wave 2: one check-deps step, PAY-29 "Check the unknown dependency". The panel shows "wave 2 · after 0, 1, 2, 3, 4, 5, 6". No second gate was inserted. Its `[Conductor wave]` comment read "Wave 2 finished. Decision: stop." Then the `[Conductor memory]` comment.
+    - Panel: Done, 8/8 steps, 0/28 model calls, 18 effects applied, 0 deduped, 0 retried. Flight recorder: 2 each of Wave started, Digest written and Lead decision.
+    - Budget: 7 existing steps left room for 1, so a large goal still spawned only 1.
+  - **Finding (recorded, not fixed).** PAY-29's comment is word for word the same as wave 1's check-deps (PAY-26): "1 linked issue(s) on PAY-1; 1 not done", PAY-2 relates. The fallback follow-up carries no `issueKey`, so check-deps reads the Epic's links again and never looks at PAY-21. Spawn, wave numbering, dependsOn and stop work; the spawned step adds nothing with the model off. Also: the trigger phrase reached the lead through a ticket title inside the research summary. The `collectSignals` comment says ticket text cannot add the `followUps` or `askHuman` keys, which holds, but titles can trigger the phrase rules. The 3-wave and 8-step caps and `gateLeadDrafts` still apply.
+  - **Usage.** Forge console, December so far: KVS reads 0.0043 GB of 0.1 GB, writes 0.0011 GB, LLM 0 credits, functions 121.7 GB-s, $0. The console can lag by up to an hour. No code changed, so the headroom simulation was not re-run.
+  - **Unchanged.** No code, entity, scope, queue or action change. `CONDUCTOR_LLM` off. PAY-21 and PAY-22 to PAY-29 wait for the 12-13 cleanup.
 
 - **2026-12-04** — Non-demo Epics, and the model-off output fixed for them.
   - **Live test (2026-12-03 night).** On one-atlas-wbha, development 5.22.0, `CONDUCTOR_LLM` off:

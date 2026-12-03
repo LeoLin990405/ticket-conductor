@@ -77,6 +77,16 @@ On Epic **Reconcile refund ledger**, after the first run has written memory, use
 
 `recall-memory` should return the `expectedWriteBack` decision (`memType` `decision`, `validUntil` `0`).
 
+## 4a. Live-test issue for the lead spawn path
+
+With `CONDUCTOR_LLM` off, the lead spawns a second wave only when a step summary says "unknown dependency" or "linked bug(s)". No worker writes `followUps` without a model, and the six seed issues contain neither phrase, so a run on the seed stops after wave 1. To test spawn live, one extra issue was created on 2026-12-03:
+
+| Key | Type | Parent | Summary | Labels |
+|---|---|---|---|---|
+| PAY-21 | Task | PAY-1 | Refund capture has an unknown dependency on the settlement batch | `conductor-demo`, `payments`, `live-test` |
+
+It is not in [seed.json](seed.json) on purpose: the simulation and e2e fakes read that file, and the extra issue would make every simulated run spawn. Delete PAY-21 in the 12-13 cleanup, or keep it only if the video needs the spawn shot with the model off.
+
 ## 5. Stuck-step recording
 
 For the video's watchdog shot, set the development Forge variable named in `demo.stuckStepVariable`:
