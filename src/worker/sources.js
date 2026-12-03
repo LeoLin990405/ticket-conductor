@@ -59,7 +59,10 @@ export function looksLikeJql(text) {
 /**
  * Words that say nothing about the subject of a search. A plan title such
  * as "Find issues related to payment capture" should search for "payment"
- * and "capture", not for "find" or "issues".
+ * and "capture", not for "find" or "issues". The second half are words that
+ * appear in almost every ticket ("users", "support", "system") or only in
+ * a customer's narration ("really", "frustrated"). On a live site, one of
+ * them in an OR search matched most of the project.
  *
  * @constant {ReadonlySet<string>}
  */
@@ -72,33 +75,107 @@ const SEARCH_STOP_WORDS = new Set([
   'list', 'identify', 'confirm', 'existing', 'related', 'issue', 'issues',
   'epic', 'project', 'step', 'work', 'item', 'items', 'ticket', 'tickets',
   'spec', 'plan', 'run', 'goal',
+  'user', 'users', 'customer', 'customers', 'team', 'teams', 'able', 'allow',
+  'allows', 'enable', 'enables', 'support', 'supports', 'need', 'needs',
+  'want', 'wants', 'make', 'makes', 'add', 'adds', 'new', 'improve',
+  'improved', 'feature', 'features', 'system', 'systems', 'data', 'time',
+  'times', 'every', 'really', 'like', 'using', 'use', 'used', 'would',
+  'could', 'them', 'they', 'have', 'has', 'been', 'being', 'more', 'most',
+  'some', 'such', 'these', 'those', 'what', 'which', 'while', 'about',
+  'very', 'just', 'please', 'thanks', 'thank', 'hello', 'frustrated',
+  'currently', 'ensure', 'within', 'under', 'second', 'seconds', 'minute',
+  'minutes', 'based', 'option', 'options', 'help',
+  'acceptance', 'criteria', 'requirement', 'requirements', 'implement',
+  'ship', 'build', 'deliver', 'update', 'change', 'provide', 'fix',
+  'regarding', 'summarize', 'summarise', 'investigate', 'current', 'split',
+  'smaller', 'task', 'tasks',
 ]);
 
+/** How many subject words one search uses. */
+const SEARCH_WORD_COUNT = 3;
+
 /**
- * Up to `max` distinct subject words from the step title and the goal.
+ * Subject words from the step title and the goal, best first.
  *
  * Punctuation is removed first, so a URL in the goal becomes words. It is
  * not fetched. Stop words and very short words are dropped. The playbook
  * name line is not part of the goal a person wrote, so it is ignored.
+ *
+ * Names come last (see below). Then words in the step title come first.
+ * Goal words are ranked by how often the goal uses them ("report",
+ * "reports" and "reporting" count as one), then by length, then by first
+ * use. A long description repeats its subject; a passing word is used
+ * once.
  *
  * @param {import('../store/types.js').Run} run
  * @param {{title?: string}} step
  * @param {number} [max]
  * @returns {string[]}
  */
-function searchWords(run, step, max = 4) {
+function searchWords(run, step, max = SEARCH_WORD_COUNT) {
   const goal = stripPlaybookName(run?.goal ?? '').goal;
-  /** @type {string[]} */
-  const words = [];
-  for (const raw of `${step?.title ?? ''} ${goal}`
-    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
-    .split(/\s+/)) {
-    const word = raw.toLowerCase().replace(/^-+|-+$/g, '');
-    if (word.length <= 3 || SEARCH_STOP_WORDS.has(word) || words.includes(word)) continue;
-    words.push(word);
-    if (words.length >= max) break;
+  /** @param {string} word */
+  const stem = (word) => word.replace(/(ing|es|s)$/, '');
+  /** @type {Map<string, {word: string, title: boolean, count: number, first: number, proper: boolean}>} */
+  const byStem = new Map();
+  let position = 0;
+  for (const [text, inTitle] of /** @type {Array<[string, boolean]>} */ ([[String(step?.title ?? ''), true], [goal, false]])) {
+    for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) {
+      const raws = sentence.replace(/[^\p{L}\p{N}\s-]/gu, ' ').split(/\s+/).filter(Boolean);
+      raws.forEach((raw, index) => {
+        const word = raw.toLowerCase().replace(/^-+|-+$/g, '');
+        if (word.length <= 3 || SEARCH_STOP_WORDS.has(word) || /^\d+$/.test(word)) return;
+        // A name: "ReloMee", "SLA", or "Stripe" in the middle of a
+        // sentence. A product or company name is in most of a project's
+        // issues, so it is a poor subject word. One lower-case use clears it.
+        const proper = /\p{Lu}/u.test(raw.slice(1)) || (index > 0 && /^\p{Lu}/u.test(raw));
+        const key = stem(word);
+        const entry = byStem.get(key);
+        if (entry) {
+          entry.count += 1;
+          entry.title = entry.title || inTitle;
+          entry.proper = entry.proper && proper;
+        } else {
+          byStem.set(key, { word, title: inTitle, count: 1, first: position, proper });
+        }
+        position += 1;
+      });
+    }
   }
+  const ranked = [...byStem.values()].sort((a, b) => (
+    Number(a.proper) - Number(b.proper)
+    || Number(b.title) - Number(a.title)
+    || b.count - a.count
+    || b.word.length - a.word.length
+    || a.first - b.first
+  ));
+  const words = ranked.slice(0, max).map((entry) => entry.word);
   return words.length > 0 ? words : [String(step?.title ?? 'work')];
+}
+
+/**
+ * Text clauses that need two subject words each: `"a b" OR "a c" OR "b c"`.
+ *
+ * Jira and Confluence text search match every term of a quoted string, in
+ * any order. One word alone ("dashboard" in a mobile project) matched most
+ * of the project on a live site. All words at once matched almost nothing.
+ * Two of three is the middle. With one word there is one clause.
+ *
+ * @param {string[]} words
+ * @returns {string}
+ */
+function mentionClauses(words) {
+  if (words.length < 2) {
+    return words.map((word) => `text ~ "${escapeQuoted(word)}"`).join(' OR ');
+  }
+  /** @type {string[]} */
+  const clauses = [];
+  for (let left = 0; left < words.length; left += 1) {
+    for (let right = left + 1; right < words.length; right += 1) {
+      clauses.push(`text ~ "${escapeQuoted(`${words[left]} ${words[right]}`)}"`);
+    }
+  }
+  return clauses.join(' OR ');
 }
 
 /**
@@ -107,9 +184,8 @@ function searchWords(run, step, max = 4) {
  * The search looks in two places inside the run's project:
  *
  * 1. Work already filed under the Epic (`parent = EPIC`).
- * 2. Issues that mention any one of the subject words. The words are
- *    joined with OR. One quoted phrase of six words, as before, matched
- *    almost nothing on a real site because Jira needs every term.
+ * 2. Issues that mention two of the subject words (see
+ *    {@link mentionClauses}).
  *
  * Sub-tasks are left out, so a run does not find the child issues it just
  * created for its own steps. The Epic itself is left out too.
@@ -120,9 +196,7 @@ function searchWords(run, step, max = 4) {
  */
 export function defaultResearchJql(run, step) {
   const epic = escapeQuoted(run.epicKey);
-  const mentions = searchWords(run, step)
-    .map((word) => `text ~ "${escapeQuoted(word)}"`)
-    .join(' OR ');
+  const mentions = mentionClauses(searchWords(run, step));
   return (
     `project = "${escapeQuoted(run.projectKey)}" ` +
     `AND key != "${epic}" ` +
@@ -143,9 +217,7 @@ export function defaultResearchJql(run, step) {
  * @returns {string}
  */
 export function defaultResearchCql(run, step) {
-  const mentions = searchWords(run, step)
-    .map((word) => `text ~ "${escapeQuoted(word)}"`)
-    .join(' OR ');
+  const mentions = mentionClauses(searchWords(run, step));
   return `type = page AND (${mentions}) ORDER BY lastmodified DESC`;
 }
 
@@ -548,6 +620,36 @@ export async function gatherResearch(step, ctx) {
   const issues = await loadIssues(ctx, jql, limit);
   const { pages, confluence } = await loadPages(ctx, cql, limit);
   return { jql, cql, limit, issues, pages, confluence };
+}
+
+/**
+ * The Epic's title and description for the steps that quote the Epic
+ * (draft-spec, the checklist skills, summarize). One Jira read per step
+ * attempt. No KVS read or write: the text lives on `ctx` for this attempt
+ * only and is never stored whole.
+ *
+ * A client without `getIssueText` (an older test fake, replay) or a failed
+ * read returns null. The step then works from the stored goal, as it did
+ * before this read existed.
+ *
+ * @param {any} jira
+ * @param {string|undefined} epicKey
+ * @param {any} [logger]
+ * @returns {Promise<{summary: string, description: string}|null>}
+ */
+export async function readEpicText(jira, epicKey, logger) {
+  if (typeof epicKey !== 'string' || epicKey.length === 0) return null;
+  if (typeof jira?.getIssueText !== 'function') return null;
+  try {
+    const record = asRecord(await jira.getIssueText(epicKey));
+    const summary = clip(String(record.summary ?? ''), 200);
+    const description = String(record.description ?? '').slice(0, 3000);
+    return summary || description ? { summary, description } : null;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    warn({ logger }, `Epic text read failed for ${epicKey}, using the stored goal: ${message.slice(0, 180)}`);
+    return null;
+  }
 }
 
 /**

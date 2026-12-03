@@ -104,6 +104,51 @@ The model is on only for the recording. Turn it off again when the file is expor
 
 ## Status log
 
+- **2026-12-04** — Non-demo Epics, and the model-off output fixed for them.
+  - **Live test (2026-12-03 night).** On one-atlas-wbha, development 5.22.0, `CONDUCTOR_LLM` off:
+    - MOBL-52 (feature request, 1,014-character description): run c7253dd0, children MOBL-58 to MOBL-64, gate MOBL-64 approved, run finished.
+    - MSD-4 (customer complaint with acceptance criteria after the signature, 2,243 characters): run a3652508, children MSD-19 to MSD-24, gate MSD-24 approved, run finished.
+    - MOBL-2 (title only) was not run.
+    - Flow: stable on both.
+    - check-deps: found the real blocker MSD-3.
+    - Problems in the output:
+      - The agent passed a paraphrase or a truncated description as `goal`, so the workers never saw the acceptance criteria.
+      - Research used OR over single words. It returned 10 mostly unrelated issues on MSD-4 and 2 unrelated out of 3 on MOBL-52, with a misleading routing hint.
+      - Complaint sentences became risks and test cases.
+      - The memory headline read `Run "Hey Support Team,"`.
+      - Step lines read "Draft Spec: X: Draft Spec: X".
+    - Usage after 4 runs this month: KVS reads 0.0016 GB, writes 0.0006 GB, Forge LLM 0, $0. Rovo credits: 160 over 7 days on one-atlas-wbha, about 40 per run.
+  - **Owner decision.** Fix the deterministic output first. The LLM stays off; its per-run cost is not measured.
+  - **Fix.**
+    - The steps that quote the Epic (draft-spec, the risk-review and test-plan checklists when they fall back to the checklist, and summarize) read the Epic title and description once per attempt with `getIssueText` (`GET /rest/api/3/issue/KEY?fields=summary,description`, `read:jira-work`). Research and check-deps do not read it.
+    - The read is not a brief tool: it is the harness's read, so a model-backed skill or a schema-blocked step makes no extra call.
+    - The text is not stored. No new entity, scope, queue or action.
+    - `goalRequirements` reads acceptance lists (including ones after a mid-text signature and under sub-headings) and objective lists. It drops greetings, sign-offs, questions, one-word lines and first-person sentences without must/should/need.
+    - The checklists rank the Epic's lines with skill hint words, so risk-review and test-plan no longer quote the same three lines.
+    - Research ranks subject words (step title first, then how often the goal repeats a word), skips generic words such as users, support and system, and needs two subject words per match.
+    - On the demo site, `text ~ "report slow"` returned the same 9 issues as `"report" AND "slow"`, and an exact phrase returned 0. So a quoted pair means both words, in any order.
+    - Summary headline: the Epic title, else the first sentence that is not a greeting.
+    - Step lines (summary and wave digest) drop a summary that repeats the step title.
+  - **Checked offline against the real MSD-4 and MOBL-52 text.**
+    - MSD-4 yields its 8 acceptance rules (5 s standard, 15 s complex, 100 concurrent users, error message, logging, alerts, regression).
+    - Risk-review quotes the concurrency, peak-load and error lines. Test-plan quotes the 5 s, 15 s and 100-user lines.
+    - MOBL-52 yields its 6 objectives. Research becomes `text ~ "dashboard customization" OR "dashboard widgets" OR "customization widgets"`.
+  - **Tests.**
+    - `npm test`: 441 pass.
+    - `npm run test:headroom`: 35 pass, no cap raised.
+    - KVS grew where a scenario has draft-spec: the simulated plan passes only the Epic title as `goal`, and the steps now quote the seeded description's rules. Writes grew about 2.6 KB per run.
+    - Six scenarios are now above the 90% warning line. Closest: blast-preview reads 92.1% (369,521/401,000), blast-undo reads 91.3%, approval-trigger writes 91.0%.
+    - `forge lint` clean.
+  - **Live re-run on MSD-4.** Development 5.24.0 (65409e5), `CONDUCTOR_LLM` off, run e4a16fd2. The children were MSD-25 to MSD-30. Gate MSD-30 was approved and the run finished.
+    - The agent again passed a paraphrase as `goal` ("Split the reporting performance work into smaller tasks…").
+    - Memory headline: `Run "Reporting System slowness (marketing asks)"`. Before: `Run "Hey Support Team,"`.
+    - Risk-review quoted the 5 s, 100-user and error-message criteria, then the three generic checks. Before, all four derived lines were complaint sentences.
+    - Test-plan opened with the 5 s case.
+    - Draft-spec listed the 100-user and error-message criteria. Its step line no longer repeats the title.
+    - Research still returned 6 issues (MSD-13, MSD-12, MSD-15, MSD-5, MSD-6, MSD-16) with a "Likely owner" hint. Before: 10. Cause: the step input became the search title, and "ReloMee", the demo company's product name, is in most MSD issues.
+  - **Research follow-up in the same PR.** Names (CamelCase, or capitalised mid-sentence and never lower case) now rank after plain words, and planning verbs (regarding, summarize, investigate, current, split, tasks) are stop words. The same step now builds `text ~ "reporting bottlenecks" OR "reporting slowness" OR "bottlenecks slowness"`. Read-only on the demo site, that query returns 3 issues: MSD-13 (reporting), MSD-6 (child of MSD-4) and MSD-16. The old query returned 5 and the pre-PR OR query 10. Not re-run as a full run.
+  - **Not yet.** Production is unchanged. The test sub-tasks PAY-7 to PAY-20, MOBL-58 to MOBL-64, MSD-19 to MSD-24 and MSD-25 to MSD-30 wait for the 12-13 cleanup.
+
 - **2026-12-03 (night)** — Production updated and sharing on.
   - **Production.** Main 028a7b7 (with #95) was deployed to production as 2.2.0. The first attempt stopped in the CLI with an OpenSSL `bad decrypt` error after `forge lint`; `forge whoami` was fine, and a retry deployed. All 16 indexes are ACTIVE. Variables are unchanged: `CONDUCTOR_LLM=off`, `CONDUCTOR_APP_ENV=production`.
   - **Sharing.** On the owner's instruction, distribution is now "Sharing with anyone" for Jira.

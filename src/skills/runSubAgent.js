@@ -339,9 +339,19 @@ export async function runSubAgent({ step, ctx, skill, handler, brief }) {
       ? modeled
       : { output: modeled, effects: [] };
   } else {
+    // The no-model checklist quotes the Epic description. It is read here,
+    // only on this path, so a model-backed skill makes no extra Jira call.
+    let epic = null;
+    if (typeof ctx?.loadEpic === 'function') {
+      try {
+        epic = await ctx.loadEpic();
+      } catch {
+        epic = null;
+      }
+    }
     produced = {
       output: {
-        ...runChecklist({ skill, brief, step, run: ctx.run }),
+        ...runChecklist({ skill, brief, step, run: ctx.run, epicText: epic?.description }),
         generator: 'fallback',
         model: null,
       },

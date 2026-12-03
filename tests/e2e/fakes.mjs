@@ -15,6 +15,7 @@
  * succeeding.
  */
 
+import { adfToPlainLines } from '../../src/worker/adf.js';
 import { routingFieldsFromJiraIssue } from '../../src/worker/routingHint.js';
 
 /** Header WP6 puts on the one Epic memory comment. @constant {string} */
@@ -448,6 +449,26 @@ export function createWorkerJira(requestJira) {
         issueType: String(issue?.fields?.issuetype?.name ?? ''),
         ...routingFieldsFromJiraIssue(issue),
       }));
+    },
+
+    /**
+     * Epic title and description, as `src/run/forgeJiraClient.js` returns
+     * them. Draft-spec, the checklist skills and summarize read this once.
+     *
+     * @param {string} issueKey
+     */
+    async getIssueText(issueKey) {
+      const url = `/rest/api/3/issue/${encodeURIComponent(issueKey)}?fields=summary,description`;
+      const response = await requestJira(url, { method: 'GET', headers: { Accept: 'application/json' } });
+      if (!response.ok) {
+        throw new Error(`Jira issue text failed with HTTP ${response.status} for ${issueKey}`);
+      }
+      const data = await response.json();
+      return {
+        key: String(data?.key ?? issueKey),
+        summary: String(data?.fields?.summary ?? ''),
+        description: adfToPlainLines(data?.fields?.description, 3000),
+      };
     },
 
     /**

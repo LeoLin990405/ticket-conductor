@@ -1,9 +1,12 @@
 /**
  * Lazy production Jira client for the built-in WP3 workers.
  *
- * The workers only need two read operations for the MVP:
- * - a JQL search (the `research` worker), and
- * - the linked issues of one issue (the `check-deps` worker).
+ * The workers need three read operations:
+ * - a JQL search (the `research` worker),
+ * - the linked issues of one issue (the `check-deps` worker), and
+ * - the Epic's title and description (`getIssueText`), read once per step
+ *   by draft-spec, the checklist skills and summarize. The plan's goal is
+ *   whatever the agent passed. The description is what the team wrote.
  *
  * Both use `api.asApp().requestJira(...)`. Step workers run in an async consumer
  * with no end-user context, so `asApp` is correct; the app requests
@@ -15,6 +18,7 @@
  * @module run/forgeJiraClient
  */
 
+import { adfToPlainLines } from '../worker/adf.js';
 import { routingFieldsFromJiraIssue } from '../worker/routingHint.js';
 
 /** Cached client so the dynamic import and app API lookup happen once. @type {object|null} */
@@ -97,7 +101,7 @@ async function readJson(response, operation) {
 /**
  * Create (and memoise) the Forge-backed Jira client.
  *
- * @returns {Promise<{searchIssues: Function, getIssueLinks: Function}>}
+ * @returns {Promise<{searchIssues: Function, getIssueLinks: Function, getIssueText: Function}>}
  */
 export async function getForgeJiraClient() {
   if (cachedClient) {
@@ -151,7 +155,31 @@ export async function getForgeJiraClient() {
     return simplifyLinks(data);
   }
 
-  cachedClient = { searchIssues, getIssueLinks };
+  /**
+   * The title and description of one issue, as plain text with one line
+   * per block. Same scope as the other reads (`read:jira-work`). The text
+   * is data for the requirement reader. It is never turned into JQL.
+   *
+   * @param {string} issueKey
+   * @returns {Promise<{key: string, summary: string, description: string}>}
+   */
+  async function getIssueText(issueKey) {
+    if (typeof issueKey !== 'string' || issueKey.length === 0) {
+      throw new TypeError('getIssueText needs an issue key');
+    }
+    const url = `/rest/api/3/issue/${encodeURIComponent(issueKey)}?fields=summary,description`;
+    const response = await api.asApp().requestJira(assumeTrustedRoute(url), {
+      headers: { Accept: 'application/json' },
+    });
+    const data = await readJson(response, 'issue text');
+    return {
+      key: String(data?.key ?? issueKey),
+      summary: String(data?.fields?.summary ?? ''),
+      description: adfToPlainLines(data?.fields?.description, 3000),
+    };
+  }
+
+  cachedClient = { searchIssues, getIssueLinks, getIssueText };
   return cachedClient;
 }
 

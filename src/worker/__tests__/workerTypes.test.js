@@ -104,9 +104,10 @@ test('research builds a safe default JQL query from the goal', async () => {
   const jql = defaultResearchJql(run, step());
   assert.match(jql, /^project = "TC"/);
   assert.match(jql, /AND key != "TC-1"/);
-  // Work already under the Epic, or any one subject word. One six-word
-  // phrase matched nothing on a live site (2026-12-03).
-  assert.match(jql, /AND \(parent = "TC-1" OR text ~ "refunds" OR /);
+  // Work already under the Epic, or two subject words together. One
+  // six-word phrase matched nothing on a live site, and one word alone
+  // matched most of the project (both 2026-12-03). "ship" is a verb.
+  assert.match(jql, /AND \(parent = "TC-1" OR text ~ "refunds payment"\) /);
   assert.match(jql, /issuetype not in subTaskIssueTypes\(\)/);
   // A step verb is not a subject word.
   assert.doesNotMatch(jql, /text ~ "research"/);
@@ -283,7 +284,7 @@ test('research turns plain-language string input into a safe text search (live J
   );
   assert.ok(result);
   assert.match(calls[0], /^project = "TD" AND key != "TD-1" AND /);
-  assert.match(calls[0], /text ~ "onboarding"/);
+  assert.match(calls[0], /text ~ "onboarding docs"/);
   assert.doesNotMatch(calls[0], /^Search TD/);
 });
 
