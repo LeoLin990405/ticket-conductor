@@ -134,12 +134,20 @@ The model is on only for the recording. Turn it off again when the file is expor
     - Risk-review quotes the concurrency, peak-load and error lines. Test-plan quotes the 5 s, 15 s and 100-user lines.
     - MOBL-52 yields its 6 objectives. Research becomes `text ~ "dashboard customization" OR "dashboard widgets" OR "customization widgets"`.
   - **Tests.**
-    - `npm test`: 440 pass.
+    - `npm test`: 441 pass.
     - `npm run test:headroom`: 35 pass, no cap raised.
     - KVS grew where a scenario has draft-spec: the simulated plan passes only the Epic title as `goal`, and the steps now quote the seeded description's rules. Writes grew about 2.6 KB per run.
     - Six scenarios are now above the 90% warning line. Closest: blast-preview reads 92.1% (369,521/401,000), blast-undo reads 91.3%, approval-trigger writes 91.0%.
     - `forge lint` clean.
-  - **Not yet.** Not deployed. Not re-run live. The test sub-tasks PAY-7 to PAY-20, MOBL-58 to MOBL-64 and MSD-19 to MSD-24 wait for the 12-13 cleanup.
+  - **Live re-run on MSD-4.** Development 5.24.0 (65409e5), `CONDUCTOR_LLM` off, run e4a16fd2. The children were MSD-25 to MSD-30. Gate MSD-30 was approved and the run finished.
+    - The agent again passed a paraphrase as `goal` ("Split the reporting performance work into smaller tasks…").
+    - Memory headline: `Run "Reporting System slowness (marketing asks)"`. Before: `Run "Hey Support Team,"`.
+    - Risk-review quoted the 5 s, 100-user and error-message criteria, then the three generic checks. Before, all four derived lines were complaint sentences.
+    - Test-plan opened with the 5 s case.
+    - Draft-spec listed the 100-user and error-message criteria. Its step line no longer repeats the title.
+    - Research still returned 6 issues (MSD-13, MSD-12, MSD-15, MSD-5, MSD-6, MSD-16) with a "Likely owner" hint. Before: 10. Cause: the step input became the search title, and "ReloMee", the demo company's product name, is in most MSD issues.
+  - **Research follow-up in the same PR.** Names (CamelCase, or capitalised mid-sentence and never lower case) now rank after plain words, and planning verbs (regarding, summarize, investigate, current, split, tasks) are stop words. The same step now builds `text ~ "reporting bottlenecks" OR "reporting slowness" OR "bottlenecks slowness"`. Read-only on the demo site, that query returns 3 issues: MSD-13 (reporting), MSD-6 (child of MSD-4) and MSD-16. The old query returned 5 and the pre-PR OR query 10. Not re-run as a full run.
+  - **Not yet.** Production is unchanged. The test sub-tasks PAY-7 to PAY-20, MOBL-58 to MOBL-64, MSD-19 to MSD-24 and MSD-25 to MSD-30 wait for the 12-13 cleanup.
 
 - **2026-12-03 (night)** — Production updated and sharing on.
   - **Production.** Main 028a7b7 (with #95) was deployed to production as 2.2.0. The first attempt stopped in the CLI with an OpenSSL `bad decrypt` error after `forge lint`; `forge whoami` was fine, and a retry deployed. All 16 indexes are ACTIVE. Variables are unchanged: `CONDUCTOR_LLM=off`, `CONDUCTOR_APP_ENV=production`.

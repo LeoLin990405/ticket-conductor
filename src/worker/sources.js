@@ -87,6 +87,8 @@ const SEARCH_STOP_WORDS = new Set([
   'minutes', 'based', 'option', 'options', 'help',
   'acceptance', 'criteria', 'requirement', 'requirements', 'implement',
   'ship', 'build', 'deliver', 'update', 'change', 'provide', 'fix',
+  'regarding', 'summarize', 'summarise', 'investigate', 'current', 'split',
+  'smaller', 'task', 'tasks',
 ]);
 
 /** How many subject words one search uses. */
@@ -99,10 +101,11 @@ const SEARCH_WORD_COUNT = 3;
  * not fetched. Stop words and very short words are dropped. The playbook
  * name line is not part of the goal a person wrote, so it is ignored.
  *
- * Words in the step title come first. Goal words are ranked by how often
- * the goal uses them ("report", "reports" and "reporting" count as one),
- * then by length, then by first use. A long description repeats its
- * subject; a passing word is used once.
+ * Names come last (see below). Then words in the step title come first.
+ * Goal words are ranked by how often the goal uses them ("report",
+ * "reports" and "reporting" count as one), then by length, then by first
+ * use. A long description repeats its subject; a passing word is used
+ * once.
  *
  * @param {import('../store/types.js').Run} run
  * @param {{title?: string}} step
@@ -111,35 +114,37 @@ const SEARCH_WORD_COUNT = 3;
  */
 function searchWords(run, step, max = SEARCH_WORD_COUNT) {
   const goal = stripPlaybookName(run?.goal ?? '').goal;
-  /**
-   * @param {string} text
-   * @returns {string[]}
-   */
-  const tokens = (text) => text
-    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
-    .split(/\s+/)
-    .map((raw) => raw.toLowerCase().replace(/^-+|-+$/g, ''))
-    .filter((word) => word.length > 3 && !SEARCH_STOP_WORDS.has(word) && !/^\d+$/.test(word));
   /** @param {string} word */
   const stem = (word) => word.replace(/(ing|es|s)$/, '');
-  /** @type {Map<string, {word: string, title: boolean, count: number, first: number}>} */
+  /** @type {Map<string, {word: string, title: boolean, count: number, first: number, proper: boolean}>} */
   const byStem = new Map();
   let position = 0;
-  for (const [text, inTitle] of [[String(step?.title ?? ''), true], [goal, false]]) {
-    for (const word of tokens(/** @type {string} */ (text))) {
-      const key = stem(word);
-      const entry = byStem.get(key);
-      if (entry) {
-        entry.count += 1;
-        entry.title = entry.title || /** @type {boolean} */ (inTitle);
-      } else {
-        byStem.set(key, { word, title: /** @type {boolean} */ (inTitle), count: 1, first: position });
-      }
-      position += 1;
+  for (const [text, inTitle] of /** @type {Array<[string, boolean]>} */ ([[String(step?.title ?? ''), true], [goal, false]])) {
+    for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) {
+      const raws = sentence.replace(/[^\p{L}\p{N}\s-]/gu, ' ').split(/\s+/).filter(Boolean);
+      raws.forEach((raw, index) => {
+        const word = raw.toLowerCase().replace(/^-+|-+$/g, '');
+        if (word.length <= 3 || SEARCH_STOP_WORDS.has(word) || /^\d+$/.test(word)) return;
+        // A name: "ReloMee", "SLA", or "Stripe" in the middle of a
+        // sentence. A product or company name is in most of a project's
+        // issues, so it is a poor subject word. One lower-case use clears it.
+        const proper = /\p{Lu}/u.test(raw.slice(1)) || (index > 0 && /^\p{Lu}/u.test(raw));
+        const key = stem(word);
+        const entry = byStem.get(key);
+        if (entry) {
+          entry.count += 1;
+          entry.title = entry.title || inTitle;
+          entry.proper = entry.proper && proper;
+        } else {
+          byStem.set(key, { word, title: inTitle, count: 1, first: position, proper });
+        }
+        position += 1;
+      });
     }
   }
   const ranked = [...byStem.values()].sort((a, b) => (
-    Number(b.title) - Number(a.title)
+    Number(a.proper) - Number(b.proper)
+    || Number(b.title) - Number(a.title)
     || b.count - a.count
     || b.word.length - a.word.length
     || a.first - b.first

@@ -313,3 +313,17 @@ test('risk-review and test-plan quote different lines of the same Epic', () => {
   assert.ok(cases.some((note) => /within 5 seconds/.test(note)));
   assert.notDeepEqual(risks.map((n) => n.split(': ')[1]), cases.map((n) => n.split(': ')[1]));
 });
+
+test('a product name is a poor search word and ranks after plain words', () => {
+  const jql = defaultResearchJql(
+    { epicKey: 'MSD-4', projectKey: 'MSD', goal: 'Investigate the slow ReloMee reporting system.' },
+    { title: 'Find issues regarding ReloMee reporting slowness and current bottlenecks.' },
+  );
+  assert.doesNotMatch(jql, /relomee/);
+  assert.match(jql, /text ~ "reporting /);
+  // A name that is the only subject word is still searched.
+  assert.match(
+    defaultResearchJql({ epicKey: 'A-1', projectKey: 'A', goal: '' }, { title: 'Research Stripe' }),
+    /text ~ "stripe"/,
+  );
+});
