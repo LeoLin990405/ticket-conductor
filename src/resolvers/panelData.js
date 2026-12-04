@@ -12,7 +12,7 @@ import { describeRunMemory } from '../memory/lessons.js';
 import { panelModel, planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
 import { combineEffectMetrics } from '../effects/metrics.js';
 import { readChaosCounters, readRunBudget } from '../run/budget.js';
-import { resolveScheduleNow, scheduleFor } from '../run/criticalPath.js';
+import { budgetAsOf, resolveScheduleNow, scheduleFor } from '../run/criticalPath.js';
 
 const { getRun, listRunsByEpic, listSteps } = store;
 
@@ -120,11 +120,15 @@ export async function loadRun(runId) {
   // Same steps this load already fetched. The panel badge only formats
   // these numbers. It does not query KVS again, and nothing is written
   // back onto the run.
-  const schedule = scheduleFor(
-    steps,
-    readRunBudget(run.budget, run.createdAt),
-    resolveScheduleNow(undefined, run),
-  );
+  const clock = resolveScheduleNow(undefined, run);
+  const budget = budgetAsOf(readRunBudget(run.budget, run.createdAt), clock, run.status);
+  const schedule = scheduleFor(steps, budget, clock);
+  // The badge reads `run.budget.elapsedMs`. Give it the same clock as the
+  // schedule. Only the returned object changes; the stored row does not.
+  const shownRun = run.budget && typeof run.budget === 'object'
+    && budget.elapsedMs !== run.budget.elapsedMs
+    ? { ...run, budget: { ...run.budget, elapsedMs: budget.elapsedMs } }
+    : run;
   // Same run row this load already fetched. Zeros when no fault has fired,
   // so the panel can render the line without a second read. The copy is
   // one sentence; the 2026-11-28 pass is the one that polishes it.
@@ -133,7 +137,7 @@ export async function loadRun(runId) {
   // Counting them does not query KVS again and does not write.
   const effectMetrics = combineEffectMetrics(effects, run.budget, runId);
   return {
-    run,
+    run: shownRun,
     steps,
     effects,
     ...memoryView,
