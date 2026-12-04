@@ -82,21 +82,31 @@ export class OutOfProjectError extends Error {
 export function scopedJira(jira, projectKey) {
   if (!jira || typeof jira !== 'object') return jira;
   const project = typeof projectKey === 'string' ? projectKey : '';
+  // The production client (`defaultJiraClient`) is frozen. Assigning a
+  // method on an object whose prototype has that name as a read-only
+  // property throws in strict mode, so each wrapper is defined as an own
+  // property instead. Other methods still pass through the prototype.
   const scoped = Object.create(jira);
+  const own = (name, fn) => Object.defineProperty(scoped, name, {
+    value: fn,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
   if (typeof jira.searchIssues === 'function') {
-    scoped.searchIssues = async (...args) => keepProjectIssues(
+    own('searchIssues', async (...args) => keepProjectIssues(
       await jira.searchIssues(...args),
       project,
-    );
+    ));
   }
   for (const name of ['getIssueLinks', 'getIssueText']) {
     if (typeof jira[name] !== 'function') continue;
-    scoped[name] = async (issueKey, ...rest) => {
+    own(name, async (issueKey, ...rest) => {
       if (!inProject(issueKey, project)) {
         throw new OutOfProjectError(String(issueKey), project);
       }
       return jira[name](issueKey, ...rest);
-    };
+    });
   }
   return scoped;
 }
