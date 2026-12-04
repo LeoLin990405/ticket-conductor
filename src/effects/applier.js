@@ -410,22 +410,25 @@ async function blockStep(store, effect, error, logger) {
  * @param {import('../store/types.js').Effect} effect
  * @param {Record<string, unknown>} result
  * @param {object|null|undefined} logger
- * @returns {Promise<void>}
+ * @returns {Promise<import('../store/types.js').Step|null>} The step row it
+ *   read, or null when it read none. The caller takes the step's `idx` from
+ *   it for the journal event; `idx` does not change after `createSteps`.
  */
 async function recordChildIssueKey(store, effect, result, logger) {
   if (effect.kind !== 'createIssue' || !effect.stepId) {
-    return;
+    return null;
   }
   const issueKey = result.issueKey;
   if (typeof issueKey !== 'string' || issueKey.length === 0) {
-    return;
+    return null;
   }
   try {
     const step = await store.getStep(effect.stepId);
     if (!step || step.childIssueKey === issueKey) {
-      return;
+      return step ?? null;
     }
     await store.updateStep(effect.stepId, { childIssueKey: issueKey });
+    return step;
   } catch (error) {
     log(logger, 'error', 'Failed to record childIssueKey on step', {
       stepId: effect.stepId,
@@ -433,6 +436,7 @@ async function recordChildIssueKey(store, effect, result, logger) {
       issueKey,
       error: serializeError(error),
     });
+    return null;
   }
 }
 
@@ -800,10 +804,14 @@ export function createEffectApplier(deps = {}) {
           }
           throw error;
         }
-        await recordChildIssueKey(store, applied, result, logger);
+        const owner = await recordChildIssueKey(store, applied, result, logger);
         if (typeof applied.runId === 'string' && applied.runId.length > 0) {
-          let stepIdx;
-          if (typeof applied.stepId === 'string' && typeof store.getStep === 'function') {
+          // A createIssue effect already read its step above. Reuse its
+          // `idx` instead of reading the same row again.
+          let stepIdx = owner?.stepId === applied.stepId && Number.isInteger(owner?.idx)
+            ? owner.idx
+            : undefined;
+          if (stepIdx === undefined && typeof applied.stepId === 'string' && typeof store.getStep === 'function') {
             const owner = await store.getStep(applied.stepId);
             if (Number.isInteger(owner?.idx)) {
               stepIdx = owner.idx;
