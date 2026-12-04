@@ -42,6 +42,7 @@ import { runSubAgent } from '../skills/runSubAgent.js';
 import { coalesceCommentEffects } from '../effects/commentBatch.js';
 import { transitionEffect } from './content.js';
 import { readEpicText } from './sources.js';
+import { scopedJira } from './projectScope.js';
 import { isApprovalGate } from '../run/approval.js';
 import {
   checkDepsWorker,
@@ -432,7 +433,9 @@ export async function stepWorkerHandler(event, overrides) {
     const ctx = {
       run: runForBrief,
       store: dependencies.store,
-      jira: dependencies.jira,
+      // Reads run as the app. Keep them in this run's project
+      // (worker/projectScope).
+      jira: scopedJira(dependencies.jira, runForBrief?.projectKey),
       logger: dependencies.logger,
       now: dependencies.now,
       attempt,

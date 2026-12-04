@@ -38,6 +38,7 @@ import {
   SYSTEM_PROMPT,
 } from './prompts.js';
 import { gatherResearch, loadUpstream, normalizeLinks } from './sources.js';
+import { inProject } from './projectScope.js';
 import { goalHeadline, goalRequirements, relevantRequirements, requirementText } from './requirements.js';
 import { stripPlaybookName } from '../memory/playbook.js';
 import {
@@ -650,8 +651,11 @@ export async function composeDeps(step, ctx) {
   // The Epic carries the dependencies a plan cares about. The step's own
   // child issue was created a moment ago by this run, so it has no links
   // yet: checking it always answered "No linked issues". The child key is
-  // only a last resort when the run has no Epic.
-  const issueKey = typeof input.issueKey === 'string' && input.issueKey.length > 0
+  // only a last resort when the run has no Epic. A key from the step
+  // input is used only inside the run's project: this read runs as the
+  // app, so another project's key would report issues the person who
+  // planned the run may not be allowed to see (worker/projectScope).
+  const issueKey = inProject(input.issueKey, ctx.run?.projectKey)
     ? input.issueKey
     : ctx.run?.epicKey || step.childIssueKey;
   const links = normalizeLinks(await ctx.jira.getIssueLinks(issueKey));
