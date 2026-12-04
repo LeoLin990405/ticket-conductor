@@ -57,6 +57,11 @@ fixed checklists.
    issue to Done to let the run continue.
 6. Within about a minute each step has a child issue with one comment. The Epic gets a
    `[Conductor wave]` report and a `[Conductor memory]` comment.
+7. To see memory reach a later plan, ask Ticket Conductor to remember a decision ("Remember
+   this decision for project PAY: a refund is idempotent on the payment id"). Confirm the
+   **Record decision** card, then ask what the project remembers about refunds. With the model
+   off, a finished run does not save decisions by itself: only `record-decision` and the run's
+   reusable plan (playbook) carry over.
 
 Known limits: undo has no button, the five adversarial chat scripts in
 [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) have not run
@@ -204,7 +209,7 @@ endpoint and the JSON-RPC calls, or runs the same four handlers against the in-m
 | Effects | `effect-applier` claims a row, applies it, and stores the result; `applied` and `failed` rows never reach Jira again |
 | Watchdog | Attempt < 3 requeues with a new 12-minute deadline; at attempt 3 the step is `failed`, the run `blocked`, and one Epic comment is enqueued |
 | Waves | After wave 1 finishes the lead may spawn a later wave, stop, or pause in `awaiting-review`; caps are 3 waves and 8 steps |
-| Memory | The `summarize` step produces one `[Conductor memory]` Epic comment and `memory` rows that the next plan recalls |
+| Memory | The `summarize` step produces one `[Conductor memory]` Epic comment. With the model on it also stores the run's decisions as `memory` rows the next plan recalls; with it off, rows come from `record-decision` |
 
 Effect and step status values, entity attributes, and the compensating kinds are tabulated in
 [`docs/reference.md`](docs/reference.md).
