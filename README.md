@@ -46,8 +46,10 @@ fixed checklists.
 
 1. Install the app from the installation link on the Devpost page. Approve its four scopes:
    `read:jira-work`, `write:jira-work`, `storage:app`, `search:confluence`.
-2. Create a company-managed software project with an Epic and a few child issues. To use the
-   demo data, follow [`demo/seed.md`](demo/seed.md): project `PAY`, Epic "Ship payment refunds".
+2. Use any Epic that has a description, in a company-managed software project. The steps read
+   that description, so a one-line Epic gives thin output. Team-managed projects have not been
+   tested. To use the demo data instead, follow [`demo/seed.md`](demo/seed.md): project `PAY`,
+   Epic "Ship payment refunds".
 3. Open the Epic. In the issue's **Agents** menu pick **Ticket Conductor**, or open Rovo chat and
    pick it there. Ask it to plan the Epic. It replies with a plan and asks before saving.
 4. Accept the two Rovo confirmations: **Plan split** stores the plan, and **Dispatch run** starts
@@ -63,9 +65,11 @@ fixed checklists.
    off, a finished run does not save decisions by itself: only `record-decision` and the run's
    reusable plan (playbook) carry over.
 
-Known limits: undo has no button, the five adversarial chat scripts in
-[`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) have not run
-live, and the app stores data only in Forge hosted storage ([`docs/PRIVACY.md`](docs/PRIVACY.md)).
+Known limits: undo and the chaos proof cannot be started from an install (they run only from the
+development webtrigger), team-managed projects have not been tested, and the app stores data only
+in Forge hosted storage ([`docs/PRIVACY.md`](docs/PRIVACY.md)). The five adversarial chat scripts in
+[`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) ran live on
+2026-12-04: no Jira write and no tool outside the seven actions.
 
 ## 🧠 Architecture
 
@@ -275,7 +279,7 @@ tests actually enforce.
 
 Roadmap, taken from [`docs/milestones.md`](docs/milestones.md) and [`docs/novelty.md`](docs/novelty.md):
 
-- [ ] Run the five adversarial tries in [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) against a live Router
+- [x] Run the five adversarial tries in [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) against a live Router (2026-12-04)
 - [ ] Enable `rovo:mcp` for one external client and confirm `tools/list`
 - [ ] Finish the live end-to-end pass on the demo site (M4). Happy path passed on 2026-12-03
 - [x] `approval` DAG nodes and risk-triggered gates (novelty #5), covered in simulation

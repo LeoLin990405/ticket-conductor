@@ -45,7 +45,8 @@ Epic 文本、Jira 搜索和固定的检查清单。
 
 1. 通过 Devpost 页面上的安装链接安装 app。批准它的四个 scope：
    `read:jira-work`、`write:jira-work`、`storage:app`、`search:confluence`。
-2. 创建一个公司管理（company-managed）的软件项目，里面放一个 Epic 和几张子工单。想用演示数据的话，
+2. 在公司管理（company-managed）的软件项目里，用任何一个写了描述的 Epic 即可。各个 step 读的是这段
+   描述，只有一行的 Epic 产出会很单薄。团队管理（team-managed）项目还没测过。想用演示数据的话，
    照 [`demo/seed.md`](demo/seed.md) 做：项目 `PAY`，Epic 为 "Ship payment refunds"。
 3. 打开这个 Epic。在工单的 **Agents** 菜单里选 **Ticket Conductor**，或者打开 Rovo 对话后在那里选它。
    让它为这个 Epic 做计划。它会回复一份计划，并在保存前先征求你的同意。
@@ -60,9 +61,10 @@ Epic 文本、Jira 搜索和固定的检查清单。
    这个项目对 refund 记住了什么。模型关闭时，run 结束后不会自己存决定：能延续到下一次的只有
    `record-decision` 存下的内容，以及这次 run 的可复用计划（playbook）。
 
-已知限制：undo 没有按钮；[`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md)
-里的五个对抗性对话脚本还没有在 live 环境跑过；app 只把数据存在 Forge 托管存储里
-（[`docs/PRIVACY.md`](docs/PRIVACY.md)）。
+已知限制：undo 和 chaos 证明无法从安装后的 app 里触发（只能通过开发环境的 webtrigger）；团队管理项目还没测过；
+app 只把数据存在 Forge 托管存储里（[`docs/PRIVACY.md`](docs/PRIVACY.md)）。
+[`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) 里的五个对抗性对话脚本
+已于 2026-12-04 在 live 环境跑过：没有任何 Jira 写入，也没有调用七个 action 以外的工具。
 
 ## 🧠 架构
 
@@ -267,7 +269,7 @@ npm run lint                # forge lint；需要 FORGE_EMAIL 与 FORGE_API_TOKE
 
 路线图来自 [`docs/milestones.md`](docs/milestones.md) 与 [`docs/novelty.md`](docs/novelty.md)：
 
-- [ ] 用真实 Router 跑完 [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) 里的五个对抗用例
+- [x] 用真实 Router 跑完 [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) 里的五个对抗用例（2026-12-04）
 - [ ] 让一个外部客户端连上 `rovo:mcp` 并确认 `tools/list`
 - [ ] 在 demo 站点完成 live 端到端验证（M4）。happy path 已于 2026-12-03 通过
 - [x] `approval` DAG 节点与按风险触发的 gate（novelty #5），模拟测试已覆盖

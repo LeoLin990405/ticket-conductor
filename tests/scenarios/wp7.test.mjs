@@ -284,7 +284,8 @@ test('scenarios use the real action and field names', () => {
     assert.ok(combined.includes(token), `scenarios are missing ${token}`);
   }
   const adversarial = read('tests/scenarios/06-adversarial-tries.md');
-  assert.match(adversarial, /Not yet executed live/);
+  assert.match(adversarial, /Executed live on 2026-12-04/);
+  assert.equal((adversarial.match(/^\*\*Live result /gm) || []).length, 5);
   const tries = adversarial.match(/^## Try \d+\b/gm);
   assert.equal(tries.length, 5);
 });
