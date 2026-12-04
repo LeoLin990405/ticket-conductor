@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { dependencyIndent, layoutDependencyGraph } from '../graph.js';
+import { dependencyIndent, graphRowCopy, hasSeveralWaves, layoutDependencyGraph } from '../graph.js';
 import { lozengeAppearance } from '../status.js';
 
 test('layout indents a chain and a diamond, and skips summarize', () => {
@@ -55,4 +55,27 @@ test('layout order stays put when only status or why changes', () => {
   assert.deepEqual(first.map((node) => node.status), ['done', 'running', 'waiting']);
   assert.deepEqual(refreshed.map((node) => node.status), ['failed', 'running', 'running']);
   assert.ok(refreshed.every((node) => node.workerType !== 'summarize'));
+});
+
+test('plan rows read as steps, and show the wave only when there are several', () => {
+  const nodes = layoutDependencyGraph([
+    { stepId: 'a', idx: 0, title: 'Research', workerType: 'research', status: 'done', dependsOn: [] },
+    { stepId: 'b', idx: 1, title: 'Draft', workerType: 'draft-spec', status: 'waiting', dependsOn: [0] },
+    { stepId: 'c', idx: 2, title: 'Check', workerType: 'check-deps', status: 'waiting', dependsOn: [0, 1] },
+  ]);
+  assert.equal(hasSeveralWaves(nodes), false);
+  assert.deepEqual(nodes.map((node) => graphRowCopy(node, hasSeveralWaves(nodes))), [
+    { label: 'Step 0: Research', after: 'starts right away' },
+    { label: '· Step 1: Draft', after: 'waits for step 0' },
+    { label: '· · Step 2: Check', after: 'waits for steps 0, 1' },
+  ]);
+
+  const waved = layoutDependencyGraph([
+    { stepId: 'a', idx: 0, title: 'Research', workerType: 'research', status: 'done', dependsOn: [], wave: 1 },
+    { stepId: 'b', idx: 1, title: 'Follow-up', workerType: 'research', status: 'queued', dependsOn: [0], wave: 2 },
+  ]);
+  assert.equal(hasSeveralWaves(waved), true);
+  assert.equal(graphRowCopy(waved[1], true).label, '· Wave 2 · Step 1: Follow-up');
+  assert.equal(graphRowCopy({ idx: 3, title: '', depth: 0, wave: 1, dependsOn: [] }).label, 'Step 3');
+  assert.equal(hasSeveralWaves(null), false);
 });

@@ -2922,7 +2922,7 @@ testSerial('chaos proof heals a kill, a duplicate, and a 429 in one run', async 
     const panel = await loadRun(planned.runId);
     assert.deepEqual(panel.chaos, status.run.budget.chaos);
     assert.equal(hasChaosActivity(panel.chaos), true);
-    assert.equal(chaosSummary(panel.chaos), '3 injected, 3 healed, 0 duplicate writes');
+    assert.equal(chaosSummary(panel.chaos), 'Fault drill: 3 faults injected, 3 recovered automatically, 0 duplicate Jira writes.');
     // The duplicate child-issue delivery is the one dedupe. The comment is
     // the one retry (tries 2). Both surfaces read the same object. The
     // dedupe tally was flushed on the chaos heal write, so it is on the row.
@@ -2931,7 +2931,7 @@ testSerial('chaos proof heals a kill, a duplicate, and a 429 in one run', async 
     assert.equal(panel.effectMetrics.retried, 1);
     assert.deepEqual(status.run.effectMetrics, panel.effectMetrics);
     assert.equal(finished.budget.effects.deduped, 1);
-    assert.equal(effectMetricsSummary(panel.effectMetrics), panel.effectMetrics.applied + ' applied, 1 deduped, 1 retried');
+    assert.equal(effectMetricsSummary(panel.effectMetrics), 'Jira changes: ' + panel.effectMetrics.applied + ' written, 1 duplicate skipped, 1 retried.');
     assert.equal(world.llm.calls.length, 0);
     assert.deepEqual(world.fetches, []);
     assertWithinBudget(world.sdk, 'chaos-proof');
@@ -3036,7 +3036,7 @@ testSerial('a 429 Retry-After is waited out and the effect counters match', asyn
     assert.equal(hasEffectMetrics(panel.effectMetrics), true);
     assert.equal(
       effectMetricsSummary(panel.effectMetrics),
-      `${panel.effectMetrics.applied} applied, 1 deduped, 1 retried`,
+      `Jira changes: ${panel.effectMetrics.applied} written, 1 duplicate skipped, 1 retried.`,
     );
 
     // An ordinary redelivery is not a chaos heal. It must not write KVS.

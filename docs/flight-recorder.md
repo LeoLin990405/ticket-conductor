@@ -63,7 +63,7 @@ Say this while clicking. It is about 3 minutes of talk plus the clicks.
 
 1. **Open the Epic** (0:00). "This run already finished. The panel on the right is the flight recorder: every plan, step, effect, and watchdog retry, in order."
 2. **Scrub** (0:20). Drag the range back to the self-heal lozenge. "The gap is the time the step was stuck. The retry marker is the watchdog. Nothing here is a log file. It is the journal."
-3. **Replay** (0:50). Click **Replay dry-run**. "Conductor just re-read Jira. The diff says which step would change today. Every effect that already landed is marked already applied, skipped. The board did not move. Duplicate writes: zero."
+3. **Replay** (0:50). On the Timeline tab, click **Replay**. "Conductor just re-read Jira. The diff says which step would change today. Every effect that already landed is marked already applied, skipped. The board did not move. Duplicate writes: zero."
 4. **Fork** (1:30). Leave the input blank, set the step index to 1, click **Fork**. "The new run is linked to the original. Steps 0 and 1 kept their child issues. Only the downstream step was queued, and only that step created a new issue."
 5. **Edit and fork** (2:10). Fork step 1 again with a different input. "Step 1 and everything after it re-ran. The prefix was copied from the journal, not rewritten."
 6. **Re-plan** (2:40). Point at a `replan` row if a step stalled twice, or describe the lozenge. "After two stalls, Magentic-One style, Conductor asks for a partial re-plan and writes that into the same log. The workers are still the deterministic fallback. `gen_ai.request.model` on the export says so."

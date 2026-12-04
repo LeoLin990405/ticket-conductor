@@ -18,10 +18,28 @@ import { RUN_MAX_MODEL_CALLS, RUN_MAX_STEPS, RUN_WALL_CLOCK_MS } from '../run/bu
 import { routingHintSentence } from '../worker/routingHint.js';
 
 /**
+ * `1 fault`, `2 faults`. Only regular English plurals are used here.
+ *
+ * @param {number} count
+ * @param {string} word
+ * @returns {string}
+ */
+function plural(count, word) {
+  return count === 1 ? word : `${word}s`;
+}
+
+/**
  * Forge UI Kit exposes six Lozenge appearances and no raw CSS colours.
  * Twelve run, step, and effect statuses therefore share appearances in
  * pairs. The label is the part a person can tell apart: `Running` and
- * `Applying` are both `inprogress`, and the words are different.
+ * `Writing` are both `inprogress`, and the words are different.
+ *
+ * Labels are plain words for someone who knows Jira but not this app.
+ * Most are the status name. Three are not, because the stored word is an
+ * internal term: an effect (one planned Jira change) that is `applying`
+ * reads "Writing", `applied` reads "Written", and a run that is
+ * `awaiting-review` (the lead paused and wants a person) reads
+ * "Needs your input".
  *
  * Pairs, and why they share a colour:
  * - default: `planning`, `queued` — accepted, not started
@@ -45,13 +63,13 @@ const LOZENGE = {
   waiting: { appearance: 'new', label: 'Waiting' },
   pending: { appearance: 'new', label: 'Pending' },
   running: { appearance: 'inprogress', label: 'Running' },
-  applying: { appearance: 'inprogress', label: 'Applying' },
-  'awaiting-review': { appearance: 'moved', label: 'Awaiting review' },
+  applying: { appearance: 'inprogress', label: 'Writing' },
+  'awaiting-review': { appearance: 'moved', label: 'Needs your input' },
   retrying: { appearance: 'moved', label: 'Retrying' },
   blocked: { appearance: 'removed', label: 'Blocked' },
   failed: { appearance: 'removed', label: 'Failed' },
   done: { appearance: 'success', label: 'Done' },
-  applied: { appearance: 'success', label: 'Applied' },
+  applied: { appearance: 'success', label: 'Written' },
 };
 
 /**
@@ -91,7 +109,7 @@ export function chaosSummary(chaos) {
   const duplicateWrites = Number.isInteger(chaos?.duplicateWrites) && chaos.duplicateWrites >= 0
     ? chaos.duplicateWrites
     : 0;
-  return `${injected} injected, ${healed} healed, ${duplicateWrites} duplicate writes`;
+  return `Fault drill: ${injected} ${plural(injected, 'fault')} injected, ${healed} recovered automatically, ${duplicateWrites} duplicate Jira ${plural(duplicateWrites, 'write')}.`;
 }
 
 /**
@@ -119,7 +137,7 @@ export function effectMetricsSummary(metrics) {
   const applied = Number.isInteger(metrics?.applied) && metrics.applied >= 0 ? metrics.applied : 0;
   const deduped = Number.isInteger(metrics?.deduped) && metrics.deduped >= 0 ? metrics.deduped : 0;
   const retried = Number.isInteger(metrics?.retried) && metrics.retried >= 0 ? metrics.retried : 0;
-  return `${applied} applied, ${deduped} deduped, ${retried} retried`;
+  return `Jira changes: ${applied} written, ${deduped} ${plural(deduped, 'duplicate')} skipped, ${retried} retried.`;
 }
 
 /**
@@ -217,20 +235,26 @@ export function subAgentLines(step) {
   if (!brief || typeof brief !== 'object') return [];
   const tools = Array.isArray(brief.allowedTools) && brief.allowedTools.length > 0
     ? brief.allowedTools.join(', ')
-    : 'none';
+    : 'no Jira tools';
   const budget = brief.budget || {};
-  const label = step.skill || step.workerType || 'step';
+  // A checklist skill (`risk-review`, `test-plan`) names the step better
+  // than the worker that runs it. Both go through `workerLabel`, which
+  // falls back to the raw name for a value it does not know.
+  const label = workerLabel(step.skill || step.workerType || '');
+  const toolCalls = budget.maxToolCalls ?? 0;
+  const outputBytes = budget.maxOutputBytes ?? 0;
+  const repairs = budget.maxRepairAttempts ?? 1;
   const lines = [
-    `${step.idx ?? ''}. ${label}: ${brief.objective || ''}`,
-    `Tools: ${tools}`,
+    `Step ${step.idx ?? ''} · ${label}: ${brief.objective || ''}`,
+    `Can use: ${tools}`,
     `Done when: ${brief.doneWhen || ''}`,
-    `Budget: ${budget.maxToolCalls ?? 0} tool calls, ${budget.maxOutputBytes ?? 0} output bytes, ${budget.maxRepairAttempts ?? 1} repair`,
+    `Limits: ${toolCalls} tool ${plural(toolCalls, 'call')}, ${outputBytes} bytes of output, ${repairs} automatic ${plural(repairs, 'fix')}`,
   ];
   if (Array.isArray(brief.dependsOn) && brief.dependsOn.length > 0) {
-    lines.push(`Depends on: ${brief.dependsOn.join(', ')}`);
+    lines.push(`Waits for: ${stepList(brief.dependsOn)}`);
   }
   if (typeof brief.upstream === 'string' && brief.upstream.length > 0) {
-    lines.push(`Upstream: ${brief.upstream}`);
+    lines.push(`Input from earlier steps: ${brief.upstream}`);
   }
   return lines;
 }
@@ -245,7 +269,7 @@ export function subAgentLines(step) {
 export function emptyRunCopy() {
   return {
     header: 'No run yet',
-    description: 'Ask Conductor to plan this Epic, then confirm the plan. Refresh this panel to see the steps.',
+    description: 'Open Rovo, pick Ticket Conductor, and ask it to plan this Epic (the starter is "Plan and run this Epic"). Check the plan, confirm it, then press Refresh to follow the steps here.',
   };
 }
 
@@ -309,7 +333,7 @@ function blockedReason(step) {
   if (schema) {
     const detail = error.detail.length > 80 ? `${error.detail.slice(0, 77)}...` : error.detail;
     const check = detail ? ` (${detail})` : '';
-    return `The result still failed its checks after one repair${check}.`;
+    return `Its output still failed the format check after one automatic fix${check}.`;
   }
   const refused = error.code === 'TOOL_NOT_ALLOWED' || /not in this brief/i.test(error.message);
   if (refused) {
@@ -322,13 +346,13 @@ function blockedReason(step) {
     return 'It used every tool call this step allows.';
   }
   if (error.code === 'WATCHDOG_ATTEMPTS_EXHAUSTED') {
-    return 'The watchdog retried it until the deadline budget was used up.';
+    return 'It ran past its time limit on every try, so Conductor stopped retrying it.';
   }
   if (error.code === 'EFFECT_APPLY_FAILED') {
     return 'A Jira write for this step failed.';
   }
   if (error.code === 'UNKNOWN_WORKER_TYPE') {
-    return 'This step names a worker the app does not run.';
+    return 'This step asks for a step type Conductor does not have.';
   }
   if (step.status === 'failed') {
     return 'It has no retries left.';
@@ -450,7 +474,7 @@ export function stepWhy(step) {
     && /** @type {number} */ (attempt) > 0
     && (record.status === 'running' || record.status === 'queued')
   ) {
-    return `Watchdog retry, attempt ${attempt}.`;
+    return `Retried automatically after it stalled (retry ${attempt}).`;
   }
   return lessonWhy(record);
 }
@@ -563,7 +587,7 @@ function leadPauseReason(run) {
  * @returns {string}
  */
 function leadPauseBody(run) {
-  const action = 'Reply on this Epic with conductor continue or conductor stop. Transition the Epic to Done to stop, or to In Progress to continue.';
+  const action = 'To answer, comment "conductor continue" or "conductor stop" on this Epic, or move the Epic to In Progress (continue) or Done (stop).';
   return `${leadPauseReason(run)} ${action}`;
 }
 
@@ -616,13 +640,13 @@ function overClause(reasons) {
   const list = Array.isArray(reasons) ? reasons : [];
   /** @type {string[]} */
   const labels = [];
-  if (list.includes('steps')) labels.push('step cap');
-  if (list.includes('model-calls')) labels.push('model-call cap');
-  if (list.includes('wall-clock')) labels.push('time cap');
-  if (labels.length === 0) return 'Past a cap.';
-  if (labels.length === 1) return `Past the ${labels[0]}.`;
-  if (labels.length === 2) return `Past the ${labels[0]} and the ${labels[1]}.`;
-  return `Past the ${labels[0]}, the ${labels[1]}, and the ${labels[2]}.`;
+  if (list.includes('steps')) labels.push('step limit');
+  if (list.includes('model-calls')) labels.push('AI call limit');
+  if (list.includes('wall-clock')) labels.push('time limit');
+  if (labels.length === 0) return 'Over a limit.';
+  if (labels.length === 1) return `Over the ${labels[0]}.`;
+  if (labels.length === 2) return `Over the ${labels[0]} and the ${labels[1]}.`;
+  return `Over the ${labels[0]}, the ${labels[1]}, and the ${labels[2]}.`;
 }
 
 /**
@@ -659,13 +683,15 @@ export function budgetBadgeCopy(source) {
     : [];
   // `remainingMs` of 0 means the path has no work left. A missing ETA is
   // not the same thing, so the badge does not call that path clear.
+  // "Longest chain" is the critical path: the dependency chain that
+  // decides when the run can finish.
   const etaText = !hasEta
-    ? 'ETA unavailable'
+    ? 'Time left unknown'
     : remaining === 0
-      ? 'Critical path is clear'
+      ? 'Nothing left on the longest chain'
       : indexes.length > 0
-        ? `ETA ${formatSpan(remaining)} (steps ${indexes.join(' → ')})`
-        : `ETA ${formatSpan(remaining)}`;
+        ? `About ${formatSpan(remaining)} left (longest chain: steps ${indexes.join(' → ')})`
+        : `About ${formatSpan(remaining)} left`;
   const known = typeof outlook.over === 'boolean';
   const over = known && outlook.over === true;
   const tail = over ? `${etaText}. ${overClause(outlook.reasons)}` : `${etaText}.`;
@@ -673,7 +699,7 @@ export function budgetBadgeCopy(source) {
     label: !known ? 'Run budget' : over ? 'Over budget' : 'Within budget',
     appearance: !known ? 'default' : over ? 'removed' : 'success',
     over,
-    body: `${usedSteps}/${maxSteps} steps · ${usedCalls}/${maxCalls} model calls · ${elapsed} of ${wall} · ${tail}`,
+    body: `${usedSteps} of ${maxSteps} steps · ${usedCalls} of ${maxCalls} AI calls · ${elapsed} of ${wall} used · ${tail}`,
   };
 }
 
@@ -692,4 +718,226 @@ export function displayGoal(goal) {
   const text = typeof goal === 'string' ? goal : '';
   const at = text.indexOf('[Conductor playbook name]');
   return (at === -1 ? text : text.slice(0, at)).trim();
+}
+
+/**
+ * Plain names for the step types a plan can hold. The store keeps the
+ * short ids (`draft-spec`, `check-deps`). A judge or a Jira user reads the
+ * phrase. The keys are the five workers and the two checklist skill packs
+ * in `docs/freeze.md`. Anything else is printed as stored, so a new value
+ * still shows up instead of vanishing.
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
+const WORKER_LABELS = Object.freeze({
+  research: 'Research',
+  'draft-spec': 'Draft spec',
+  'check-deps': 'Check dependencies',
+  summarize: 'Summary',
+  approval: 'Approval',
+  'risk-review': 'Risk review',
+  'test-plan': 'Test plan',
+});
+
+/**
+ * @param {string|undefined} type a `workerType` or a skill name
+ * @returns {string}
+ */
+export function workerLabel(type) {
+  if (typeof type !== 'string' || !type.trim()) return 'Step';
+  const key = type.trim();
+  return Object.prototype.hasOwnProperty.call(WORKER_LABELS, key) ? WORKER_LABELS[key] : key;
+}
+
+/**
+ * `step 2` or `steps 0, 1`.
+ *
+ * @param {unknown} indexes
+ * @returns {string}
+ */
+export function stepList(indexes) {
+  const list = (Array.isArray(indexes) ? indexes : []).filter((idx) => Number.isInteger(idx));
+  if (list.length === 0) return '';
+  return list.length === 1 ? `step ${list[0]}` : `steps ${list.join(', ')}`;
+}
+
+/**
+ * Plain names for the six effect kinds. An effect is one Jira change the
+ * app planned and then wrote through its queue. The last three only run
+ * when a person undoes a run, so the label says so.
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
+const EFFECT_KIND_LABELS = Object.freeze({
+  createIssue: 'Create child issue',
+  comment: 'Add comment',
+  transition: 'Change status',
+  closeIssue: 'Close issue (undo)',
+  recordRemovedComment: 'Remove comment (undo)',
+  restoreStatus: 'Restore status (undo)',
+});
+
+/**
+ * @param {string|undefined} kind
+ * @returns {string}
+ */
+export function effectKindLabel(kind) {
+  if (typeof kind === 'string' && Object.prototype.hasOwnProperty.call(EFFECT_KIND_LABELS, kind)) {
+    return EFFECT_KIND_LABELS[kind];
+  }
+  return typeof kind === 'string' && kind.trim() ? kind.trim() : 'Jira change';
+}
+
+/**
+ * One line for a row in the "Jira changes" list: what kind of change, and
+ * where, using only fields already on the effect row and the steps this
+ * load returned. The request key (a hash) is never printed.
+ *
+ * @param {{kind?: string, stepId?: string|null, payload?: any, result?: any}|null|undefined} effect
+ * @param {Array<{stepId?: string, idx?: number}>|null|undefined} steps
+ * @returns {string}
+ */
+export function effectRowCopy(effect, steps) {
+  const label = effectKindLabel(effect?.kind);
+  const list = Array.isArray(steps) ? steps : [];
+  const step = effect?.stepId ? list.find((item) => item?.stepId === effect.stepId) : null;
+  const issueKey = [effect?.result?.issueKey, effect?.payload?.issueKey]
+    .find((value) => typeof value === 'string' && value.trim().length > 0);
+  /** @type {string[]} */
+  const where = [];
+  if (step && Number.isInteger(step.idx)) where.push(`step ${step.idx}`);
+  else if (effect && !effect.stepId) where.push('Epic');
+  if (issueKey) where.push(issueKey.trim());
+  return where.length > 0 ? `${label} · ${where.join(' · ')}` : label;
+}
+
+/**
+ * @type {Readonly<Record<string, string>>}
+ */
+const MEMORY_TYPE_LABELS = Object.freeze({
+  decision: 'Decision',
+  lesson: 'Lesson',
+  fact: 'Fact',
+});
+
+/**
+ * One line for a memory saved by this run or on this Epic. Leading
+ * `[Conductor …]` headers are markers the app reads back. They are not for
+ * a person, so they are dropped from the start of the text.
+ *
+ * @param {{memType?: string, text?: string}|null|undefined} memory
+ * @returns {string}
+ */
+export function memoryLine(memory) {
+  const type = typeof memory?.memType === 'string'
+    && Object.prototype.hasOwnProperty.call(MEMORY_TYPE_LABELS, memory.memType)
+    ? MEMORY_TYPE_LABELS[memory.memType]
+    : 'Note';
+  const raw = typeof memory?.text === 'string' ? memory.text : '';
+  const text = raw.replace(/^(\s*\[Conductor [^\]]*\]\s*)+/, '').replace(/\s+/g, ' ').trim();
+  return `${type}: ${text}`;
+}
+
+/**
+ * @type {Readonly<Record<string, string>>}
+ */
+const LESSON_STATUS_LABELS = Object.freeze({
+  proposed: 'Proposed',
+  accepted: 'Accepted',
+  rejected: 'Rejected',
+  expired: 'Expired',
+});
+
+/**
+ * @param {string|undefined} status
+ * @returns {string}
+ */
+export function lessonStatusLabel(status) {
+  if (typeof status === 'string' && Object.prototype.hasOwnProperty.call(LESSON_STATUS_LABELS, status)) {
+    return LESSON_STATUS_LABELS[status];
+  }
+  return typeof status === 'string' && status.trim() ? status.trim() : 'Unknown';
+}
+
+/**
+ * Calendar day in UTC, `2026-12-04`. The lesson window is stored as epoch
+ * milliseconds, which a person cannot read. UTC keeps the output the same
+ * on every machine that runs the tests.
+ *
+ * @param {unknown} ms
+ * @returns {string}
+ */
+export function formatDay(ms) {
+  if (!Number.isFinite(ms) || /** @type {number} */ (ms) <= 0) return '';
+  return new Date(/** @type {number} */ (ms)).toISOString().slice(0, 10);
+}
+
+/**
+ * @type {Readonly<Record<string, string>>}
+ */
+const LESSON_SCOPE_LABELS = Object.freeze({
+  global: 'all projects',
+  project: 'this project',
+  epic: 'this Epic',
+});
+
+/**
+ * The small print under one lesson: its id (plan citations name it), the
+ * votes, the confidence, where it applies, and the dates it is valid.
+ *
+ * @param {{lessonId?: string, votes?: number, confidence?: number, scope?: string, validFrom?: number, validTo?: number}|null|undefined} lesson
+ * @returns {string}
+ */
+export function lessonMetaLine(lesson) {
+  const votes = Number.isFinite(lesson?.votes) ? /** @type {number} */ (lesson.votes) : 0;
+  const confidence = Number.isFinite(lesson?.confidence)
+    ? Number(lesson.confidence).toFixed(2)
+    : '—';
+  const scope = typeof lesson?.scope === 'string'
+    && Object.prototype.hasOwnProperty.call(LESSON_SCOPE_LABELS, lesson.scope)
+    ? LESSON_SCOPE_LABELS[lesson.scope]
+    : (lesson?.scope || 'this project');
+  const from = formatDay(lesson?.validFrom);
+  const to = formatDay(lesson?.validTo);
+  const window = from && to
+    ? `valid ${from} to ${to}`
+    : from
+      ? `valid since ${from}`
+      : '';
+  const parts = [
+    lesson?.lessonId || '',
+    `${votes} ${Math.abs(votes) === 1 ? 'vote' : 'votes'}`,
+    `confidence ${confidence}`,
+    `applies to ${scope}`,
+    window,
+  ].filter(Boolean);
+  return parts.join(' · ');
+}
+
+/**
+ * Replay result in plain words, from the structured fields `replayRun`
+ * already returns (`changedSteps`, `effects[].verdict`,
+ * `lessons.newer`). Replay is a dry run, so the copy always says nothing
+ * was written. If the structured fields are missing, the resolver's own
+ * `summary` sentence is used as is.
+ *
+ * @param {{summary?: string, changedSteps?: number[], effects?: Array<{verdict?: string}>, lessons?: {newer?: Array<{lessonId?: string}>}}|null|undefined} result
+ * @returns {string}
+ */
+export function replaySummaryCopy(result) {
+  if (!result || typeof result !== 'object') return '';
+  if (!Array.isArray(result.changedSteps) || !Array.isArray(result.effects)) {
+    return typeof result.summary === 'string' ? result.summary : '';
+  }
+  const changed = result.changedSteps.filter((idx) => Number.isInteger(idx));
+  const skipped = result.effects.filter((effect) => effect?.verdict === 'already-applied-skipped').length;
+  const newer = Array.isArray(result.lessons?.newer) ? result.lessons.newer.length : 0;
+  const first = changed.length === 0
+    ? 'Run against Jira as it is today, every step would produce the same result.'
+    : `Run against Jira as it is today, ${stepList(changed)} would produce a different result.`;
+  const second = `${skipped} Jira ${plural(skipped, 'change')} from this run already happened and would be skipped.`;
+  const third = newer > 0
+    ? ` ${newer} newer ${plural(newer, 'lesson')} would change the plan.`
+    : '';
+  return `${first} ${second}${third} Replay wrote nothing.`;
 }

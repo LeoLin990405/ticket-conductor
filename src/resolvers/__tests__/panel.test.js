@@ -58,11 +58,11 @@ test('loadRunsForIssue and loadRun return the epic run, steps, and effects', asy
     assert.deepEqual(detail.chaos, { injected: 0, healed: 0, duplicateWrites: 0 });
     assert.deepEqual(detail.effectMetrics, { applied: 0, deduped: 0, retried: 0 });
     assert.equal(Object.hasOwn(detail.run.budget, 'chaos'), false);
-    assert.equal(detail.blast.title, 'Blast radius');
+    assert.equal(detail.blast.title, 'Blast radius: what this run changes in Jira');
     assert.equal(detail.blast.appearance, 'information');
     assert.equal(
       detail.blast.summary,
-      '1 child issues, 2 comments (1 after the run finishes), 0 transitions, 0 field changes, plus one wave report on the Epic per wave',
+      'This run will make 1 new child issue, 2 comments (1 only if the run finishes), no status changes, and no field edits. The lead also posts one progress comment on the Epic for each wave.',
     );
     assert.equal(typeof detail.blast.rows[0].cells[0].content, 'string');
     assert.deepEqual(await loadRunsForIssue(''), { issueKey: '', runs: [] });

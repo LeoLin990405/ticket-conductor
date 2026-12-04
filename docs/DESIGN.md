@@ -88,7 +88,7 @@ Optimisation item 1. The code is `src/frontend/poll.js`, `src/frontend/graph.js`
 
 `layoutDependencyGraph` orders rows by depth, then `idx`. Depth is the longest dependency chain above the step. Wave, status, and the hover reason are not sort keys. `summarize` stays off the graph.
 
-`statusLozenge` maps the twelve stored run, step, and effect statuses onto UI Kit's six lozenge colours, in pairs. `planning` and `queued` are `default`. `waiting` and `pending` are `new`. `running` and `applying` are `inprogress`. `awaiting-review` and `retrying` are `moved`. `blocked` and `failed` are `removed`. `done` and `applied` are `success`. The label is the status name, so two statuses that share a colour still read as different words.
+`statusLozenge` maps the twelve stored run, step, and effect statuses onto UI Kit's six lozenge colours, in pairs. `planning` and `queued` are `default`. `waiting` and `pending` are `new`. `running` and `applying` are `inprogress`. `awaiting-review` and `retrying` are `moved`. `blocked` and `failed` are `removed`. `done` and `applied` are `success`. The label is a plain word for the status, so two statuses that share a colour still read differently. Most labels are the status name. `applying` reads Writing, `applied` reads Written, and `awaiting-review` reads Needs your input.
 
 The run lozenge, the step-table lozenge, and the graph lozenge use Tooltip from `@forge/react` when the reason string is non-empty. The run text is `runWhy` (the lead pause). The step and graph text is `stepWhy` (a blocked or failed reason, a waiting gate, a watchdog retry, or a lesson citation). Both are clipped to 180 characters. An empty reason leaves the lozenge unwrapped.
 

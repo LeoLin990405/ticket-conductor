@@ -4,8 +4,19 @@
  * UI Kit only: every visual element comes from `@forge/react`. The panel reads
  * the store through the resolver. Writes are Retry on a failed or blocked
  * step, the lesson operations on the Lessons tab, and Replay / Fork on the
- * Run tab. Replay is read-only. Fork creates a new run and does not rewrite
- * the copied prefix.
+ * Timeline tab. Replay is read-only. Fork creates a new run and does not
+ * rewrite the copied prefix.
+ *
+ * Layout, top to bottom, so the person sees what is happening now first:
+ * 1. The goal, the run status, the budget line, and one-line counters.
+ * 2. Banners for anything that needs a person: a stopped step, an approval
+ *    gate, the lead's pause, or a panel error.
+ * 3. Tabs. Run (the plan, the steps, and the Jira changes), Timeline (the
+ *    flight recorder, replay, fork, and export), Memory (what this plan
+ *    reused and what this run saved), and Lessons.
+ *
+ * Every sentence a person reads is built in `status.js`, `graph.js`, or the
+ * resolver, where unit tests can check it without rendering UI Kit.
  *
  * Polling uses the same `getRunsForIssue` and `getRun` invokes. The wait
  * comes from `nextPollDelayMs` and is rescheduled after every load, so a
@@ -38,7 +49,7 @@ import ForgeReconciler, {
 import { invoke, router, view } from '@forge/bridge';
 
 import { scrubTo } from '../recorder/timeline.js';
-import { dependencyIndent, layoutDependencyGraph } from './graph.js';
+import { graphRowCopy, hasSeveralWaves, layoutDependencyGraph } from './graph.js';
 import { initialPollState, nextPollDelayMs, pollSnapshot, reducePollState } from './poll.js';
 import {
   awaitingReviewCopy,
@@ -48,15 +59,21 @@ import {
   chaosSummary,
   displayGoal,
   effectMetricsSummary,
+  effectRowCopy,
   emptyRunCopy,
   eventAppearance,
   hasChaosActivity,
   hasEffectMetrics,
+  lessonMetaLine,
+  lessonStatusLabel,
+  memoryLine,
+  replaySummaryCopy,
   routingHintCopy,
   runWhy,
   statusLozenge,
   stepWhy,
   subAgentLines,
+  workerLabel,
 } from './status.js';
 
 /**
@@ -136,12 +153,32 @@ function lessonAppearance(status) {
 }
 
 /**
+ * A sub-section on a tab: a small heading, an optional one-line
+ * explanation, then the content. Keeps every section the same shape so
+ * the panel reads as one product.
+ *
+ * @param {{title: string, intro?: string, children?: any}} props
+ */
+function Section({ title, intro, children }) {
+  return (
+    <Stack space="space.100">
+      <Heading size="xsmall">{title}</Heading>
+      {intro ? <Text>{intro}</Text> : null}
+      {children}
+    </Stack>
+  );
+}
+
+/**
  * Blast-radius card. The resolver sends plain strings (`panelModel`).
  * UI Kit has no Table component, so the rows go through DynamicTable and
  * every cell is a Text node, the same way StepTable wraps its cells.
  *
- * Shown above the plan card while the run is planning and after dispatch.
- * The resolver recomputes it. This component does not call Jira.
+ * While the run is still planning this card is the first thing on the Run
+ * tab: it is the preview a person checks before confirming. After
+ * dispatch it moves below the steps, where the "When" column shows which
+ * changes already happened. The resolver recomputes it. This component
+ * does not call Jira.
  *
  * @param {{blast?: {title?: string, appearance?: string, summary?: string, gateNote?: string, head?: object, rows?: object[]}}} props
  */
@@ -162,39 +199,66 @@ function BlastRadius({ blast }) {
         <Text>{blast.summary}</Text>
         {blast.gateNote ? <Text>{blast.gateNote}</Text> : null}
       </SectionMessage>
-      <DynamicTable head={blast.head} rows={rows} />
+      {rows.length > 0 ? <DynamicTable head={blast.head} rows={rows} /> : null}
     </Stack>
   );
 }
 
 /**
- * Recall tab: the memories and lessons this plan named, with the citation.
+ * Lines of a multi-line string, each as its own Text so line breaks
+ * survive (UI Kit Text collapses them).
  *
- * @param {{applied: object[], planCard?: string, usedMemory?: string[], usedLessons?: string[]}} props
+ * @param {string|undefined} text
+ * @returns {string[]}
  */
-function RecallView({ applied, planCard, usedMemory, usedLessons }) {
+function linesOf(text) {
+  return String(text || '').split('\n').map((line) => line.trim()).filter(Boolean);
+}
+
+/**
+ * Memory tab: the lessons and memories this plan reused (each with the
+ * citation the plan stored), then what this run saved for next time.
+ *
+ * @param {{applied: object[], planCard?: string, memories?: object[]}} props
+ */
+function MemoryView({ applied, planCard, memories }) {
   const rows = applied || [];
+  const lessonLines = rows
+    .filter((item) => item.kind === 'lesson')
+    .map((item) => item.citation || item.how)
+    .filter(Boolean);
+  const lessons = lessonLines.length > 0 ? lessonLines : linesOf(planCard);
+  const memoryLines = rows
+    .filter((item) => item.kind !== 'lesson')
+    .map((item) => item.citation || item.how)
+    .filter(Boolean);
+  const saved = memories || [];
   return (
-    <Stack space="space.150">
-      <Heading size="xsmall">Recall</Heading>
-      {planCard ? (
-        <SectionMessage appearance="information" title="This plan cites what it used">
-          <Text>{planCard}</Text>
-        </SectionMessage>
-      ) : (
-        <Text>This plan did not apply any memories.</Text>
-      )}
-      {(usedLessons || []).length > 0 ? (
-        <Text>{`Lessons used: ${usedLessons.join(', ')}`}</Text>
-      ) : null}
-      {(usedMemory || []).length > 0 ? (
-        <Text>{`Memories used: ${usedMemory.join(', ')}`}</Text>
-      ) : null}
-      {rows.map((item) => (
-        <Text key={`${item.kind || 'memory'}-${item.lessonId || item.memId}`}>
-          {item.citation || item.how}
-        </Text>
-      ))}
+    <Stack space="space.300">
+      <Section
+        title="Reused by this plan"
+        intro="Conductor checks saved lessons and memories before it plans. Each line says what it reused and how."
+      >
+        {lessons.length === 0 && memoryLines.length === 0
+          ? <Text>This plan did not reuse any lessons or memories.</Text>
+          : null}
+        {lessons.length > 0 ? (
+          <SectionMessage appearance="discovery" title="Lessons that changed this plan">
+            {lessons.map((line, index) => <Text key={`lesson-${index}`}>{line}</Text>)}
+          </SectionMessage>
+        ) : null}
+        {memoryLines.map((line, index) => <Text key={`memory-${index}`}>{line}</Text>)}
+      </Section>
+      <Section
+        title="Saved by this run"
+        intro="Decisions and facts this run or this Epic left for the next plan."
+      >
+        {saved.length === 0 ? <Text>Nothing saved yet. A finished run saves a summary here.</Text> : (
+          <Stack space="space.050">
+            {saved.map((memory) => <Text key={memory.memId}>{memoryLine(memory)}</Text>)}
+          </Stack>
+        )}
+      </Section>
     </Stack>
   );
 }
@@ -219,65 +283,68 @@ function LessonsView({ lessons, projectKey, epicKey, onOp, busy }) {
   const rows = lessons || [];
 
   return (
-    <Stack space="space.200">
-      <Heading size="xsmall">Lessons</Heading>
-      <Text>
-        Failure lessons start as proposed. Accept one to let the next plan use it. Reject keeps it on record and out of the plan.
-      </Text>
-      <Textfield
-        appearance="standard"
-        placeholder="Add a project lesson"
-        value={draft}
-        onChange={(event) => setDraft(readControlValue(event))}
-      />
-      <ButtonGroup>
-        <Button
-          appearance="primary"
-          isDisabled={busy === 'add' || draft.trim().length === 0}
-          onClick={async () => {
-            const result = await onOp({
-              op: 'add',
-              text: draft.trim(),
-              scope: 'project',
-              projectKey,
-              epicKey,
-            });
-            if (result && result.ok !== false) {
-              setDraft('');
-            }
-          }}
-        >
-          Add lesson
-        </Button>
-        <Button
-          isDisabled={busy === 'add' || draft.trim().length === 0}
-          onClick={async () => {
-            const result = await onOp({
-              op: 'add',
-              text: draft.trim(),
-              scope: 'global',
-            });
-            if (result && result.ok !== false) {
-              setDraft('');
-            }
-          }}
-        >
-          Add global lesson
-        </Button>
-      </ButtonGroup>
-      {rows.length === 0 ? <Text>No lessons yet. A failed or blocked step records one here.</Text> : null}
+    <Stack space="space.300">
+      <Section
+        title="Lessons"
+        intro="Lessons are what Conductor learned from earlier runs. One from a failed or blocked step starts as Proposed. Accept it to let later plans use it. Reject keeps it on record but out of plans. Downvoting an accepted lesson below one vote expires it."
+      >
+        <Textfield
+          appearance="standard"
+          placeholder="Write a lesson for future plans"
+          value={draft}
+          onChange={(event) => setDraft(readControlValue(event))}
+        />
+        <ButtonGroup>
+          <Button
+            appearance="primary"
+            isDisabled={busy === 'add' || draft.trim().length === 0}
+            onClick={async () => {
+              const result = await onOp({
+                op: 'add',
+                text: draft.trim(),
+                scope: 'project',
+                projectKey,
+                epicKey,
+              });
+              if (result && result.ok !== false) {
+                setDraft('');
+              }
+            }}
+          >
+            Add for this project
+          </Button>
+          <Button
+            isDisabled={busy === 'add' || draft.trim().length === 0}
+            onClick={async () => {
+              const result = await onOp({
+                op: 'add',
+                text: draft.trim(),
+                scope: 'global',
+              });
+              if (result && result.ok !== false) {
+                setDraft('');
+              }
+            }}
+          >
+            Add for all projects
+          </Button>
+        </ButtonGroup>
+      </Section>
+      {rows.length === 0 ? (
+        <EmptyState
+          header="No lessons yet"
+          description="When a step fails or is blocked, Conductor proposes a lesson here. You can also add one above."
+        />
+      ) : null}
       {rows.map((lesson) => {
         const key = lesson.lessonId;
-        const window = lesson.validTo
-          ? `valid ${lesson.validFrom}–${lesson.validTo}`
-          : `valid from ${lesson.validFrom}`;
         return (
           <Stack key={key} space="space.050">
-            <Lozenge appearance={lessonAppearance(lesson.status)}>{lesson.status}</Lozenge>
-            <Text>{lesson.summary}</Text>
-            <Text>
-              {`${lesson.lessonId} · votes ${lesson.votes} · confidence ${Number(lesson.confidence).toFixed(2)} · scope ${lesson.scope} · ${window}`}
-            </Text>
+            <Inline space="space.100" alignBlock="center">
+              <Lozenge appearance={lessonAppearance(lesson.status)}>{lessonStatusLabel(lesson.status)}</Lozenge>
+              <Text>{lesson.summary}</Text>
+            </Inline>
+            <Text>{lessonMetaLine(lesson)}</Text>
             <ButtonGroup>
               <Button
                 appearance="primary"
@@ -345,6 +412,10 @@ function LessonsView({ lessons, projectKey, epicKey, onOp, busy }) {
 }
 
 /**
+ * One row per step. "Retries" is the stored `attempt`, which starts at 0
+ * and goes up each time the step is retried (by the watchdog or by Retry
+ * step).
+ *
  * @param {{run: any, onRetry: (stepId: string) => void, retrying: string}} props
  */
 function StepTable({ run, onRetry, retrying }) {
@@ -353,7 +424,7 @@ function StepTable({ run, onRetry, retrying }) {
     cells: [
       { key: 'idx', content: <Text>{step.idx}</Text> },
       { key: 'title', content: <Text>{step.title}</Text> },
-      { key: 'type', content: <Text>{step.workerType}</Text> },
+      { key: 'type', content: <Text>{workerLabel(step.skill || step.workerType)}</Text> },
       { key: 'status', content: <StatusLozenge status={step.status} why={stepWhy(step)} /> },
       { key: 'attempt', content: <Text>{step.attempt}</Text> },
       {
@@ -364,7 +435,7 @@ function StepTable({ run, onRetry, retrying }) {
               {step.childIssueKey}
             </Button>
           )
-          : <Text>Pending</Text>,
+          : <Text>Not created yet</Text>,
       },
       {
         key: 'retry',
@@ -375,7 +446,7 @@ function StepTable({ run, onRetry, retrying }) {
               isDisabled={retrying === step.stepId}
               onClick={() => onRetry(step.stepId)}
             >
-              {retrying === step.stepId ? 'Retrying' : 'Retry step'}
+              {retrying === step.stepId ? 'Retrying…' : 'Retry step'}
             </Button>
           )
           : <Text></Text>,
@@ -387,13 +458,13 @@ function StepTable({ run, onRetry, retrying }) {
     <DynamicTable
       head={{
         cells: [
-          { key: 'idx', content: 'Idx' },
-          { key: 'title', content: 'Title' },
-          { key: 'type', content: 'Worker' },
+          { key: 'idx', content: '#' },
+          { key: 'title', content: 'Step' },
+          { key: 'type', content: 'Type' },
           { key: 'status', content: 'Status' },
-          { key: 'attempt', content: 'Attempt' },
-          { key: 'issue', content: 'Child issue' },
-          { key: 'retry', content: 'Retry' },
+          { key: 'attempt', content: 'Retries' },
+          { key: 'issue', content: 'Jira issue' },
+          { key: 'retry', content: '' },
         ],
       }}
       rows={rows}
@@ -402,55 +473,63 @@ function StepTable({ run, onRetry, retrying }) {
 }
 
 /**
- * Indented plan. Each row is one step. The lozenge is that step's status.
- * "after 0, 1" means the step stays `waiting` until those indexes are done.
+ * The plan as an indented list. Each row is one step, with its status
+ * lozenge and what it waits for. A step that waits on another is indented
+ * one level deeper. Row text comes from `graphRowCopy`.
  *
- * @param {{steps?: Array<object>}} props
+ * @param {{steps?: Array<object>, planCard?: string}} props
  */
-function DependencyGraph({ steps }) {
+function PlanView({ steps, planCard }) {
   const list = Array.isArray(steps) ? steps : [];
   const nodes = layoutDependencyGraph(list);
   const hasSummarize = list.some((step) => step.workerType === 'summarize');
   if (nodes.length === 0) {
     return null;
   }
+  const showWave = hasSeveralWaves(nodes);
   // The layout drops error, attempt, and the lesson citation. The why is
   // computed from the original step so a status change cannot reorder rows.
   const byKey = new Map(list.map((step) => [step.stepId || String(step.idx), step]));
+  const lessons = linesOf(planCard);
   return (
-    <Stack space="space.100">
-      <Heading size="xsmall">Dependency graph</Heading>
+    <Section
+      title="Plan"
+      intro="Each step is a child issue of this Epic. Indented steps wait for the steps they depend on. Hover a status for the reason."
+    >
       {nodes.map((node) => {
         const source = byKey.get(node.stepId || String(node.idx));
+        const row = graphRowCopy(node, showWave);
         return (
-          <Inline key={node.stepId || String(node.idx)} space="space.100" alignBlock="center">
-            <Text>{`${dependencyIndent(node.depth)}wave ${node.wave} · ${node.idx}. ${node.title}`}</Text>
+          <Inline key={node.stepId || String(node.idx)} space="space.100" alignBlock="center" shouldWrap>
+            <Text>{row.label}</Text>
             <StatusLozenge status={node.status} why={stepWhy(source)} />
-            <Text>
-              {node.dependsOn.length > 0
-                ? `after ${node.dependsOn.join(', ')}`
-                : 'starts with the run'}
-            </Text>
+            <Text>{row.after}</Text>
           </Inline>
         );
       })}
-      {hasSummarize ? <Text>Summarize runs after every planned step.</Text> : null}
-    </Stack>
+      {hasSummarize ? <Text>A final summary step runs after all planned steps.</Text> : null}
+      {lessons.length > 0 ? (
+        <SectionMessage appearance="discovery" title="Past lessons changed this plan">
+          {lessons.map((line, index) => <Text key={`plan-lesson-${index}`}>{line}</Text>)}
+        </SectionMessage>
+      ) : null}
+    </Section>
   );
 }
 
 /**
- * Scrubbable flight recorder. Sits beside the dependency graph on the Run tab.
+ * Scrubbable flight recorder: the run's event log, oldest first. The
+ * slider moves through the events; the table shows everything up to the
+ * slider. "Gap" is the time since the previous event.
  *
  * @param {{timeline: object[], cursor: number, onScrub: (value: number) => void}} props
  */
 function FlightRecorder({ timeline, cursor, onScrub }) {
   if (!timeline.length) {
     return (
-      <Stack space="space.100">
-        <Heading size="xsmall">Flight recorder</Heading>
-        <Text>No events yet. They appear after plan-split.</Text>
-      </Stack>
+      <Section title="Flight recorder">
+        <Text>No events yet. They appear once the plan is created.</Text>
+      </Section>
     );
   }
   const max = timeline.length - 1;
@@ -467,25 +546,15 @@ function FlightRecorder({ timeline, cursor, onScrub }) {
       },
       { key: 'step', content: <Text>{event.stepIdx === undefined ? '' : event.stepIdx}</Text> },
       { key: 'duration', content: <Text>{event.durationLabel}</Text> },
-      {
-        key: 'markers',
-        content: (event.markers || []).length === 0
-          ? <Text></Text>
-          : (
-            <Inline space="space.050">
-              {event.markers.map((marker) => (
-                <Lozenge key={marker} appearance={eventAppearance(marker)}>{marker}</Lozenge>
-              ))}
-            </Inline>
-          ),
-      },
     ],
   }));
   return (
-    <Stack space="space.100">
-      <Heading size="xsmall">Flight recorder</Heading>
+    <Section
+      title="Flight recorder"
+      intro="Every event in this run, in order. Drag the slider to step through them."
+    >
       <Text>
-        {`${frame.label}${frame.title ? ` · ${frame.title}` : ''} · ${frame.durationLabel}`}
+        {`Event ${safeCursor + 1} of ${timeline.length}: ${frame.label}${frame.title ? ` · ${frame.title}` : ''} · ${frame.durationLabel} after the previous event`}
       </Text>
       <Range
         value={safeCursor}
@@ -497,16 +566,42 @@ function FlightRecorder({ timeline, cursor, onScrub }) {
       <DynamicTable
         head={{
           cells: [
-            { key: 'seq', content: 'Seq' },
+            { key: 'seq', content: '#' },
             { key: 'kind', content: 'Event' },
             { key: 'step', content: 'Step' },
-            { key: 'duration', content: 'Duration' },
-            { key: 'markers', content: 'Markers' },
+            { key: 'duration', content: 'Gap' },
           ],
         }}
         rows={rows}
       />
-    </Stack>
+    </Section>
+  );
+}
+
+/**
+ * The Jira changes this run wrote or queued, one line each, with the same
+ * status lozenge colours as the steps.
+ *
+ * @param {{effects?: object[], steps?: object[]}} props
+ */
+function JiraChanges({ effects, steps }) {
+  const list = effects || [];
+  return (
+    <Section
+      title="Jira changes"
+      intro="Conductor writes to Jira only through this list. Each change has a fixed key, so a retry cannot write it twice."
+    >
+      {list.length === 0 ? <Text>No Jira changes yet.</Text> : (
+        <Stack space="space.050">
+          {list.map((effect) => (
+            <Inline key={effect.requestKey} space="space.100" alignBlock="center">
+              <StatusLozenge status={effect.status} />
+              <Text>{effectRowCopy(effect, steps)}</Text>
+            </Inline>
+          ))}
+        </Stack>
+      )}
+    </Section>
   );
 }
 
@@ -690,7 +785,7 @@ function App() {
     try {
       const result = await invoke('lessonOp', payload);
       if (result && result.ok === false) {
-        setError(result.error || 'Lesson update failed');
+        setError(result.error || 'The lesson could not be updated.');
       }
       await load(issueKey);
       return result;
@@ -708,7 +803,7 @@ function App() {
     try {
       const result = await invoke('retryStep', { stepId });
       if (result && result.ok === false) {
-        setError(result.error || 'Retry failed');
+        setError(result.error || 'The step could not be retried.');
       }
       await load(issueKey, detail?.run?.runId);
     } catch (retryError) {
@@ -729,7 +824,7 @@ function App() {
     try {
       const result = await invoke('replayRun', { runId });
       if (result && result.ok === false) {
-        setError(result.error || 'Replay failed');
+        setError(result.error || 'Replay did not finish.');
       } else {
         setReplay(result);
       }
@@ -755,7 +850,7 @@ function App() {
       }
       const result = await invoke('forkRun', payload);
       if (result && result.ok === false) {
-        setError(result.error || 'Fork failed');
+        setError(result.error || 'The fork did not start.');
       } else if (result?.runId) {
         await load(issueKey, result.runId);
       }
@@ -774,7 +869,7 @@ function App() {
     try {
       const result = await invoke('exportRunTrace', { runId });
       if (result && result.ok === false) {
-        setError(result.error || 'Export failed');
+        setError(result.error || 'The trace could not be exported.');
       } else {
         setTrace(JSON.stringify(result?.otlp ?? result, null, 2));
       }
@@ -795,6 +890,11 @@ function App() {
           header={empty.header}
           description={empty.description}
         />
+        {error ? (
+          <SectionMessage appearance="warning" title="Something did not work">
+            <Text>{error}</Text>
+          </SectionMessage>
+        ) : null}
         <Button onClick={refresh}>Refresh</Button>
       </Stack>
     );
@@ -808,139 +908,149 @@ function App() {
   const routingCopy = routingHintCopy(panelSteps);
   const projectKey = run?.projectKey || runs[0].projectKey || '';
   const epicKey = run?.epicKey || issueKey;
+  const runStatus = run?.status || runs[0].status;
+  // Before dispatch the blast card is the preview to check, so it leads
+  // the Run tab. After dispatch the steps lead and the card follows.
+  const previewFirst = runStatus === 'planning';
 
   return (
     <Stack space="space.200">
-      <Heading size="small">{displayGoal(run?.goal || runs[0].goal)}</Heading>
-      <StatusLozenge status={run?.status || runs[0].status} why={runWhy(run)} />
-      {budgetCopy ? (
-        <Inline space="space.100" alignBlock="center">
-          <Lozenge appearance={budgetCopy.appearance}>{budgetCopy.label}</Lozenge>
-          <Text>{budgetCopy.body}</Text>
+      {/* 1. Now: what this run is and where it stands. */}
+      <Stack space="space.100">
+        <Inline spread="space-between" alignBlock="center">
+          <Heading size="small">{displayGoal(run?.goal || runs[0].goal)}</Heading>
+          <Button appearance="subtle" isDisabled={loading} onClick={refresh}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </Button>
         </Inline>
-      ) : null}
-      {hasChaosActivity(detail?.chaos) ? <Text>{chaosSummary(detail.chaos)}</Text> : null}
-      {hasEffectMetrics(detail?.effectMetrics) ? <Text>{effectMetricsSummary(detail.effectMetrics)}</Text> : null}
-      {routingCopy ? <Text>{routingCopy}</Text> : null}
-      <Button onClick={refresh}>Refresh</Button>
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          <StatusLozenge status={runStatus} why={runWhy(run)} />
+          {budgetCopy ? <Lozenge appearance={budgetCopy.appearance}>{budgetCopy.label}</Lozenge> : null}
+        </Inline>
+        {budgetCopy ? <Text>{budgetCopy.body}</Text> : null}
+        {hasEffectMetrics(detail?.effectMetrics) ? <Text>{effectMetricsSummary(detail.effectMetrics)}</Text> : null}
+        {hasChaosActivity(detail?.chaos) ? <Text>{chaosSummary(detail.chaos)}</Text> : null}
+        {routingCopy ? <Text>{routingCopy}</Text> : null}
+      </Stack>
+
+      {/* 2. Anything that needs a person, above the tabs. */}
       {error ? (
-        <SectionMessage appearance="warning" title="The panel could not refresh">
+        <SectionMessage appearance="warning" title="Something did not work">
           <Text>{error}</Text>
         </SectionMessage>
       ) : null}
+      {blockedCopy ? (
+        <SectionMessage appearance="error" title={blockedCopy.title}>
+          <Text>{blockedCopy.body}</Text>
+        </SectionMessage>
+      ) : null}
+      {reviewCopy?.gate ? (
+        <SectionMessage appearance="warning" title={reviewCopy.gate.title}>
+          <Text>{reviewCopy.gate.body}</Text>
+        </SectionMessage>
+      ) : null}
+      {reviewCopy?.lead ? (
+        <SectionMessage appearance="warning" title={reviewCopy.lead.title}>
+          <Text>{reviewCopy.lead.body}</Text>
+        </SectionMessage>
+      ) : null}
+
+      {/* 3. Detail and history. */}
       <Tabs id="conductor-run">
         <TabList>
           <Tab>Run</Tab>
-          <Tab>Recall</Tab>
+          <Tab>Timeline</Tab>
+          <Tab>Memory</Tab>
           <Tab>Lessons</Tab>
         </TabList>
         <TabPanel>
-          <Stack space="space.200">
-            <BlastRadius blast={detail?.blast} />
-            {detail?.planCard ? (
-              <SectionMessage appearance="information" title="Plan card">
-                <Text>{detail.planCard}</Text>
-              </SectionMessage>
-            ) : null}
-            {blockedCopy ? (
-              <SectionMessage appearance="error" title={blockedCopy.title}>
-                <Text>{blockedCopy.body}</Text>
-              </SectionMessage>
-            ) : null}
-            {reviewCopy?.gate ? (
-              <SectionMessage appearance="warning" title={reviewCopy.gate.title}>
-                <Text>{reviewCopy.gate.body}</Text>
-              </SectionMessage>
-            ) : null}
-            {reviewCopy?.lead ? (
-              <SectionMessage appearance="warning" title={reviewCopy.lead.title}>
-                <Text>{reviewCopy.lead.body}</Text>
-              </SectionMessage>
-            ) : null}
-            <Inline space="space.400" alignBlock="start">
-              {detail ? <DependencyGraph steps={detail.steps} /> : null}
-              <FlightRecorder
-                timeline={detail?.timeline || []}
-                cursor={cursor}
-                onScrub={setCursor}
-              />
-            </Inline>
-            {detail ? <StepTable run={detail} onRetry={retry} retrying={retrying} /> : <Spinner />}
-            {(detail?.steps || []).some((step) => subAgentLines(step).length > 0) ? (
-              <Stack space="space.100">
-                <Heading size="xsmall">Sub-agents</Heading>
-                {(detail.steps || []).filter((step) => subAgentLines(step).length > 0).map((step) => (
+          <Stack space="space.300">
+            {previewFirst ? <BlastRadius blast={detail?.blast} /> : null}
+            {detail ? <PlanView steps={detail.steps} planCard={detail.planCard} /> : null}
+            <Section title="Steps">
+              {detail ? <StepTable run={detail} onRetry={retry} retrying={retrying} /> : <Spinner />}
+            </Section>
+            {panelSteps.some((step) => subAgentLines(step).length > 0) ? (
+              <Section
+                title="Step briefs"
+                intro="What each step was asked to do, which Jira tools it may use, and its limits."
+              >
+                {panelSteps.filter((step) => subAgentLines(step).length > 0).map((step) => (
                   <Stack key={step.stepId || step.idx} space="space.050">
                     {subAgentLines(step).map((line, index) => (
                       <Text key={`${step.stepId || step.idx}-${index}`}>{line}</Text>
                     ))}
                   </Stack>
                 ))}
-              </Stack>
+              </Section>
             ) : null}
-            <Heading size="xsmall">Replay and fork</Heading>
-            <Text>
-              Replay diffs this run against today&apos;s Jira, using lessons that were valid when the run was created. Fork follows dependsOn and does not rewrite the prefix.
-            </Text>
-            <Button appearance="primary" isDisabled={replaying} onClick={onReplay}>
-              {replaying ? 'Replaying' : 'Replay dry-run'}
-            </Button>
-            {replay?.summary ? (
-              <SectionMessage appearance="information" title="Dry-run diff">
-                <Text>{replay.summary}</Text>
-              </SectionMessage>
-            ) : null}
-            {(replay?.lessons?.newer || []).length > 0 ? (
-              <Text>
-                {`Newer lessons that would change the plan: ${replay.lessons.newer.map((lesson) => lesson.lessonId).join(', ')}`}
-              </Text>
-            ) : null}
-            <Inline space="space.100" alignBlock="end">
-              <Textfield
-                placeholder="Step index"
-                value={forkIdx}
-                onChange={(value) => setForkIdx(readControlValue(value))}
-              />
-              <Textfield
-                placeholder="New input for step N (optional)"
-                value={forkInput}
-                onChange={(value) => setForkInput(readControlValue(value))}
-              />
-              <Button appearance="warning" isDisabled={forking} onClick={onFork}>
-                {forking ? 'Forking' : 'Fork'}
-              </Button>
-            </Inline>
-            <Button onClick={onExport}>Export OTLP JSON</Button>
-            {trace ? <CodeBlock language="json" text={trace} shouldWrapLongLines /> : null}
-            <Heading size="xsmall">Effects</Heading>
-            {(detail?.effects || []).length === 0 ? <Text>No effects yet.</Text> : (
-              <Stack space="space.050">
-                {detail.effects.map((effect) => (
-                  <Inline key={effect.requestKey} space="space.100" alignBlock="center">
-                    <Text>{effect.kind}</Text>
-                    <StatusLozenge status={effect.status} />
-                  </Inline>
-                ))}
-              </Stack>
-            )}
-            <Heading size="xsmall">Memory</Heading>
-            {(detail?.memories || []).length === 0 ? <Text>No memories for this run.</Text> : (
-              <Stack space="space.050">
-                {detail.memories.map((memory) => (
-                  <Text key={memory.memId}>
-                    {`${memory.memType}: ${memory.text}`}
-                  </Text>
-                ))}
-              </Stack>
-            )}
+            {previewFirst ? null : <BlastRadius blast={detail?.blast} />}
+            <JiraChanges effects={detail?.effects} steps={panelSteps} />
           </Stack>
         </TabPanel>
         <TabPanel>
-          <RecallView
+          <Stack space="space.300">
+            <FlightRecorder
+              timeline={detail?.timeline || []}
+              cursor={cursor}
+              onScrub={setCursor}
+            />
+            <Section
+              title="Replay (dry run)"
+              intro="Checks this run against Jira as it is today, using the lessons that applied when the run started. Replay writes nothing."
+            >
+              <Inline space="space.100">
+                <Button appearance="primary" isDisabled={replaying} onClick={onReplay}>
+                  {replaying ? 'Replaying…' : 'Replay'}
+                </Button>
+              </Inline>
+              {replay ? (
+                <SectionMessage appearance="information" title="Replay result">
+                  <Text>{replaySummaryCopy(replay)}</Text>
+                  {(replay.lessons?.newer || []).length > 0 ? (
+                    <Text>
+                      {`Newer lessons that would change the plan: ${replay.lessons.newer.map((lesson) => lesson.lessonId).join(', ')}`}
+                    </Text>
+                  ) : null}
+                </SectionMessage>
+              ) : null}
+            </Section>
+            <Section
+              title="Fork from a step"
+              intro="Starts a new run from one step. Every step that depends on it runs again, and so does the step itself if you give it new input. The other steps keep their results. This run stays as it is."
+            >
+              <Inline space="space.100" alignBlock="end" shouldWrap>
+                <Textfield
+                  placeholder="Step number"
+                  value={forkIdx}
+                  onChange={(value) => setForkIdx(readControlValue(value))}
+                />
+                <Textfield
+                  placeholder="New input for that step (optional)"
+                  value={forkInput}
+                  onChange={(value) => setForkInput(readControlValue(value))}
+                />
+                <Button appearance="warning" isDisabled={forking} onClick={onFork}>
+                  {forking ? 'Forking…' : 'Fork'}
+                </Button>
+              </Inline>
+            </Section>
+            <Section
+              title="Export"
+              intro="Shows this run as an OpenTelemetry trace (JSON) that you can copy into a tracing tool."
+            >
+              <Inline space="space.100">
+                <Button onClick={onExport}>Show trace</Button>
+              </Inline>
+              {trace ? <CodeBlock language="json" text={trace} shouldWrapLongLines /> : null}
+            </Section>
+          </Stack>
+        </TabPanel>
+        <TabPanel>
+          <MemoryView
             applied={detail?.appliedMemories || []}
             planCard={detail?.planCard || ''}
-            usedMemory={detail?.usedMemory || []}
-            usedLessons={detail?.usedLessons || []}
+            memories={detail?.memories || []}
           />
         </TabPanel>
         <TabPanel>

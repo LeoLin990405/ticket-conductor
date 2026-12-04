@@ -1350,51 +1350,138 @@ export function isRollbackResidue(issue) {
 }
 
 /**
+ * Plain words for the blast-radius table. The card keeps its machine
+ * fields (`kind`, `template`, `certainty`) because `get-run-status`, undo,
+ * and the drift check read them. Only the panel model below translates
+ * them for a person who knows Jira but not this app. A value that is not
+ * listed is printed as stored, so a new template still shows up.
+ *
+ * @constant {Readonly<Record<string, string>>}
+ */
+const PANEL_CHANGE_LABELS = Object.freeze({
+  createIssue: 'Create issue',
+  comment: 'Add comment',
+  transition: 'Change status',
+  setFields: 'Edit fields',
+});
+
+/** @constant {Readonly<Record<string, string>>} */
+const PANEL_CONTENT_LABELS = Object.freeze({
+  'child-issue': 'One child issue for this step',
+  'approval-child': 'Approval issue: a person moves it to Done to approve',
+  'research-comment': 'Research findings',
+  'draft-spec-comment': 'Draft spec',
+  'check-deps-comment': 'Dependency check',
+  'skill-full-output': 'Checklist result',
+  'plan:lesson-citation': 'Which past lessons changed this plan',
+  'memory:epic-comment': 'Run summary and what was saved to memory',
+  transition: 'Status change',
+  'set-fields': 'Field edit',
+});
+
+/**
+ * @param {Record<string, unknown>} table
+ * @param {unknown} key
+ * @returns {string}
+ */
+function panelLabel(table, key) {
+  const text = typeof key === 'string' ? key : '';
+  return Object.prototype.hasOwnProperty.call(table, text) ? String(table[text]) : text;
+}
+
+/**
+ * Where one planned write lands, without the template id the card's own
+ * `summary` carries in parentheses.
+ *
+ * @param {any} write
+ * @returns {string}
+ */
+function panelWhere(write) {
+  const target = asRecord(write?.target);
+  const summary = typeof write?.summary === 'string' ? write.summary : '';
+  if (write?.kind === 'createIssue') {
+    return summary.replace(/^Create /, '');
+  }
+  if (write?.kind === 'comment' && target.type === 'child-of-step') {
+    return `Child issue of step ${target.stepIdx}`;
+  }
+  if (write?.kind === 'comment' && target.type === 'epic') {
+    return `${target.epicKey} (the Epic)`;
+  }
+  return summary.replace(/\s*\([^)]*\)$/, '');
+}
+
+/**
+ * @param {any} write
+ * @returns {string}
+ */
+function panelWhen(write) {
+  if (write?.alreadyApplied) return 'Already done';
+  if (write?.certainty === 'if-done') return 'Only if the run finishes';
+  return 'Will happen';
+}
+
+/**
+ * @param {number} count
+ * @param {string} one
+ * @param {string} many
+ * @returns {string}
+ */
+function countPhrase(count, one, many) {
+  if (count === 0) return `no ${many}`;
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/**
  * Strings the Run panel can put in UI Kit `Text` and `DynamicTable` cells.
  * This file does not import `@forge/react`. M2 wraps each cell in `<Text>`,
  * the same way `StepTable` in `src/frontend/index.jsx` does. There is no
  * `Table` component.
+ *
+ * The panel is the only caller (`loadRun` in `src/resolvers/panelData.js`).
  *
  * @param {object} card
  * @returns {{title: string, appearance: 'information'|'warning', summary: string, gateNote: string, head: object, rows: object[]}}
  */
 export function panelModel(card) {
   const counts = card?.counts ?? {};
+  const comments = counts.comments ?? 0;
   const ifDone = counts.ifDone
-    ? ` (${counts.ifDone} after the run finishes)`
+    ? ` (${counts.ifDone} only if the run finishes)`
     : '';
   // The lead's wave report is listed under `omitted`, not counted, because
   // the lead has not decided yet. Say so on the summary line. A live run
   // on 2026-12-03 showed "7 comments" and then wrote 8, which looked like
   // the preview had missed a write.
   const waveNote = (card?.omitted || []).some((item) => item?.template === 'wave-report')
-    ? ', plus one wave report on the Epic per wave'
+    ? ' The lead also posts one progress comment on the Epic for each wave.'
     : '';
-  const summary = `${counts.issues ?? 0} child issues, ${counts.comments ?? 0} comments${ifDone}, ${counts.transitions ?? 0} transitions, ${counts.fieldChanges ?? 0} field changes${waveNote}`;
+  const summary = `This run will make ${countPhrase(counts.issues ?? 0, 'new child issue', 'new child issues')}, ${countPhrase(comments, 'comment', 'comments')}${ifDone}, ${countPhrase(counts.transitions ?? 0, 'status change', 'status changes')}, and ${countPhrase(counts.fieldChanges ?? 0, 'field edit', 'field edits')}.${waveNote}`;
   const rows = (card?.writes ?? []).map((write) => ({
     key: write.requestKey,
     cells: [
-      { key: 'kind', content: write.kind },
-      { key: 'target', content: write.summary },
-      { key: 'template', content: write.template },
-      { key: 'certainty', content: write.certainty },
+      { key: 'kind', content: panelLabel(PANEL_CHANGE_LABELS, write.kind) },
+      { key: 'target', content: panelWhere(write) },
+      { key: 'template', content: panelLabel(PANEL_CONTENT_LABELS, write.template) },
+      { key: 'certainty', content: panelWhen(write) },
     ],
   }));
+  const waitFor = Array.isArray(card?.gate?.waitFor) ? card.gate.waitFor : [];
   return {
-    title: 'Blast radius',
+    title: 'Blast radius: what this run changes in Jira',
     appearance: card?.gate?.insert ? 'warning' : 'information',
     summary,
     gateNote: card?.gate?.insert
       ? (card.gate.fits
-        ? `An approval gate will wait for steps ${card.gate.waitFor.join(', ')}.`
-        : 'This plan is already at the step cap, so dispatch stays on the confirmation card.')
+        ? `This plan makes many changes or edits existing issues, so ${waitFor.length === 1 ? 'step' : 'steps'} ${waitFor.join(', ')} ${waitFor.length === 1 ? 'waits' : 'wait'} for a person to approve first.`
+        : 'This plan makes many changes or edits existing issues, but it already has the maximum of 8 steps, so no approval step can be added. Your confirmation of the plan in Rovo is the approval.')
       : '',
     head: {
       cells: [
-        { key: 'kind', content: 'Kind' },
-        { key: 'target', content: 'Target' },
-        { key: 'template', content: 'Template' },
-        { key: 'certainty', content: 'Certainty' },
+        { key: 'kind', content: 'Change' },
+        { key: 'target', content: 'Where' },
+        { key: 'template', content: 'Content' },
+        { key: 'certainty', content: 'When' },
       ],
     },
     rows,
