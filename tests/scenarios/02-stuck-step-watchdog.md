@@ -1,10 +1,10 @@
 # Scenario 02 — Stuck step and Watchdog
 
-Written scenario. It has not been run live. There is no `forge logs` excerpt for it.
+Run live on 2026-12-04 on the development site (run `3a84476a`, see the docs/milestones.md status log). `forge logs` showed `[watchdog] scanned=1 retried=1 failed=0` at 13:30:42 UTC.
 
 Depends on scenario 01's seed and on a dispatched run. Set the development Forge variable `CONDUCTOR_DEMO_STUCK_STEP` to a non-empty value before dispatch. WP4 defines the value format. Do not commit the value. Unset it afterward.
 
-The variable hangs one step once. Other steps still run. This is the video's watchdog shot. The schedule is `fiveMinute`, so the recording cuts across the wait.
+The variable hangs one step once. Other steps still run. This is the video's watchdog shot. The trigger is `fiveMinute`, and the scan runs on the quarter hour, so the recording cuts across the wait.
 
 ## What hangs
 
@@ -47,4 +47,4 @@ After the third-failure branch: the row is `failed`, the run lozenge is `blocked
 
 ## Live timing
 
-A judge watching the real schedule waits for `deadlineAt` (12 minutes) and then up to one `fiveMinute` interval. WP4 may pull `deadlineAt` forward when `CONDUCTOR_DEMO_STUCK_STEP` is set, so the wait is one watchdog interval. This scenario does not require that shortcut. The video shows the before and after panels and does not film the wait. See [docs/VIDEO.md](../../docs/VIDEO.md).
+A judge watching the real schedule waits for `deadlineAt` (12 minutes) and then up to 15 minutes: while a run is active, `src/watchdog/gate.js` lets the `fiveMinute` trigger scan only on the :00, :15, :30 and :45 tick. WP4 may pull `deadlineAt` forward when `CONDUCTOR_DEMO_STUCK_STEP` is set, so the wait is one watchdog interval. This scenario does not require that shortcut. The video shows the before and after panels and does not film the wait. See [docs/VIDEO.md](../../docs/VIDEO.md).

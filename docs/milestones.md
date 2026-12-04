@@ -72,12 +72,12 @@ First live use of the demo site. The LLM stays off (`CONDUCTOR_LLM=off`) so this
 - **2026-12-02** — Done late, on 2026-12-03. Seed the Payments project from demo/seed.json on the demo site. The demo site is now one-atlas-wbha.atlassian.net (see the status log for why). PAY-1 to PAY-6 match seed.json.
 - **2026-12-03** — Done. Live happy path with the LLM off: plan, dispatch, one child per step, one comment per child, one Epic memory comment. Run `95095bdb-7950-480f-9671-1c30f1c554d6` on PAY-1. plan-split also inserted an approval gate, and the lead wrote a wave comment on the Epic. Details are in the status log.
 - **2026-12-04** — Done early, on 2026-12-03. Live dependency waves and the lead stop/spawn path on the demo Epic. Spawn needed one extra live-test issue (PAY-21, demo/seed.md section 4a). Details in the status log.
-- **2026-12-05** — Live stuck step via `CONDUCTOR_DEMO_STUCK_STEP`, one watchdog retry, then turn the flag off.
-- **2026-12-06** — Live approval gate: move the gate's child issue to Done. That transition calls `approveGate`. An Epic comment does not release the gate; `conductor continue` resumes an awaiting-review run.
-- **2026-12-07** — Live lesson: one failed run, accept the lesson, the next plan starts with check-deps. Note the KVS read delta.
-- **2026-12-08** — Live flight recorder: replay adds no writes; fork reruns only the downstream step.
-- **2026-12-09** — Rovo UI pass for conductor-router and the handoff agent. Actions only. Fix prompt or manifest bugs found in that pass.
-- **2026-12-10** — Live blast-radius preview, undo, and the chaos proof, development site only.
+- **2026-12-05** — Done early, on 2026-12-04. Live stuck step via `CONDUCTOR_DEMO_STUCK_STEP`, one watchdog retry, then turn the flag off. Run `3a84476a`, details in the status log.
+- **2026-12-06** — Done early, on 2026-12-04 (run `e6f4381c` on PAY-2, live-test issue PAY-46). Live approval gate: move the gate's child issue to Done. That transition calls `approveGate`. An Epic comment does not release the gate; `conductor continue` resumes an awaiting-review run.
+- **2026-12-07** — Not run live yet. Waiting on an owner choice: with `CONDUCTOR_LLM` off no worker fails on its own, so a failed run needs a deleted child issue or the chaos webtrigger (status log, 2026-12-04). Live lesson: one failed run, accept the lesson, the next plan starts with check-deps. Note the KVS read delta.
+- **2026-12-08** — Done early, on 2026-12-04. Live flight recorder: replay adds no writes; fork reruns only the downstream step. The fork found a bug, fixed in #107.
+- **2026-12-09** — Done early, on 2026-12-04. No prompt or manifest bug. The status reply showed a wrong elapsed time and finish time, fixed in #108. Rovo UI pass for conductor-router and the handoff agent. Actions only. Fix prompt or manifest bugs found in that pass.
+- **2026-12-10** — Partly done on 2026-12-04: the blast-radius card before any child, on every run. Undo has no live trigger and the chaos proof needs the development webtrigger secret, so both wait on the owner. Live blast-radius preview, undo, and the chaos proof, development site only.
 - **2026-12-11** — Fix the live failures. Re-run those cases on the demo site and re-run the simulation job so a fix does not blow the KVS budget.
 - **2026-12-12** — M4 exit. Live end-to-end checklist green on the demo site. LLM still off.
 
@@ -103,6 +103,29 @@ The model is on only for the recording. Turn it off again when the file is expor
 - **2026-12-22** — Deadline 12:00 Pacific. Buffer only.
 
 ## Status log
+
+- **2026-12-05 to 2026-12-10 items, run 2026-12-04** — Stuck step, approval gate and continue, replay and fork, Rovo UI pass, blast card. Development on one-atlas-wbha, `CONDUCTOR_LLM` off throughout.
+  - **Stuck step (12-05).** `CONDUCTOR_DEMO_STUCK_STEP=1` was set on development and deployed as 5.27.0 from main 6d03a02. Run `3a84476a-6e66-486a-9c7f-fa193c18f96b` on PAY-1, children PAY-38 to PAY-45, gate PAY-44 moved to Done at 13:08:50 UTC.
+    - Step 0 (PAY-38, research) stayed `running` on attempt 0 while step 1 finished and the rest waited.
+    - `forge logs`: `[watchdog] skipped=off-tick` at :05, :10, :20 and :25, then at 13:30:42 `scanned=1 retried=1 failed=0`. The panel then showed step 0 on attempt 1 and Done, and the flight recorder a Retry (21m 42s) and a Self-heal marker.
+    - One child and one comment per step, one `[Conductor wave]` and one `[Conductor memory]` on PAY-1, no `[Conductor watchdog]` comment.
+    - The variable was unset and development redeployed as 5.28.0. `forge variables list` shows only `CONDUCTOR_LLM=off`.
+  - **Watchdog timing, docs corrected.** The trigger fires every five minutes, but `src/watchdog/gate.js` scans only on the :00, :15, :30 and :45 tick while a run is active. A stuck step is retried up to 15 minutes after its 12-minute deadline, not "up to one fiveMinute interval". Scenario 02, demo/seed.md and README.md now say so.
+  - **Plan validation, live.** The first `plan-split` on PAY-1 was refused: `StoreValidationError: step 4.dependsOn cannot include its own index`. The agent corrected the indexes and the second call was stored. The plan came from the `refund-shipping` playbook, so it already held the gate and a wave-2 "Check the unknown dependency" step (checking PAY-1, not PAY-21: a playbook keeps step inputs without the lead's `issueKey`).
+  - **Approval gate and continue (12-06).** Live-test issue PAY-46 "Refund ledger rounding needs a decision from finance" was created under PAY-2 (demo/seed.md section 4a). Run `e6f4381c-2c50-4443-9bad-92433b1c9762` on PAY-2: 5 steps plus the gate (blast score 5), children PAY-47 to PAY-52, gate PAY-52 moved to Done.
+    - The research summary named PAY-46, so the lead's `[Conductor wave]` read "Decision: ask. The wave asked for a decision (Research refund reconciliation needs a decision)".
+    - The comment `conductor continue` on PAY-2 at 13:40:59 UTC resumed the run; the `[Conductor memory]` comment followed 9 seconds later.
+  - **Replay and fork (12-08).** On run `3a84476a` from the panel.
+    - Replay dry-run: "1 step(s) would change. 17 effect(s) already applied, skipped. Duplicate writes: 0." PAY-1 children (43), Epic comments (12) and PAY-38 comments (1) were the same before and after.
+    - Fork from step 5 with no input edit copied steps 0 to 5 and reran only step 7: one new child, PAY-53.
+    - Finding, fixed in #107: the fork dropped each step's `wave`, so the forked lead reviewed one wave of eight, saw PAY-21's unknown dependency at the 8-step cap and asked, while the original lead had reviewed wave 2 only and stopped. The forked run is left in `awaiting-review`.
+  - **Rovo UI pass (12-09).** In Rovo chat on PAY-1, `conductor-router` called `get-run-status`, `recall-memory`, `record-decision` (one card, memory `c2748d4e`) and `replay-run`; the replay reply explained the changed step (research would now also find PAY-46). `conductor-handoff` called `get-run-status` for run `e6f4381c` and `recall-memory`. No prompt or manifest change.
+    - Finding, fixed in #108: the status reply gave "Elapsed Time: 28,519 ms" for a 22-minute run and a finish time 18 minutes in the future. With the model off, `elapsedMs` is not written after dispatch, and a done run used the wall clock. The panel badge read "under 1 min of 96 min" for the same reason.
+    - Finding, not fixed: with the model off a finished run stores no memory row (only `decisions` become rows, and no worker writes them without a model), so `recall-memory` returned nothing until a decision was recorded. The panel's Memory section reads "No memories for this run." Owner decision.
+  - **Blast card (12-10, partial).** Every run showed the card before any child existed. On a running run the panel card counts only steps not yet done ("6 child issues" while 8 existed), which reads like a total. Undo has no Rovo action, panel button or webtrigger body, and the chaos proof needs the development webtrigger secret, so neither ran.
+  - **Side effect, reverted.** While switching agents in the Rovo panel, typed text reached Jira keyboard shortcuts: PAY-1 was assigned to the owner and an empty create dialog opened. The dialog was closed without creating, the assignee was set back to none, and a project search for the last 10 minutes showed no unexpected issue.
+  - **Usage** (console, up to 1 hour behind): KVS reads 0.0098 GB of 0.1 GB, writes 0.0017 GB, functions 198.3 GB-s, LLM 0 credits, $0.
+  - **Unchanged.** Production is still 2.3.0, without #101, #107 or #108. Live-test issues PAY-21 and PAY-46 and children PAY-22 to PAY-53 go in the 12-13 cleanup.
 
 - **2026-12-04 item, done 2026-12-03** — Live dependency waves and the lead spawn and stop.
   - **Why an extra issue.** With `CONDUCTOR_LLM` off, `collectSignals` spawns only when a step summary says "unknown dependency" or "linked bug(s)". No worker writes `followUps` or `askHuman` without a model. check-deps writes "N linked issue(s)", which does not match. The seed has neither phrase, so every PAY-1 run so far stopped after wave 1. The owner chose to add one issue. PAY-21 (Task under PAY-1, "Refund capture has an unknown dependency on the settlement batch") was created through REST in the owner's signed-in browser. It is not in seed.json, so the simulations are unchanged.
