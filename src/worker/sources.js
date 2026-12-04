@@ -22,6 +22,7 @@ import { stripPlaybookName } from '../memory/playbook.js';
 import { clip, httpsUrl } from './guard.js';
 import { runningInForge } from './llm.js';
 import { routingFieldsFromJiraIssue } from './routingHint.js';
+import { keepProjectIssues } from './projectScope.js';
 
 /**
  * @param {unknown} value
@@ -550,9 +551,12 @@ function warn(ctx, message) {
  * @returns {Promise<Array<Record<string, any>>>}
  */
 async function loadIssues(ctx, jql, limit) {
+  // The JQL can come from the plan, and the search runs as the app. Keep
+  // only this run's project, whichever path ran it (worker/projectScope).
+  const projectKey = ctx?.run?.projectKey;
   if (await useForgeRetrieval(ctx)) {
     try {
-      return await searchJiraWithForge(jql, limit);
+      return keepProjectIssues(await searchJiraWithForge(jql, limit), projectKey);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       warn(ctx, `WP11 rich Jira search failed, using the worker client: ${message.slice(0, 180)}`);
@@ -561,7 +565,7 @@ async function loadIssues(ctx, jql, limit) {
   if (typeof ctx?.jira?.searchIssues !== 'function') {
     throw new TypeError('research needs ctx.jira.searchIssues');
   }
-  return normalizeIssues(await ctx.jira.searchIssues(jql, { limit }));
+  return keepProjectIssues(normalizeIssues(await ctx.jira.searchIssues(jql, { limit })), projectKey);
 }
 
 /**
