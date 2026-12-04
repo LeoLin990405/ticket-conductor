@@ -154,6 +154,12 @@ export async function forkRun(input, overrides = {}) {
     // Keep the WP10 edges. Downstream steps stay `waiting` until the copied
     // prefix (status `done`) satisfies `dependsOn`.
     dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn : [],
+    // Keep the plan shape. The lead reviews one wave at a time, so a fork
+    // that drops `wave` merges a planned wave 2 into wave 1 and can reach a
+    // different decision on the same outputs. Without `skill`, `startRun`
+    // picks the worker type's default pack, not the one the run used.
+    ...(Number.isInteger(step.wave) && step.wave > 1 ? { wave: step.wave } : {}),
+    ...(typeof step.skill === 'string' && step.skill.trim() ? { skill: step.skill } : {}),
   }));
   const created = await store.createSteps(forked.runId, drafts);
   /** @type {Map<number, string>} */

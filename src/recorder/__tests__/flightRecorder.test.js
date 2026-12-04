@@ -317,6 +317,40 @@ test('fork with a new input re-runs step N and its downstream steps', async () =
   assert.deepEqual(succeeded.map((event) => event.stepIdx), [0]);
 });
 
+test('fork keeps each step wave and skill, so the lead reviews the same waves', async () => {
+  // Live run 3a84476a on 2026-12-04: a playbook plan put "Check the unknown
+  // dependency" in wave 2. The original lead reviewed wave 2 and stopped.
+  // The fork dropped `wave`, saw one wave of eight, and asked instead.
+  const store = createMemoryStore({ now: () => 1_700_000_000_000 });
+  const run = await store.createRun({
+    epicKey: 'PAY-1',
+    projectKey: 'PAY',
+    goal: 'Ship refunds',
+    createdBy: 'acct',
+  });
+  const steps = await store.createSteps(run.runId, [
+    { title: 'Research', workerType: 'research', input: 'r', dependsOn: [] },
+    { title: 'Spec', workerType: 'draft-spec', input: 's', dependsOn: [0], skill: 'draft-spec' },
+    { title: 'Check the unknown dependency', workerType: 'check-deps', input: 'c', dependsOn: [0, 1], wave: 2 },
+  ]);
+  for (const step of steps) {
+    await store.updateStep(step.stepId, { status: 'done', output: { summary: step.title } });
+  }
+  const forked = await forkRun({ runId: run.runId, stepIdx: 1 }, {
+    store,
+    enqueueEffect: async () => ({ requestKey: 'wave', created: true }),
+    enqueueStep: async () => ({ jobId: 'job' }),
+    now: () => 1_700_000_000_000,
+  });
+  assert.deepEqual(forked.rerun, [2]);
+  const copy = await store.listSteps(forked.runId);
+  const byIdx = new Map(copy.map((step) => [step.idx, step]));
+  assert.equal(byIdx.get(0).wave, 1);
+  assert.equal(byIdx.get(1).wave, 1);
+  assert.equal(byIdx.get(1).skill, 'draft-spec');
+  assert.equal(byIdx.get(2).wave, 2);
+});
+
 test('dependsOn limits the fork to the downstream DAG, not every later step', async () => {
   const store = createMemoryStore({ now: () => 1_700_000_000_000 });
   const run = await store.createRun({
