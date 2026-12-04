@@ -253,7 +253,7 @@ function MemoryView({ applied, planCard, memories }) {
         title="Saved by this run"
         intro="Decisions and facts this run or this Epic left for the next plan."
       >
-        {saved.length === 0 ? <Text>Nothing saved yet. A finished run saves a summary here.</Text> : (
+        {saved.length === 0 ? <Text>Nothing saved yet. With the AI model on, a finished run saves its decisions here. With it off, ask Ticket Conductor to remember a decision for this project.</Text> : (
           <Stack space="space.050">
             {saved.map((memory) => <Text key={memory.memId}>{memoryLine(memory)}</Text>)}
           </Stack>

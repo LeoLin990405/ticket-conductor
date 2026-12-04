@@ -55,6 +55,10 @@ Epic 文本、Jira 搜索和固定的检查清单。
    一张名为 "Approve blast radius" 的审批子工单上。把这张工单移到 Done，run 才会继续。
 6. 大约一分钟内，每个 step 都会有一张带一条评论的子工单。Epic 上会出现一份 `[Conductor wave]` 报告
    和一条 `[Conductor memory]` 评论。
+7. 想看记忆如何影响之后的计划：让 Ticket Conductor 记住一条决定（"Remember this decision for
+   project PAY: a refund is idempotent on the payment id"），确认 **Record decision** 卡片，再问
+   这个项目对 refund 记住了什么。模型关闭时，run 结束后不会自己存决定：能延续到下一次的只有
+   `record-decision` 存下的内容，以及这次 run 的可复用计划（playbook）。
 
 已知限制：undo 没有按钮；[`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md)
 里的五个对抗性对话脚本还没有在 live 环境跑过；app 只把数据存在 Forge 托管存储里
@@ -198,7 +202,7 @@ forge tunnel                                                                    
 | Effects | `effect-applier` 先认领行，再应用，再存结果；`applied` 与 `failed` 的行不会再发往 Jira |
 | Watchdog | attempt < 3 时以新的 12 分钟 deadline 重新入队；到 attempt 3 时 step 变 `failed`、run 变 `blocked`，并入队一条 Epic 评论 |
 | Waves | 第 1 个 wave 结束后，lead 可以再开一个 wave、停止，或停在 `awaiting-review`；上限是 3 个 wave、8 个 step |
-| Memory | `summarize` step 产出一条 `[Conductor memory]` Epic 评论和若干 `memory` 行，供下一次计划召回 |
+| Memory | `summarize` step 产出一条 `[Conductor memory]` Epic 评论。模型开启时还会把本次 run 的决定存成 `memory` 行，供下一次计划召回；模型关闭时，`memory` 行只来自 `record-decision` |
 
 effect 与 step 的状态取值、实体属性、补偿类 kind 都在
 [`docs/reference.md`](docs/reference.md) 里有列表说明（英文）。
