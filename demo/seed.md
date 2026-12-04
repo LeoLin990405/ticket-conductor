@@ -88,6 +88,8 @@ With `CONDUCTOR_LLM` off, the lead spawns a second wave only when a step summary
 
 PAY-46 was added on 2026-12-04 for the lead's ask path: a summary with "needs a decision" pauses the run in `awaiting-review` until someone comments `conductor continue`. It sits under the Reconcile Epic so runs on PAY-1 do not pause.
 
+Runs on 2026-12-04 also left children PAY-38 to PAY-57 (see the docs/milestones.md status log); they go in the same cleanup.
+
 Neither is in [seed.json](seed.json) on purpose: the simulation and e2e fakes read that file, and the extra issues would make every simulated run spawn or pause. Delete PAY-21 and PAY-46 in the 12-13 cleanup, or keep them only if the video needs the spawn or ask shot with the model off.
 
 ## 5. Stuck-step recording
