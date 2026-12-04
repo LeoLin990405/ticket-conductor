@@ -270,7 +270,7 @@ npm run lint                # forge lint；需要 FORGE_EMAIL 与 FORGE_API_TOKE
 路线图来自 [`docs/milestones.md`](docs/milestones.md) 与 [`docs/novelty.md`](docs/novelty.md)：
 
 - [x] 用真实 Router 跑完 [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) 里的五个对抗用例（2026-12-04）
-- [ ] 让一个外部客户端连上 `rovo:mcp` 并确认 `tools/list`
+- [x] 让一个外部客户端连上 `rovo:mcp` 并确认 `tools/list`（2026-12-04）
 - [ ] 在 demo 站点完成 live 端到端验证（M4）。happy path 已于 2026-12-03 通过
 - [x] `approval` DAG 节点与按风险触发的 gate（novelty #5），模拟测试已覆盖
 - [x] transition 会记下 `result.before`，undo 才能把状态改回去

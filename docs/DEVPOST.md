@@ -2,7 +2,7 @@
 
 Draft for Codegeist 2026. Deadline 22 December 2026, 12:00 PT. Paste each section below into the matching Devpost field. Leave this preamble and the notes at the end out of the form.
 
-Category to select: Apps for Software Teams. Bonus to select: Best Agents. Marketplace and Teamwork Graph stay unchecked. `conductor-mcp` is declared in the manifest. No MCP client has been connected, so this draft does not claim that bonus.
+Category to select: Apps for Software Teams. Bonus to select: Best Agents and Best app with Atlassian MCP. A submission can win one bonus, and the rules allow selecting several. Marketplace and Teamwork Graph stay unchecked. `conductor-mcp` was checked with an external MCP client on 2026-12-04 (below).
 
 The feature list is frozen in [docs/freeze.md](freeze.md). The seven behaviours are the list in [docs/novelty.md](novelty.md). Each one below was verified in the simulation harness. Most also ran live on a development site on 2026-12-03 and 2026-12-04 with `CONDUCTOR_LLM` off: plan, dispatch, approval gates, the lead's wave review and `conductor continue`, a stuck step healed by the watchdog, a lesson that changed the next plan, replay and fork, the blast card, and the five adversarial chat scripts. Undo and the chaos proof have not run live yet.
 
@@ -152,6 +152,13 @@ Ticket Conductor is two `rovo:agent` modules backed by seven `rovo:action` modul
 - `conductor-handoff` is a second agent that hands a goal to Conductor through the first four actions and reads the run back. It shows the actions working as tools that other agents can call, not only as one agent's private functions.
 - The `conductor-playbook` skill and the action allowlist keep both agents inside the same rules. Ticket text is fenced as data, and the injection scenarios assert that a ticket cannot add a Jira write.
 
+## Bonus prize: Best app with Atlassian MCP
+
+The same four tools are a `rovo:mcp` module, `conductor-mcp`: `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory`. An agent outside Atlassian can plan an Epic, start the run after its user agrees, and read it back, with the same idempotent writes and the same blast-radius card.
+
+- Checked on 2026-12-04 on a development site: after a site admin turned on the app's tools for MCP-compatible apps, a client built on the official MCP SDK completed OAuth against the Atlassian MCP server, listed the four tools (named with the environment, such as `get-run-status_development`), and called `get-run-status` without an error.
+- [agent-skills/ticket-conductor/SKILL.md](../agent-skills/ticket-conductor/SKILL.md) is the open-source skill file a user can add to a third-party agent. It carries the same rules as the Rovo prompt: show the plan, wait for a yes before `dispatch-run`, send the steps as one JSON string, and never invent a product the Epic does not name.
+
 ## Notes for the submitter
 
 Do not paste this section into Devpost.
@@ -160,6 +167,6 @@ Do not paste this section into Devpost.
 - Do not add a YouTube URL. Record from [docs/VIDEO.md](VIDEO.md) in the December window.
 - The adversarial tries ran live on 2026-12-04. [tests/scenarios/06-adversarial-tries.md](../tests/scenarios/06-adversarial-tries.md) summarises each reply. No transcript is stored, so do not quote one.
 - Upload the video to YouTube as Public. The rules ask for a publicly visible video.
-- `conductor-mcp` stays unclaimed until an MCP client lists its tools. [agent-skills/ticket-conductor/SKILL.md](../agent-skills/ticket-conductor/SKILL.md) is the open-source skill file to link if that check passes.
+- For the MCP bonus, link [agent-skills/ticket-conductor/SKILL.md](../agent-skills/ticket-conductor/SKILL.md). Tell judges the site admin must turn on the app's tools in Atlassian Administration (Connected apps, the app, Tools) before an MCP client can see them.
 - `CONDUCTOR_LLM` stays off. Do not deploy from this doc change. No manifest, scope, queue, entity, or storage edit belongs in this draft.
 - Do not describe `routingHintFromIssues` as a Teamwork Graph read. The graph client is still out. A playbook is a memory fact that already lands when a named run is done, not a Confluence page still to be built.

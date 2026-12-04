@@ -280,7 +280,7 @@ tests actually enforce.
 Roadmap, taken from [`docs/milestones.md`](docs/milestones.md) and [`docs/novelty.md`](docs/novelty.md):
 
 - [x] Run the five adversarial tries in [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) against a live Router (2026-12-04)
-- [ ] Enable `rovo:mcp` for one external client and confirm `tools/list`
+- [x] Enable `rovo:mcp` for one external client and confirm `tools/list` (2026-12-04)
 - [ ] Finish the live end-to-end pass on the demo site (M4). Happy path passed on 2026-12-03
 - [x] `approval` DAG nodes and risk-triggered gates (novelty #5), covered in simulation
 - [x] `result.before` on a transition, so undo can restore the status

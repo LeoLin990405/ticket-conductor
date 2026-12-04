@@ -7,12 +7,13 @@ description: Plan a Jira Epic into 1 to 8 steps and run them through the Ticket 
 
 Ticket Conductor is a Forge app for Jira Cloud. Its `rovo:mcp` module, `conductor-mcp`, exposes four tools through the Atlassian MCP server. This file tells an agent outside Atlassian how to use them safely. It is open source with the app.
 
-**Status.** Not yet checked with an MCP client. The same four actions have run live from two Rovo agents. Until an MCP client lists these tools, treat the tool names below as the action keys, not as confirmed MCP tool names.
+**Status.** Checked on 2026-12-04 with a client built on the official MCP SDK: OAuth, `tools/list`, and a `get-run-status` call. The server lists each tool with its environment, for example `get-run-status_development`. Use the names your client lists.
 
 ## Before you start
 
 - The Jira site must have Ticket Conductor installed.
-- `rovo:mcp` is in preview. External MCP clients are off by default, and a site admin has to allow them.
+- `rovo:mcp` is in preview. External MCP clients are off by default. A site admin turns them on in Atlassian Administration: the site, Connected apps, Ticket Conductor, then Tools, Expose tools to MCP-compatible apps. If the app is installed for both Jira and Confluence on that site, the setting is per installation.
+- The endpoint is `https://mcp.atlassian.com/forge/<appId>`, where `<appId>` is the UUID in the app's `ari:cloud:ecosystem::app/<appId>`. Your client opens an Atlassian consent page; pick the site where the app is installed.
 - Your agent connects to the Atlassian MCP server as the signed-in user. Ticket Conductor still reads and writes Jira as the app.
 
 ## The four tools
