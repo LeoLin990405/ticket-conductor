@@ -31,7 +31,7 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
 - **One child issue per step.** Each plan step becomes a Jira child issue plus a `step` record in the Custom Entity Store.
 - **Workers are consumers, not agents.** `step-worker` runs on `step-queue` with `timeoutSeconds: 900`; `workerType` picks a handler inside that consumer.
 - **Idempotent Jira writes.** Every create, comment, and transition is an `effect` keyed by `sha256(runId|stepId|kind|discriminator)`; the attempt number is not in the key.
-- **Watchdog.** A `scheduledTrigger` every five minutes requeues a step that missed its deadline or sat queued more than ten minutes, up to three attempts.
+- **Watchdog.** A `scheduledTrigger` fires every five minutes and, while a run is active, scans on the quarter hour. It requeues a step that missed its deadline or sat queued more than ten minutes, up to three attempts.
 - **Flight recorder.** An append-only `event` entity per run backs dry-run replay against today's Jira and fork-from-step-N.
 - **Memory that reaches the next plan.** A finished run writes one `[Conductor memory]` comment; recalled memories are injected inside a 1,536-byte budget.
 - **Blast-radius preview.** `previewBlastRadius` lists the Jira writes a plan will make, before anything is dispatched.

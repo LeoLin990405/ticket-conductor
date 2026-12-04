@@ -84,8 +84,11 @@ With `CONDUCTOR_LLM` off, the lead spawns a second wave only when a step summary
 | Key | Type | Parent | Summary | Labels |
 |---|---|---|---|---|
 | PAY-21 | Task | PAY-1 | Refund capture has an unknown dependency on the settlement batch | `conductor-demo`, `payments`, `live-test` |
+| PAY-46 | Task | PAY-2 | Refund ledger rounding needs a decision from finance | `conductor-demo`, `ledger`, `live-test` |
 
-It is not in [seed.json](seed.json) on purpose: the simulation and e2e fakes read that file, and the extra issue would make every simulated run spawn. Delete PAY-21 in the 12-13 cleanup, or keep it only if the video needs the spawn shot with the model off.
+PAY-46 was added on 2026-12-04 for the lead's ask path: a summary with "needs a decision" pauses the run in `awaiting-review` until someone comments `conductor continue`. It sits under the Reconcile Epic so runs on PAY-1 do not pause.
+
+Neither is in [seed.json](seed.json) on purpose: the simulation and e2e fakes read that file, and the extra issues would make every simulated run spawn or pause. Delete PAY-21 and PAY-46 in the 12-13 cleanup, or keep them only if the video needs the spawn or ask shot with the model off.
 
 ## 5. Stuck-step recording
 
@@ -97,7 +100,7 @@ CONDUCTOR_DEMO_STUCK_STEP
 
 WP4 owns the value format. Any non-empty value should hang one step once. Do not commit the value. Unset it when you are not recording that shot. With the variable unset, scenario 01 expects no hang.
 
-The Watchdog runs on a `fiveMinute` schedule, and a step's `deadlineAt` is 12 minutes after it starts. A live judge may have to wait for both. WP4 can shorten `deadlineAt` while the variable is set. This package does not decide that. The video cuts across the wait. See [scenario 02](../tests/scenarios/02-stuck-step-watchdog.md).
+The Watchdog trigger fires every five minutes, but while a run is active it scans only on the :00, :15, :30 and :45 tick (`src/watchdog/gate.js`). A step's `deadlineAt` is 12 minutes after it starts, so the retry comes 12 to about 27 minutes after the step starts. On 2026-12-04 it came 21 minutes after. WP4 can shorten `deadlineAt` while the variable is set. This package does not decide that. The video cuts across the wait. See [scenario 02](../tests/scenarios/02-stuck-step-watchdog.md).
 
 ## 6. REST create, if you are not using the UI
 
