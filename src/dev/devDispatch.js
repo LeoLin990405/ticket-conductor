@@ -11,9 +11,12 @@
  * arms one chaos fault and returns. It does not plan or dispatch. The secret
  * is not enough: the simulation or development fault flag must also be set,
  * and production or staging (`CONDUCTOR_APP_ENV`) is refused.
+ * Body: {"undoRun": {"runId": "...", "dryRun": false}} plans the compensating
+ * undo for that run and, with dryRun false, queues it. Only when
+ * `CONDUCTOR_APP_ENV` is `development`. dryRun defaults to true.
  */
 import { planSplit } from '../actions/index.js';
-import { injectFault } from '../chaos/faults.js';
+import { APP_ENV, injectFault } from '../chaos/faults.js';
 import { startRun } from '../run/stateMachine.js';
 import { getRun, listSteps } from '../store/index.js';
 
@@ -63,6 +66,46 @@ export async function devDispatchWebtrigger(request) {
     if (body.listLessons && typeof body.listLessons === 'object') {
       const { listLessons } = await import('../memory/lessons.js');
       return reply(200, { lessons: await listLessons(body.listLessons) });
+    }
+    // Compensating undo, run off camera (docs/VIDEO.md). There is no Rovo
+    // action or panel button for it. It closes this run's child issues and
+    // removes its comments, so it needs `CONDUCTOR_APP_ENV=development` set
+    // explicitly, not only "not production". `dryRun` defaults to true: the
+    // reply lists what would be undone and nothing is queued until the
+    // caller sends `"dryRun": false`. A second real call queues nothing new
+    // (the undo request keys are the same, see `enqueueCompensations`).
+    if (body.undoRun && typeof body.undoRun === 'object' && !Array.isArray(body.undoRun)) {
+      if (process.env[APP_ENV] !== 'development') {
+        return reply(200, { ok: false, reason: 'disabled' });
+      }
+      const undoRunId = String(body.undoRun.runId ?? '');
+      const { getStore } = await import('../store/index.js');
+      const store = getStore();
+      if (!undoRunId || !(await store.getRun(undoRunId))) {
+        return reply(404, { ok: false, error: 'run not found' });
+      }
+      const { planCompensations } = await import('../blast/preview.js');
+      const plan = planCompensations(await store.listEffectsByRun(undoRunId));
+      const summary = {
+        runId: undoRunId,
+        compensations: plan.compensations.map((item) => ({ kind: item.kind, discriminator: item.discriminator })),
+        cannotUndo: plan.cannotUndo,
+        irreversible: plan.irreversible,
+        skipped: plan.skipped.length,
+      };
+      if (body.undoRun.dryRun !== false) {
+        return reply(200, { ok: true, dryRun: true, ...summary });
+      }
+      const { enqueueCompensations } = await import('../effects/index.js');
+      const queued = await enqueueCompensations(plan);
+      console.log(`[dev-dispatch] undo ${undoRunId}: ${queued.length} compensation(s)`);
+      return reply(200, {
+        ok: true,
+        dryRun: false,
+        ...summary,
+        queued: queued.length,
+        created: queued.filter((item) => item.created).length,
+      });
     }
     if (typeof body.replayRun === 'string') {
       const { replayRun } = await import('../recorder/replay.js');
