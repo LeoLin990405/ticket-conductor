@@ -61,3 +61,12 @@ test('displayGoal hides the playbook line with the same marker the memory module
   assert.equal(displayGoal('No marker here.'), 'No marker here.');
   assert.equal(displayGoal(undefined), '');
 });
+
+test('an access rule without must or should still makes the three-line spec', () => {
+  // TMG-1 on the demo site, 2026-12-04: draft-spec kept three lines and the
+  // permission rule, which says "can only", was the one it dropped.
+  const epic = "Finance needs a CSV export of each month's invoices. The export must include invoice id, customer, amount, currency and status. It must finish within 30 seconds for 10,000 invoices. A user can only export invoices from accounts they can see. The file name must include the month.";
+  const top3 = goalRequirements(epic).slice(0, 3);
+  assert.ok(top3.includes('A user can only export invoices from accounts they can see.'), top3.join(' | '));
+  assert.ok(goalRequirements('Only admins can delete a ledger line.').includes('Only admins can delete a ledger line.'));
+});

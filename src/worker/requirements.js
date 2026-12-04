@@ -27,7 +27,10 @@ const MAX_SENTENCE = 240;
  *
  * @constant {RegExp}
  */
-const STRONG_RULE_WORDS = /\b(must|should|shall|cannot|can't|never|needs? to|required|requires?|idempotent|exceed|exceeds|at most|at least|within \d|no more than|less than|ensure)\b/i;
+// Access rules count as strong: "A user can only export invoices from
+// accounts they can see" has no must/should, but dropping it from a spec
+// drops a permission check (seen live on TMG-1, 2026-12-04).
+const STRONG_RULE_WORDS = /\b(must|should|shall|cannot|can't|never|needs? to|required|requires?|idempotent|exceed|exceeds|at most|at least|within \d|no more than|less than|ensure|can only|may only|only (?:\w+ ){1,3}(?:can|may)|not allowed|unauthori[sz]ed|permissions?)\b/i;
 
 /**
  * Words that say what must happen. Only these keep a first-person sentence:
