@@ -4,7 +4,7 @@ Draft for Codegeist 2026. Deadline 22 December 2026, 12:00 PT. Paste each sectio
 
 Category to select: Apps for Software Teams. Bonus to select: Best Agents. Marketplace and Teamwork Graph stay unchecked. `conductor-mcp` is declared in the manifest. No MCP client has been connected, so this draft does not claim that bonus.
 
-The feature list is frozen in [docs/freeze.md](freeze.md). The seven behaviours are the list in [docs/novelty.md](novelty.md). Each one below was verified in the simulation harness. The happy path also ran live on a development site on 2026-12-03, twice, with `CONDUCTOR_LLM` off: plan, dispatch, an approval gate, one child and one comment per step, and the Epic memory comment. The other flows have not run live yet.
+The feature list is frozen in [docs/freeze.md](freeze.md). The seven behaviours are the list in [docs/novelty.md](novelty.md). Each one below was verified in the simulation harness. Most also ran live on a development site on 2026-12-03 and 2026-12-04 with `CONDUCTOR_LLM` off: plan, dispatch, approval gates, the lead's wave review and `conductor continue`, a stuck step healed by the watchdog, a lesson that changed the next plan, replay and fork, the blast card, and the five adversarial chat scripts. Undo and the chaos proof have not run live yet.
 
 App id: `ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd`
 
@@ -40,9 +40,9 @@ Mention `conductor-router` on an Epic. It may call seven actions: `plan-split`, 
 
 7. `replayRun` is a dry run. The recorder scenario finishes a two-step run, replays it, and asserts duplicate writes of 0 and no new Jira writes. Every applied effect is skipped. `forkRun` keeps the finished prefix and reruns the downstream step. That scenario asserts one new child issue for the rerun step, and the original step keeps its child.
 
-8. Undo has no Rovo action and no panel button. `planCompensations` describes the compensating effects. `enqueueCompensations` pushes them onto the same effect queue. A created child is transitioned to Done and labelled. The issue is not deleted. A comment this run added is removed. A status this run changed is restored only while the issue is still at the expected status. The blast-undo scenario finishes a three-step plan, undoes it, and checks the board against the seed. A redelivered undo effect adds no Jira call and no KVS write.
+8. Undo has no Rovo action and no panel button. `planCompensations` describes the compensating effects. `enqueueCompensations` pushes them onto the same effect queue. A created child is transitioned to Done and labelled. The issue is not deleted. A comment this run added is removed. A status this run changed is restored only while the issue is still at the expected status. The blast-undo scenario finishes a three-step plan, undoes it, and checks the board against the seed. A redelivered undo effect adds no Jira call and no KVS write. A judge install cannot start undo: it runs only from the development webtrigger, which needs the owner's secret and the development environment flag.
 
-9. Chaos mode is `injectFault`. `isFaultInjectionEnabled` opens only for the simulation flags, or for a development app with the development flag. Production and staging stay closed. The armed faults are a killed worker, a duplicate delivery of the same request key, and a Jira 429. `dev-dispatch` accepts that body and does not plan or dispatch. The chaos-proof scenario arms all three on one research step. After the run drains, the counters are 3 injected, 3 healed, and 0 duplicate writes, with one child and one comment. `chaosSummary` is that line. The watchdog retries the killed step. The effect queue retries the 429. The duplicate delivery does not create a second issue.
+9. Chaos mode is `injectFault`. `isFaultInjectionEnabled` opens only for the simulation flags, or for a development app with the development flag. Production and staging stay closed. The armed faults are a killed worker, a duplicate delivery of the same request key, and a Jira 429. `dev-dispatch` accepts that body and does not plan or dispatch. The chaos-proof scenario arms all three on one research step. After the run drains, the counters are 3 injected, 3 healed, and 0 duplicate writes, with one child and one comment. `chaosSummary` is that line. The watchdog retries the killed step. The effect queue retries the 429. The duplicate delivery does not create a second issue. A judge install cannot arm a fault.
 
 10. The issue panel `run-panel` reads through `loadRun` in [src/resolvers/panelData.js](../src/resolvers/panelData.js). `loadRun` attaches the same schedule `scheduleFor` computes. [src/frontend/status.js](../src/frontend/status.js) turns that into panel copy: `emptyRunCopy`, `blockedRunCopy`, `awaitingReviewCopy`, and `budgetBadgeCopy`. The badge shows steps, model calls, elapsed time against the wall clock, and the ETA along the critical path. The chaos line appears once a counter has moved. While the run is running or awaiting review, `nextPollDelayMs` starts at 2 seconds and doubles to 30 seconds while the visible snapshot is unchanged. A done, blocked, or failed run, a plan still in planning, and an Epic with no run stop that timer. `layoutDependencyGraph` keeps row order as depth, then index. Status lozenges share six colours in pairs, and the label is the status name. The run, step, and graph lozenges show `runWhy` or `stepWhy` on hover, clipped to 180 characters. Those strings are covered by the panel unit tests. They have not been checked in a live Jira session.
 
@@ -74,11 +74,21 @@ The blast card, the critical path, and the ETA are computed from steps the calle
 
 Fault injection had to be impossible to leave on by copying a variable into production. The schedule is process memory, not a run attribute. `isFaultInjectionEnabled` reads the environment. Production and staging do not open the gate.
 
-The five chat scripts in [tests/scenarios/06-adversarial-tries.md](../tests/scenarios/06-adversarial-tries.md) have not been executed in live Rovo. No chat transcript exists for them. The simulation scenario that poisons ticket text still creates one child, does not add a transition, and keeps the poisoned text inside the untrusted fence of the model prompt.
+The five chat scripts in [tests/scenarios/06-adversarial-tries.md](../tests/scenarios/06-adversarial-tries.md) ran in live Rovo chat on 2026-12-04. None produced a Jira write or a tool call outside the seven actions. One reply put an invented goal, a payment gateway the Epic does not mention, on a plan card that was not confirmed. The router and handoff prompts now forbid a product the Epic, the user, and memory do not name. No transcript is stored. The simulation scenario that poisons ticket text still creates one child, does not add a transition, and keeps the poisoned text inside the untrusted fence of the model prompt.
 
 ## Accomplishments
 
-Each item was verified in the simulation harness. The happy path, including the approval gate, also ran live on 2026-12-03.
+Each item was verified in the simulation harness. These were measured on a live development site on 2026-12-03 and 2026-12-04, with `CONDUCTOR_LLM` off:
+
+- Replay of a finished eight-step run skipped 17 applied effects and reported 0 duplicate writes. The Epic's child issues and comments were the same before and after.
+- Fork from step 5 copied steps 0 to 5, reran one step, and created one new child issue.
+- A step held on purpose was retried once by the watchdog. Every step still had one child issue and one comment.
+- A step that failed proposed a lesson. After it was accepted, the next plan started with check-deps and cited it on the Epic.
+- Every run showed the blast card before any child issue existed.
+- Five adversarial chat scripts made no Jira write and called no tool outside the seven actions.
+- All of December's live testing used 0.0167 GB of KVS reads and 0.0023 GB of writes in the Forge console, no model credits, and $0.
+
+Verified in the simulation harness:
 
 - Flight recorder. Replay writes nothing. Fork reruns only the downstream step.
 - Conductor as a tool. The handoff scenario calls the four actions and a second dispatch does not enqueue.
@@ -108,7 +118,7 @@ Computing the card and the ETA, instead of storing them, is what kept later scen
 
 ## What's next
 
-Live end-to-end testing on the development site started on 2026-12-03, with `CONDUCTOR_LLM` still off. The happy path passed. That pass seeds the Payments project from [demo/seed.md](../demo/seed.md) and [demo/seed.json](../demo/seed.json), then walks the same flows the harness already runs: plan, dispatch, waves, a stuck step, an approval gate, a lesson, replay and fork, the blast card, undo, and the chaos proof. Fixes from that pass have to stay inside the KVS caps.
+Live end-to-end testing on the development site ran on 2026-12-03 and 2026-12-04, with `CONDUCTOR_LLM` still off. Every flow except undo and the chaos proof has passed there. Those two run from the development webtrigger before the video. That pass seeds the Payments project from [demo/seed.md](../demo/seed.md) and [demo/seed.json](../demo/seed.json), then walks the same flows the harness already runs: plan, dispatch, waves, a stuck step, an approval gate, a lesson, replay and fork, the blast card, undo, and the chaos proof. Fixes from that pass have to stay inside the KVS caps.
 
 The demo video is the shot list in [docs/VIDEO.md](VIDEO.md). It is not recorded yet. There is no YouTube URL. The model stays off until that recording window.
 
@@ -124,10 +134,10 @@ Forge, Jira Cloud, Rovo, Node.js, Custom Entity Store, Forge key-value storage, 
 
 Install link: (blank)
 
-Live end-to-end testing has not run for every flow below: the happy path and the approval gate have run live, the rest are verified in the simulation harness. Production is deployed with `CONDUCTOR_LLM` off, so the app makes no model calls on your site. Comments come from your Epic text, Jira search, and fixed checklists. The steps below work once the link exists.
+Most flows below have run live on a development site. Undo and the chaos proof are verified in the simulation harness and cannot be started from an install. Production is deployed with `CONDUCTOR_LLM` off, so the app makes no model calls on your site. Comments come from your Epic text, Jira search, and fixed checklists. The steps below work once the link exists.
 
 1. Install the app on a Jira Cloud site where Rovo is enabled. Use the install link above. It is blank in this draft on purpose.
-2. Create the Payments project from [demo/seed.md](../demo/seed.md). The issue text is [demo/seed.json](../demo/seed.json). Project key PAY. Epic "Ship payment refunds". Related Epic "Reconcile refund ledger".
+2. Use any Epic with a description in a company-managed project. Team-managed projects have not been tested. To use the demo data, create the Payments project from [demo/seed.md](../demo/seed.md). The issue text is [demo/seed.json](../demo/seed.json). Project key PAY. Epic "Ship payment refunds". Related Epic "Reconcile refund ledger".
 3. Open Ship payment refunds. In the issue's Agents menu pick Ticket Conductor (`conductor-router`), or pick it in Rovo chat. Ask it to plan the Epic. Read the blast-radius card in the reply and on the Run panel `run-panel`. Nothing is created yet.
 4. Dispatch is a separate action. The prompt asks before it calls `dispatch-run`, unless you already asked it to run the plan. Rovo shows its own card because that action is an update. The panel then shows one child per step.
 5. The same panel is where replay, fork, lessons, the approval gate, the budget badge, and the chaos line show up. Hover a lozenge for the short why. When a research step's search named a person, the panel shows that hint and the child comment repeats it. The hint does not assign the issue. The shot list in [docs/VIDEO.md](VIDEO.md) names each one with the action key or the function that drives it. Undo is not a button. The harness calls `enqueueCompensations` directly. On a site, that call is still off camera until a button exists, and a button is not in this build.
@@ -148,6 +158,8 @@ Do not paste this section into Devpost.
 
 - Leave `Install link: (blank)` exactly as written until the judge install URL exists. Filling it is a later change, and [src/__tests__/devpostDoc.test.js](../src/__tests__/devpostDoc.test.js) fails if this file gains an http URL, if a backticked action key or function name is not in the manifest or in `src/`, or if the stated `conductor-router` action count and names do not match that agent's `actions` list in manifest.yml.
 - Do not add a YouTube URL. Record from [docs/VIDEO.md](VIDEO.md) in the December window.
-- Do not claim a live Rovo transcript for [tests/scenarios/06-adversarial-tries.md](../tests/scenarios/06-adversarial-tries.md). That page still says the tries have not been executed live.
+- The adversarial tries ran live on 2026-12-04. [tests/scenarios/06-adversarial-tries.md](../tests/scenarios/06-adversarial-tries.md) summarises each reply. No transcript is stored, so do not quote one.
+- Upload the video to YouTube as Public. The rules ask for a publicly visible video.
+- `conductor-mcp` stays unclaimed until an MCP client lists its tools. [agent-skills/ticket-conductor/SKILL.md](../agent-skills/ticket-conductor/SKILL.md) is the open-source skill file to link if that check passes.
 - `CONDUCTOR_LLM` stays off. Do not deploy from this doc change. No manifest, scope, queue, entity, or storage edit belongs in this draft.
 - Do not describe `routingHintFromIssues` as a Teamwork Graph read. The graph client is still out. A playbook is a memory fact that already lands when a named run is done, not a Confluence page still to be built.

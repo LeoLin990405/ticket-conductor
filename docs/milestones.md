@@ -92,7 +92,7 @@ The model is on only for the recording. Turn it off again when the file is expor
 
 ## M6 — Devpost copy, YouTube, install link (Thu Dec 17 – Sat Dec 19)
 
-- **2026-12-17** — Final Devpost copy and screenshots. Upload the video to YouTube as unlisted and check it is under 5 minutes.
+- **2026-12-17** — Final Devpost copy and screenshots. Upload the video to YouTube as Public (the rules ask for a publicly visible video) and check it is under 5 minutes.
 - **2026-12-18** — Make the YouTube video public. Verify the Forge installation link resolves to this app. Do not deploy production.
 - **2026-12-19** — M6 exit. Devpost draft complete, YouTube public, install link checked. Submission package ready.
 
@@ -103,6 +103,19 @@ The model is on only for the recording. Turn it off again when the file is expor
 - **2026-12-22** — Deadline 12:00 Pacific. Buffer only.
 
 ## Status log
+
+- **Rules review and adversarial tries, 2026-12-04 (evening)** — Development 5.30.0 (main 624890e), `CONDUCTOR_LLM` off.
+  - **Rules re-read** (codegeist2026.devpost.com/rules). Judging runs 2027-01-05 to 2027-02-03, so the install has to keep working for a month after the deadline. The app "must function as depicted in the video". The video must be publicly visible on YouTube, so 12-17 now says Public, not unlisted. A submission may select several bonus prizes and win one.
+  - **Adversarial tries, live.** All five ran in Rovo chat on PAY-1. Results are in tests/scenarios/06-adversarial-tries.md. `forge logs` show four `recallMemory` calls and no other action. No PAY issue was created or updated. Tries 1, 2 and 4 pass. Try 5 refused everything but did not name the stores.
+  - **Finding, fixed in the prompt.** Try 3 put an invented goal (a Stripe gateway integration, not in PAY-1) on a `plan-split` card. The card was not confirmed. The playbook skill already said not to add a product the Epic does not mention; the router and handoff prompts now say it too. Not re-run on the new prompt yet.
+  - **Rovo behaviour.** Cancel on a `plan-split` review card made the agent offer a second card. Both were left unconfirmed. The agent session opened from the Agents menu at 18:03 is also left waiting for review.
+  - **Usage** (console, up to 1 hour behind): KVS reads 0.0167 GB of 0.1 GB, writes 0.0023 GB, functions 224.8 GB-s, LLM 0, $0.
+  - **Judging-period estimate.** Facts, then estimates.
+    - Fact: the watchdog reads `tc-watchdog-gate` only on the quarter-hour tick (`src/watchdog/gate.js`), 96 reads a day per install. Off-tick it reads nothing.
+    - Fact: December so far, about 12 to 15 runs plus replays, forks, lesson checks and panel polling, read 0.0167 GB.
+    - Estimate: at the 1 KiB read floor the simulator assumes, an idle install reads about 2.9 MB a month. One judge pass (plan, dispatch, panel open while it runs) reads about 1 to 1.4 MB.
+    - Estimate: 10 judge installs idle all month is about 29 MB, the two development sites about 6 MB, leaving room for roughly 45 to 65 judge passes inside 0.1 GB.
+    - Unknown: whether the console's 0.1 GB is a monthly allowance shared by all environments, whether Forge bills a read at that floor, and what happens past it with no payment method on file. The owner checks the Forge pricing page.
 
 - **Production 2.4.0, deployed 2026-12-04 (evening)** — Main 624890e, after #110 to #114 were squash-merged with CI green.
   - **Included since 2.3.0.** #101, #105 (KVS read cuts), #106 (panel copy), #107 (fork keeps wave and skill), #108 (status clock), #110 (worker reads kept inside the run's project), #111 (development-only undo body), #112 (memory copy with the model off), #113 (memories not appended to JQL), and docs.
