@@ -32,6 +32,7 @@
 
 import { getStore, StoreValidationError } from '../store/index.js';
 import { scoreMemory } from './scoring.js';
+import { looksLikeJql } from '../worker/sources.js';
 import {
   GLOBAL_PROJECT_KEY,
   LESSON_STATUSES,
@@ -889,11 +890,29 @@ function moveCheckToFront(steps, from) {
 }
 
 /**
+ * A string input that is already a query becomes `{jql: <query>}`.
+ *
+ * Research runs a string that looks like JQL as written. Appending a memory
+ * or a lesson line to it made line 2 start with "Memory ..." and Jira
+ * answered HTTP 400 (live, 2026-12-04, run b387145a). The research worker
+ * reads `input.jql` the same way, so the query is unchanged and the note
+ * lands in `memoryNotes` / `citations` beside it. Any other string is left
+ * as it is.
+ *
+ * @param {unknown} input
+ * @returns {unknown}
+ */
+function queryAsObject(input) {
+  return typeof input === 'string' && looksLikeJql(input) ? { jql: input } : input;
+}
+
+/**
  * @param {unknown} input
  * @param {string} line
  * @returns {unknown}
  */
 function appendLine(input, line) {
+  input = queryAsObject(input);
   if (input && typeof input === 'object' && !Array.isArray(input)) {
     const notes = Array.isArray(input.memoryNotes) ? input.memoryNotes.slice() : [];
     notes.push(line);
@@ -909,6 +928,7 @@ function appendLine(input, line) {
  * @returns {unknown}
  */
 function appendCitation(input, citation) {
+  input = queryAsObject(input);
   if (input && typeof input === 'object' && !Array.isArray(input)) {
     const citations = Array.isArray(input.citations) ? input.citations.slice() : [];
     citations.push(citation.citation);
