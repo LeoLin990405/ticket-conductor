@@ -93,6 +93,38 @@ export const REPLAN_NO_HELP = 'merge-would-not-help';
 /** Projected finish is past `wallClockMs`. @constant {string} */
 export const OVER_WALL = 'wall-clock';
 
+/**
+ * Run statuses that do no more work until a person acts. Their schedule
+ * clock is `run.updatedAt`, see {@link resolveScheduleNow}.
+ *
+ * @constant {ReadonlySet<string>}
+ */
+export const FINISHED_RUN_STATUSES = new Set(['done', 'failed', 'blocked']);
+
+/**
+ * The budget as of `clock`, for a status read.
+ *
+ * `elapsedMs` is stored only when steps are added, when the run starts, and
+ * when a model call is counted. With `CONDUCTOR_LLM` off there are no model
+ * calls, so the stored value stops a few seconds after dispatch and a
+ * 22-minute run read "under 1 min of 96 min". This fills the gap from the
+ * clock on the read model only. Nothing is written back.
+ *
+ * A run still in `planning` has not started, so its stored value stands.
+ *
+ * @template {{elapsedMs: number, startedAt: number}} B
+ * @param {B} budget
+ * @param {number} clock
+ * @param {string} [status] The run status. `planning` keeps the stored value.
+ * @returns {B}
+ */
+export function budgetAsOf(budget, clock, status) {
+  if (status === 'planning') return budget;
+  if (!budget || !Number.isFinite(clock) || !Number.isFinite(budget.startedAt)) return budget;
+  const elapsed = Math.max(budget.elapsedMs, Math.max(0, Math.trunc(clock) - budget.startedAt));
+  return elapsed === budget.elapsedMs ? budget : { ...budget, elapsedMs: elapsed };
+}
+
 /** Projected work-step count is past `maxSteps`. @constant {string} */
 export const OVER_STEPS = 'steps';
 
@@ -447,6 +479,12 @@ export function resolveScheduleNow(overrides, run) {
   if (overrides && typeof overrides.now === 'function') {
     const value = overrides.now();
     if (Number.isFinite(value)) return Math.trunc(value);
+  }
+  // A finished run's clock stopped at its last write. Using the wall clock
+  // here made a done run report a finish time in the future and kept its
+  // elapsed time growing after it ended.
+  if (FINISHED_RUN_STATUSES.has(run?.status) && Number.isFinite(run?.updatedAt)) {
+    return Math.trunc(/** @type {number} */ (run.updatedAt));
   }
   const started = Number.isInteger(run?.budget?.startedAt)
     ? run.budget.startedAt

@@ -22,11 +22,14 @@ import {
   REPLAN_NO_HELP,
   REPLAN_NO_PAIR,
   REPLAN_WITHIN_BUDGET,
+  FINISHED_RUN_STATUSES,
   applyBudgetReplan,
+  budgetAsOf,
   criticalPathOf,
   forecastBudget,
   plannedDurationMs,
   remainingWorkMs,
+  resolveScheduleNow,
 } from '../criticalPath.js';
 import { STEP_DEADLINE_MS } from '../dependencies.js';
 
@@ -336,4 +339,72 @@ test('plan-split keeps a short plan and stores a merged plan without writing the
     resetStore();
     resetWorkerTypes();
   }
+});
+
+test('a finished run reports the time it finished, not a future ETA, and its full elapsed time', async () => {
+  // Live run 3a84476a (2026-12-04, CONDUCTOR_LLM off) took about 22 minutes.
+  // get-run-status said 28.5 s elapsed and a finish time 18 minutes ahead of
+  // the clock, because elapsedMs is only written when a model call is
+  // counted, and a done run still used the wall clock for its ETA.
+  const START = 1_765_000_000_000;
+  const END = START + 22 * 60 * 1000;
+  let clock = START;
+  const store = createMemoryStore({ now: () => clock });
+  setStore(store);
+  try {
+    const run = await store.createRun({
+      epicKey: 'PAY-1',
+      projectKey: 'PAY',
+      goal: 'Ship refunds',
+      createdBy: 'acct',
+    });
+    clock = START + 28_500;
+    const steps = await store.createSteps(run.runId, [
+      { title: 'Research', workerType: 'research', input: 'r', dependsOn: [] },
+      { title: 'Spec', workerType: 'draft-spec', input: 's', dependsOn: [0] },
+    ]);
+    const stored = await store.getRun(run.runId);
+    assert.equal(stored.budget.elapsedMs, 28_500);
+
+    for (const step of steps) {
+      await store.updateStep(step.stepId, { status: 'done', output: { summary: step.title } });
+    }
+    clock = END;
+    await store.updateRun(run.runId, { status: 'done' });
+    // A status read long after the run ended.
+    clock = END + 60 * 60 * 1000;
+
+    const status = await getRunStatus({ runId: run.runId });
+    assert.equal(status.run.status, 'done');
+    assert.equal(status.run.budget.elapsedMs, END - START);
+    assert.equal(status.run.eta.remainingMs, 0);
+    assert.equal(status.run.eta.finishAt, END);
+
+    const after = await store.getRun(run.runId);
+    assert.equal(after.budget.elapsedMs, 28_500, 'the read does not write elapsedMs back');
+  } finally {
+    resetStore();
+    resetWorkerTypes();
+  }
+});
+
+test('resolveScheduleNow and budgetAsOf leave a running run on the wall clock', () => {
+  const budget = { ...initialRunBudget(1_000), elapsedMs: 500 };
+  assert.equal(budgetAsOf(budget, 1_200), budget, 'stored value already ahead: same object');
+  assert.equal(budgetAsOf(budget, 61_000).elapsedMs, 60_000);
+  assert.equal(
+    resolveScheduleNow({ now: () => 42 }, { status: 'done', updatedAt: 7 }),
+    42,
+    'an explicit clock still wins',
+  );
+  assert.equal(resolveScheduleNow(undefined, { status: 'done', updatedAt: 7, createdAt: 1 }), 7);
+  for (const status of FINISHED_RUN_STATUSES) {
+    assert.equal(resolveScheduleNow(undefined, { status, updatedAt: 9, createdAt: 1 }), 9);
+  }
+});
+
+test('a planning run keeps its stored elapsed time', () => {
+  const budget = { ...initialRunBudget(1_000), elapsedMs: 0 };
+  assert.equal(budgetAsOf(budget, 301_000, 'planning'), budget);
+  assert.equal(budgetAsOf(budget, 301_000, 'running').elapsedMs, 300_000);
 });

@@ -63,6 +63,7 @@ import { readRunBudget } from '../run/budget.js';
 import {
   applyBudgetReplan,
   attachStepDuration,
+  budgetAsOf,
   resolveScheduleNow,
   scheduleFor,
 } from '../run/criticalPath.js';
@@ -502,15 +503,14 @@ export async function getRunStatus(payload, _context, overrides) {
   });
   // Same steps this handler already loaded. The path and the ETA are not
   // stored and they do not add a KVS query. A read never merges steps.
-  const schedule = scheduleFor(
-    steps,
-    readRunBudget(run.budget, run.createdAt),
-    resolveScheduleNow(overrides, run),
-  );
+  const clock = resolveScheduleNow(overrides, run);
+  const budget = budgetAsOf(readRunBudget(run.budget, run.createdAt), clock, run.status);
+  const schedule = scheduleFor(steps, budget, clock);
   return {
     ok: true,
     run: {
       ...publicRun(run),
+      budget,
       criticalPath: schedule.criticalPath,
       eta: schedule.eta,
       budgetOutlook: schedule.budgetOutlook,
