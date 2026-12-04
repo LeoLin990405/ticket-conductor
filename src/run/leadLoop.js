@@ -557,6 +557,7 @@ async function spawnWave(dependencies, run, existingSteps, predecessors, drafts,
     await dependencies.enqueueEffect({
       runId: run.runId,
       stepId: stored.stepId,
+      stepIdx: stored.idx,
       kind: 'createIssue',
       payload: buildCreateIssuePayload(run, stored),
       discriminator: 'child-issue',
@@ -728,6 +729,7 @@ async function postWaveReport(dependencies, run, decision, digest, waveSteps) {
     await dependencies.enqueueEffect({
       runId: run.runId,
       stepId: anchor.stepId,
+      stepIdx: anchor.idx,
       kind: 'comment',
       payload: {
         issueKey: run.epicKey,

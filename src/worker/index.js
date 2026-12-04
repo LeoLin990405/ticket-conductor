@@ -426,8 +426,11 @@ export async function stepWorkerHandler(event, overrides) {
     // In-memory chat counter for this attempt. `reportStep` flushes it once
     // under the run lock. It is not the step brief's tool budget.
     const modelMeter = { calls: 0, tokens: 0 };
+    // The run row read for the brief, a few lines up. Nothing in between
+    // writes the run (the claim writes the step, the event is its own row),
+    // so a second read would return the same row.
     const ctx = {
-      run: await dependencies.store.getRun(claimedStep.runId),
+      run: runForBrief,
       store: dependencies.store,
       jira: dependencies.jira,
       logger: dependencies.logger,
@@ -606,6 +609,7 @@ export async function stepWorkerHandler(event, overrides) {
         const queued = await dependencies.enqueueEffect({
           runId: claimedStep.runId,
           stepId: claimedStep.stepId,
+          stepIdx: claimedStep.idx,
           kind: effect.kind,
           payload: effect.payload,
           discriminator: effect.discriminator ?? `${effect.kind}:${index}`,

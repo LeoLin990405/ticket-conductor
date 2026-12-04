@@ -253,11 +253,16 @@ export async function ensureSummarizeStep(dependencies, run, steps) {
  *
  * Called from `reportStep` while it already holds `run:<runId>`.
  *
+ * `knownSteps` is the step list the caller read after its own step write,
+ * with any rows it released since. When it is given, the steps are not
+ * listed a second time. Without it, the steps are read here.
+ *
  * @param {object} dependencies Resolved WP3 dependencies.
  * @param {string} runId
+ * @param {import('../store/types.js').Step[]} [knownSteps]
  * @returns {Promise<import('../store/types.js').Run>}
  */
-async function recomputeRunStatusUnlocked(dependencies, runId) {
+async function recomputeRunStatusUnlocked(dependencies, runId, knownSteps) {
   const run = await requireRun(dependencies.store, runId);
 
   // Terminal runs stay terminal. The automatic summarize step may still run
@@ -273,7 +278,7 @@ async function recomputeRunStatusUnlocked(dependencies, runId) {
     return run;
   }
 
-  const steps = await dependencies.store.listSteps(runId);
+  const steps = knownSteps ?? await dependencies.store.listSteps(runId);
   const blocked = steps.some(
     (step) => step.status === 'failed' || step.status === 'blocked',
   );
@@ -429,6 +434,7 @@ export async function startRun(runId, overrides) {
       await dependencies.enqueueEffect({
         runId,
         stepId: step.stepId,
+        stepIdx: step.idx,
         kind: 'createIssue',
         payload: buildCreateIssuePayload(runningRun, step),
         discriminator: 'child-issue',
@@ -476,12 +482,19 @@ export async function startRun(runId, overrides) {
  * watchdog's "queued for 10 minutes" scan does not start a held step early.
  *
  * @param {object} dependencies Resolved WP3 dependencies.
+ * Returns `steps` with each released row replaced by the stored `queued`
+ * row, so the caller can recompute the run without listing the steps again.
+ * A row another invocation released first stays as it was read.
+ *
+ * @param {object} dependencies Resolved WP3 dependencies.
  * @param {string} runId
  * @param {import('../store/types.js').Step[]} steps
- * @returns {Promise<void>}
+ * @returns {Promise<import('../store/types.js').Step[]>}
  */
 async function releaseWaitingSteps(dependencies, runId, steps) {
-  for (const step of steps) {
+  const current = [...steps];
+  for (let index = 0; index < steps.length; index += 1) {
+    const step = steps[index];
     if (step.status !== 'waiting' || isApprovalGate(step) || !dependenciesSatisfied(step, steps)) {
       continue;
     }
@@ -502,8 +515,10 @@ async function releaseWaitingSteps(dependencies, runId, steps) {
     if (!released) {
       continue;
     }
+    current[index] = released;
     await pushStep(dependencies, runId, released);
   }
+  return current;
 }
 
 /**
@@ -618,9 +633,13 @@ export async function reportStep(stepId, report, overrides) {
     // marked done while work is still held. A failed or blocked step does
     // not release anything; the run becomes blocked and the dependents stay
     // `waiting`.
+    // The released list is the one the recompute below uses. It was read
+    // after this step's own write, so it already shows this step `done`.
+    /** @type {import('../store/types.js').Step[]|undefined} */
+    let knownSteps;
     if (updatedStep.status === 'done') {
       const steps = await dependencies.store.listSteps(updatedStep.runId);
-      await releaseWaitingSteps(dependencies, updatedStep.runId, steps);
+      knownSteps = await releaseWaitingSteps(dependencies, updatedStep.runId, steps);
     }
     if (
       updatedStep.status === 'done'
@@ -659,6 +678,7 @@ export async function reportStep(stepId, report, overrides) {
     const run = await recomputeRunStatusUnlocked(
       dependencies,
       updatedStep.runId,
+      knownSteps,
     );
     return { step: updatedStep, run };
   });

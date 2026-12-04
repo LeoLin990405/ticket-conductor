@@ -1169,3 +1169,69 @@ test('enqueueEffect keeps the pending row when the queue push is refused', async
     teardown();
   }
 });
+
+test('a caller-supplied stepIdx skips the step read and journals the same idx', async () => {
+  const clock = createClock();
+  const inner = createMemoryStore({ now: clock.now, newId: createIds() });
+  const { runId, stepId } = await seedStep(inner);
+  const { idx } = await inner.getStep(stepId);
+  let stepReads = 0;
+  const store = Object.create(inner);
+  store.getStep = async (id) => {
+    stepReads += 1;
+    return inner.getStep(id);
+  };
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ key: 'TC-2' }));
+  const base = {
+    runId,
+    stepId,
+    kind: 'createIssue',
+    payload: {
+      projectKey: 'TC',
+      parentKey: 'TC-1',
+      summary: 'Child issue',
+      issueType: 'Sub-task',
+    },
+  };
+
+  // With stepIdx: the step is not read to build the journal event.
+  const withIdx = await enqueueEffect(
+    { ...base, discriminator: 'with-idx', stepIdx: idx },
+    { store, queue },
+  );
+  assert.equal(stepReads, 0);
+  // Without it: the old read still happens, and the result is the same.
+  const withoutIdx = await enqueueEffect(
+    { ...base, discriminator: 'without-idx' },
+    { store, queue },
+  );
+  assert.equal(stepReads, 1);
+  // stepIdx is not part of the request key.
+  assert.equal(
+    withIdx.requestKey,
+    requestKeyFor({ ...base, discriminator: 'with-idx' }),
+  );
+
+  // The applier reads the step once for a createIssue effect: to record the
+  // child key. The applied journal event reuses that row's idx.
+  stepReads = 0;
+  await effectApplierHandler(
+    { body: { requestKey: withIdx.requestKey } },
+    { store, queue, requestJira: jira.requestJira, logger: null },
+  );
+  assert.equal(stepReads, 1);
+
+  const journal = (await inner.listEventsByRun(runId))
+    .filter((event) => event.kind === 'effect.written');
+  const stored = journal.filter((event) => event.detail?.phase === 'stored');
+  const applied = journal.filter((event) => event.detail?.phase === 'applied');
+  assert.deepEqual(
+    stored.map((event) => [event.journalKey, event.stepIdx]).sort(),
+    [[withIdx.requestKey, idx], [withoutIdx.requestKey, idx]].sort(),
+  );
+  assert.deepEqual(
+    applied.map((event) => [event.journalKey, event.stepIdx]),
+    [[withIdx.requestKey, idx]],
+  );
+});
