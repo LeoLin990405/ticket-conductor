@@ -104,6 +104,13 @@ The model is on only for the recording. Turn it off again when the file is expor
 
 ## Status log
 
+- **Production 2.4.0, deployed 2026-12-04 (evening)** — Main 624890e, after #110 to #114 were squash-merged with CI green.
+  - **Included since 2.3.0.** #101, #105 (KVS read cuts), #106 (panel copy), #107 (fork keeps wave and skill), #108 (status clock), #110 (worker reads kept inside the run's project), #111 (development-only undo body), #112 (memory copy with the model off), #113 (memories not appended to JQL), and docs.
+  - **Checks.** `npm test` 467 pass, `npm run test:headroom` 35 pass, `forge lint` clean. `manifest.yml` is unchanged since 2.2.0, so no new scope and no new consent. All 16 production indexes ACTIVE. Variables unchanged: `CONDUCTOR_LLM=off`, `CONDUCTOR_APP_ENV=production`. No `DEV_WEBTRIGGER_SECRET` in production, so `dev-dispatch` answers 403 there, and the undo body also refuses outside `development`.
+  - **Development.** 5.30.0 from the same commit, `CONDUCTOR_LLM` off only. Not yet run live on this build.
+  - **Installs.** Production has no installation. 2.4.0 is what the distribution link installs.
+  - **Runs on Atlassian.** Forge reports both environments as not eligible because the `dev-dispatch` webtrigger can egress data (known, `docs/SPIKES.md`). Devpost claims Best Agents only, so the submission does not depend on it. Removing the module from the production build is an owner decision.
+
 - **2026-12-07 item and owner choices, run 2026-12-04 (afternoon)** — Development 5.29.0 (main e178bec), `CONDUCTOR_LLM` off.
   - **Choices made.** The owner asked for these to be decided on judgment.
     - Lesson: no deletion. A failing step came from invalid JQL instead (below).
