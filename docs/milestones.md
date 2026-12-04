@@ -74,10 +74,10 @@ First live use of the demo site. The LLM stays off (`CONDUCTOR_LLM=off`) so this
 - **2026-12-04** — Done early, on 2026-12-03. Live dependency waves and the lead stop/spawn path on the demo Epic. Spawn needed one extra live-test issue (PAY-21, demo/seed.md section 4a). Details in the status log.
 - **2026-12-05** — Done early, on 2026-12-04. Live stuck step via `CONDUCTOR_DEMO_STUCK_STEP`, one watchdog retry, then turn the flag off. Run `3a84476a`, details in the status log.
 - **2026-12-06** — Done early, on 2026-12-04 (run `e6f4381c` on PAY-2, live-test issue PAY-46). Live approval gate: move the gate's child issue to Done. That transition calls `approveGate`. An Epic comment does not release the gate; `conductor continue` resumes an awaiting-review run.
-- **2026-12-07** — Not run live yet. Waiting on an owner choice: with `CONDUCTOR_LLM` off no worker fails on its own, so a failed run needs a deleted child issue or the chaos webtrigger (status log, 2026-12-04). Live lesson: one failed run, accept the lesson, the next plan starts with check-deps. Note the KVS read delta.
+- **2026-12-07** — Done early, on 2026-12-04, without deleting anything: a research step with invalid JQL failed, the lesson was accepted, and the next plan started with check-deps. Details in the status log. Live lesson: one failed run, accept the lesson, the next plan starts with check-deps. Note the KVS read delta.
 - **2026-12-08** — Done early, on 2026-12-04. Live flight recorder: replay adds no writes; fork reruns only the downstream step. The fork found a bug, fixed in #107.
 - **2026-12-09** — Done early, on 2026-12-04. No prompt or manifest bug. The status reply showed a wrong elapsed time and finish time, fixed in #108. Rovo UI pass for conductor-router and the handoff agent. Actions only. Fix prompt or manifest bugs found in that pass.
-- **2026-12-10** — Partly done on 2026-12-04: the blast-radius card before any child, on every run. Undo has no live trigger and the chaos proof needs the development webtrigger secret, so both wait on the owner. Live blast-radius preview, undo, and the chaos proof, development site only.
+- **2026-12-10** — Partly done on 2026-12-04: the blast-radius card before any child, on every run. Undo now has a development-only trigger (#111); undo and the chaos proof both need the owner to call the webtrigger with the secret. Live blast-radius preview, undo, and the chaos proof, development site only.
 - **2026-12-11** — Fix the live failures. Re-run those cases on the demo site and re-run the simulation job so a fix does not blow the KVS budget.
 - **2026-12-12** — M4 exit. Live end-to-end checklist green on the demo site. LLM still off.
 
@@ -103,6 +103,23 @@ The model is on only for the recording. Turn it off again when the file is expor
 - **2026-12-22** — Deadline 12:00 Pacific. Buffer only.
 
 ## Status log
+
+- **2026-12-07 item and owner choices, run 2026-12-04 (afternoon)** — Development 5.29.0 (main e178bec), `CONDUCTOR_LLM` off.
+  - **Choices made.** The owner asked for these to be decided on judgment.
+    - Lesson: no deletion. A failing step came from invalid JQL instead (below).
+    - Undo: a development-only webtrigger body, not a button or action (#111). The owner runs it with the secret.
+    - Memory with the model off: no generated decisions. The panel and README now say what happens and how to record one (#112).
+    - Production: not deployed. Each production deploy still needs the owner's word.
+  - **Lesson (12-07).**
+    - A first attempt used a check-deps input `{"issueKey":"PAY-99999"}`. The agent sent it as a JSON string, so check-deps read the Epic and nothing failed (run `cb54bf7a`, children PAY-54, PAY-55, and PAY-56 "Check the unknown dependency in PAY-21" spawned by the lead).
+    - Run `b387145a`: one research step with input `project = PAY AND nosuchfield = 1`. It failed on Jira HTTP 400, the run went `blocked` ("It has no retries left. See PAY-57."), and the Lessons tab showed a Proposed lesson.
+    - Accepted as lesson `60812948` (1 vote, confidence 0.80). The next plan of the same goal (run `102fc7f4`, saved, not dispatched) had a check-deps step 0 citing the lesson and research moved to step 1. The Epic got one `[Conductor plan]` comment. Recall also cited decision `c2748d4e`.
+    - The lesson was then rejected, so later PAY plans are not changed by it. The row stays.
+    - A second Proposed lesson exists from the 12-05 watchdog retry ("needed a watchdog retry on stuck step"). It was left proposed.
+  - **Finding, fixed in #113.** The 400 was not the bad field: Jira stopped at "Memory" on line 2. `applyMemoriesToPlan` appended the recalled decision to the research input, which was JQL. Any JQL input fails once a project has a recalled memory.
+  - **Finding, fixed in #110 (security, from the code).** Research ran plan-supplied JQL as written and check-deps read any `input.issueKey`, both as the app. A plan could put another project's issues in this run's comments. Results are now filtered to the run's project. Not exploited. The Rovo agent turned an object input into a string, so the check-deps path was not reachable through chat in this test; a JQL string input was.
+  - **Usage** (console, up to 1 hour behind): KVS reads 0.0143 GB of 0.1 GB, writes 0.0023 GB, functions 214.0 GB-s, LLM 0, $0.
+  - **Unchanged.** Production 2.3.0. New children PAY-54 to PAY-57 join the 12-13 cleanup.
 
 - **2026-12-05 to 2026-12-10 items, run 2026-12-04** — Stuck step, approval gate and continue, replay and fork, Rovo UI pass, blast card. Development on one-atlas-wbha, `CONDUCTOR_LLM` off throughout.
   - **Stuck step (12-05).** `CONDUCTOR_DEMO_STUCK_STEP=1` was set on development and deployed as 5.27.0 from main 6d03a02. Run `3a84476a-6e66-486a-9c7f-fa193c18f96b` on PAY-1, children PAY-38 to PAY-45, gate PAY-44 moved to Done at 13:08:50 UTC.
