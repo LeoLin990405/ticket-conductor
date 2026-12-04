@@ -38,7 +38,7 @@ Record on the development site in the M5 window, after [demo/seed.md](../demo/se
 
 Rovo's own confirm card is what a person accepts. `dispatchRun` does not read a confirm field. `plan-split` is CREATE and `dispatch-run` is UPDATE, so the product shows that card.
 
-Undo has no Rovo action and no panel button. Run `enqueueCompensations` off camera, the way scenario `blast-undo` does, then film the board and the Effects list.
+Undo has no Rovo action and no panel button. Run `enqueueCompensations` off camera, the way scenario `blast-undo` does, then film the board and the Jira changes list.
 
 The budget and the ETA are the Rovo reply from `get-run-status` and the header badge from `budgetBadgeCopy`. `loadRun` attaches `schedule`. The panel header draws the status lozenge, that badge, and, once a counter has moved, the chaos line. Film the reply and the badge. Hover the waiting-gate lozenge. The tooltip text is `stepWhy`, clipped to 180 characters. `runWhy` is the run lozenge, and only while the run is awaiting review. `planning` does not poll.
 
@@ -60,11 +60,11 @@ The Seconds column is the picture, including a short hold after the spoken line.
 | 14 | Gate stays waiting | Run tab graph and step table after dispatch. Gate child exists. Dependents are waiting. Hover the gate lozenge. | Action `dispatch-run`, `startRun`, `isApprovalGate`, `stepWhy`, `layoutDependencyGraph`, `nextPollDelayMs` |
 | 18 | Budget and critical-path ETA | Rovo reply of get-run-status while the gate is waiting. | Action `get-run-status`, `getRunStatus`, `scheduleFor`, `criticalPathOf` |
 | 20 | Approve by transitioning the child | The gate's child issue. Transition it to Done. Then the Run tab: the gate is done and a dependent leaves waiting. | Trigger `child-issue-updated`, `childIssueUpdated`, `approveGate` |
-| 20 | Replay | Run tab flight recorder, then Replay dry-run and the dry-run diff. | `buildTimeline`, `scrubTo`, action `replay-run`, `replayRun` |
-| 16 | Fork | Run tab step index and Fork. The panel loads the new run. | Action `fork-run`, `forkRun`, `selectForkSets` |
-| 20 | Compensating undo | Jira board and the Run tab Effects list, after the off-camera call. Children are Done and labelled. Comments are gone. | `planCompensations`, `enqueueCompensations` |
+| 20 | Replay | Timeline tab flight recorder, then Replay and the replay result. | `buildTimeline`, `scrubTo`, action `replay-run`, `replayRun` |
+| 16 | Fork | Timeline tab step number and Fork. The panel loads the new run. | Action `fork-run`, `forkRun`, `selectForkSets` |
+| 20 | Compensating undo | Jira board and the Run tab Jira changes list, after the off-camera call. Children are Done and labelled. Comments are gone. | `planCompensations`, `enqueueCompensations` |
 | 10 | Accept the lesson | Lessons tab, Accept. | Resolver `lessonOp`, `acceptLesson` |
-| 22 | Lesson, after | Rovo plan reply, Run tab dependency graph, Recall tab, Epic comment. Three steps, so the score stays under the threshold. | Action `plan-split`, `applyMemoriesToPlan`, `publishPlanCard` |
+| 22 | Lesson, after | Rovo plan reply, Run tab plan, Memory tab, Epic comment. Three steps, so the score stays under the threshold. | Action `plan-split`, `applyMemoriesToPlan`, `publishPlanCard` |
 | 20 | Chaos counters | Run tab header line on the proof run. | `injectFault`, `chaosSummary`, `readChaosCounters` |
 | 12 | Named playbook | Rovo plan reply, then the Run tab graph. The goal names the playbook. The second plan reuses that DAG. No Confluence page. | `savePlaybookFromRun`, `selectPlaybook`, action `plan-split` |
 | 10 | Assignee hint | Research child comment and the Run tab header line. One sentence. Nobody is assigned. | `routingHintFromIssues`, `routingHintSentence`, `routingHintCopy` |
@@ -72,17 +72,17 @@ The Seconds column is the picture, including a short hold after the spoken line.
 
 ### Empty panel
 
-Surface: the issue panel, then Rovo. `loadRunsForIssue` in `src/resolvers/panelData.js` returns no runs, so `src/frontend/index.jsx` shows the empty state. Header "No Conductor run on this issue". No action has run.
+Surface: the issue panel, then Rovo. `loadRunsForIssue` in `src/resolvers/panelData.js` returns no runs, so `src/frontend/index.jsx` shows the empty state. Header "No run yet". The description names Ticket Conductor and the starter "Plan and run this Epic". No action has run.
 
 ### Blast card, under the threshold
 
-Ask for the first three titles in the plan steps of [demo/seed.json](../demo/seed.json): research, draft-spec, check-deps. Action key `plan-split` calls `planSplit` in `src/actions/index.js`. That calls `previewBlastRadius` in `src/blast/preview.js` before any Jira write. `loadRun` passes the card through `panelModel`. The Run tab renders the SectionMessage "Blast radius" and the DynamicTable of rows.
+Ask for the first three titles in the plan steps of [demo/seed.json](../demo/seed.json): research, draft-spec, check-deps. Action key `plan-split` calls `planSplit` in `src/actions/index.js`. That calls `previewBlastRadius` in `src/blast/preview.js` before any Jira write. `loadRun` passes the card through `panelModel`. While the run is planning, the Run tab opens with the SectionMessage "Blast radius: what this run changes in Jira" and the DynamicTable of rows (Change, Where, Content, When).
 
 `BLAST_THRESHOLD` is 5. One point per child issue. Three children score 3, so `applyBlastGate` appends nothing. Comments on those children add no points. The issue navigator has no new children. The memory comment is if-done. The wave report is omitted.
 
 ### Dispatch
 
-Action key `dispatch-run`. `dispatchRun` calls `startRun` in `src/run/stateMachine.js`. The returned object carries the blast-radius card on this planning transition. The panel step table shows index, title, worker, status, attempt, and the child key. Attempts are 0.
+Action key `dispatch-run`. `dispatchRun` calls `startRun` in `src/run/stateMachine.js`. The returned object carries the blast-radius card on this planning transition. The panel step table shows the step number, title, type, status, retries, and the child key. Retries are 0.
 
 ### Lesson, before
 
@@ -94,7 +94,7 @@ The Accept button calls resolver `lessonOp` with op accept. That is `acceptLesso
 
 ### Lesson, after
 
-The next `plan-split` calls `applyMemoriesToPlan` before the steps are stored. The usual change is a leading check-deps whose dependsOn is empty. Later indexes shift up by one and depend on that new step. `publishPlanCard` and `recordPlanCitations` run because a lesson was applied. The Epic comment text starts with `[Conductor plan]`. The Recall tab, from `describeRunMemory` in `src/memory/index.js`, shows the plan card and the lesson id.
+The next `plan-split` calls `applyMemoriesToPlan` before the steps are stored. The usual change is a leading check-deps whose dependsOn is empty. Later indexes shift up by one and depend on that new step. `publishPlanCard` and `recordPlanCitations` run because a lesson was applied. The Epic comment text starts with `[Conductor plan]`. The Memory tab, from `describeRunMemory` in `src/memory/index.js`, shows the lesson citation with its id under "Lessons that changed this plan". The Run tab plan repeats it under "Past lessons changed this plan".
 
 Keep this plan at three original steps so the score stays under `BLAST_THRESHOLD`. A person-lesson ("needs a person", "needs approval", "human approval", "ask a person") is a different path: `lessonAsksForPerson` appends one approval step and does not prepend check-deps. This shot is the check-deps path.
 
@@ -130,7 +130,7 @@ There is no Approve button on the panel. The transition is the approval.
 
 On the finished run, scrub the flight recorder. The events come from `listEventsByRun`. `loadRun` calls `buildTimeline` in `src/recorder/timeline.js`. The range calls `scrubTo`. Scrubbing writes nothing.
 
-Press Replay dry-run. The same button is action key `replay-run` and resolver `replayRun` in `src/recorder/replay.js`. The diff says it is a replay against today's Jira, that applied effects were skipped, and that duplicate writes are 0. `lessonsAt` is the lesson read at the run's createdAt and at now. A newer accepted lesson is named. The plan is not rewritten. The model is not called.
+On the Timeline tab, press Replay. The same button is action key `replay-run` and resolver `replayRun` in `src/recorder/replay.js`. The result says whether any step would come out differently against today's Jira, how many Jira changes already happened and would be skipped, and that replay wrote nothing. `lessonsAt` is the lesson read at the run's createdAt and at now. A newer accepted lesson is named. The plan is not rewritten. The model is not called.
 
 ### Fork
 
@@ -146,7 +146,7 @@ Type the step index of the research step and press Fork. Action key `fork-run`. 
 | comment | recordRemovedComment | Delete that comment. A 404 is applied. |
 | transition | restoreStatus | Transition back only while the issue is still at the expected status. |
 
-Film the board and the Effects list: children Done and labelled, their comments gone, the Epic back where this run found it when a step had moved it. `isRollbackResidue` is how `blast-undo` recognises a closed, labelled child. `replayRun` after undo still reports duplicate writes 0. Scenario caps live in `tests/simulation/budget.mjs`.
+Film the board and the Jira changes list: children Done and labelled, their comments gone, the Epic back where this run found it when a step had moved it. `isRollbackResidue` is how `blast-undo` recognises a closed, labelled child. `replayRun` after undo still reports duplicate writes 0. Scenario caps live in `tests/simulation/budget.mjs`.
 
 ### Chaos counters
 
@@ -170,7 +170,7 @@ Hold the title. `loadRun` is the read behind every panel shot on this page: the 
 
 ## What this cut has to show
 
-- Flight recorder. Replay is `replayRun` (action `replay-run`). Fork is `forkRun` (action `fork-run`). Both shots are the Run tab.
+- Flight recorder. Replay is `replayRun` (action `replay-run`). Fork is `forkRun` (action `fork-run`). Both shots are the Timeline tab.
 - Lessons, before and after. Proposed and unchanged, then `acceptLesson`, then `applyMemoriesToPlan` prepends check-deps. Lessons tab, then Recall.
 - Approval as a DAG node. `gateInsertion` adds the step. `childIssueUpdated` calls `approveGate` when the child transitions. The graph is the picture.
 - Blast-radius preview and compensating undo. `previewBlastRadius` before any child, then `enqueueCompensations` on the board.

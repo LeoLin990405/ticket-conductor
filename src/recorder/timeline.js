@@ -9,22 +9,32 @@
  * @module recorder/timeline
  */
 
-/** Human labels for event kinds. @type {Record<string, string>} */
+/**
+ * Human labels for event kinds, shown on the panel's Timeline tab.
+ *
+ * Written for a Jira user, not for this codebase: an "effect" is printed
+ * as a Jira change, the watchdog's self-heal as an automatic retry, and a
+ * lead digest as a wave summary. `replan` is the stall note the watchdog
+ * appends when a step stalls twice (see `docs/freeze.md`), so it reads
+ * "Stall noted", not a new plan.
+ *
+ * @type {Record<string, string>}
+ */
 export const EVENT_LABELS = Object.freeze({
   'plan.created': 'Plan created',
   'step.queued': 'Step queued',
   'step.started': 'Step started',
-  'step.succeeded': 'Step succeeded',
+  'step.succeeded': 'Step finished',
   'step.failed': 'Step failed',
-  'step.retried': 'Retry',
-  'watchdog.self-heal': 'Self-heal',
-  'effect.written': 'Effect written',
-  'memory.written': 'Memory written',
-  replan: 'Re-plan',
-  'run.forked': 'Fork',
+  'step.retried': 'Step retried',
+  'watchdog.self-heal': 'Stuck step restarted',
+  'effect.written': 'Jira change written',
+  'memory.written': 'Memory saved',
+  replan: 'Stall noted',
+  'run.forked': 'Run forked',
   wave_started: 'Wave started',
   lead_decision: 'Lead decision',
-  digest_written: 'Digest written',
+  digest_written: 'Wave summary written',
 });
 
 /**

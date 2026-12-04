@@ -93,3 +93,38 @@ export function dependencyIndent(depth) {
   const level = Number.isInteger(depth) && depth > 0 ? depth : 0;
   return level === 0 ? '' : `${'· '.repeat(level)}`;
 }
+
+/**
+ * The two strings on one plan row: the step, and what it waits for.
+ *
+ * A wave is one batch of steps the lead agent planned together. Most runs
+ * have only the first wave, so the wave prefix is shown only when the plan
+ * has more than one (`showWave`). Step numbers are the stored `idx`, the
+ * same number the Fork field and the blocked banner use.
+ *
+ * @param {{idx: number, title: string, depth: number, wave: number, dependsOn: number[]}} node a row from `layoutDependencyGraph`
+ * @param {boolean} [showWave]
+ * @returns {{label: string, after: string}}
+ */
+export function graphRowCopy(node, showWave = false) {
+  const wave = showWave ? `Wave ${node.wave} · ` : '';
+  const title = node.title ? `: ${node.title}` : '';
+  const deps = Array.isArray(node.dependsOn) ? node.dependsOn : [];
+  const after = deps.length === 0
+    ? 'starts right away'
+    : `waits for ${deps.length === 1 ? 'step' : 'steps'} ${deps.join(', ')}`;
+  return {
+    label: `${dependencyIndent(node.depth)}${wave}Step ${node.idx}${title}`,
+    after,
+  };
+}
+
+/**
+ * True when a plan spans more than one wave, so the rows should say which.
+ *
+ * @param {Array<{wave?: number}>} nodes
+ * @returns {boolean}
+ */
+export function hasSeveralWaves(nodes) {
+  return (Array.isArray(nodes) ? nodes : []).some((node) => Number.isInteger(node?.wave) && node.wave > 1);
+}

@@ -104,7 +104,7 @@ The card is recomputed. It is not a KVS row and it is not a new entity attribute
 
 ### Panel
 
-M2 renders `panelModel(card)` on the Run tab, above the existing plan-card `SectionMessage`. The model is plain strings. The panel wraps cells in `Text` and passes `head` and `rows` to `DynamicTable`, the same way `StepTable` does. There is no `Table` component.
+M2 renders `panelModel(card)` on the Run tab: first while the run is `planning`, below the steps after dispatch. `panelModel` turns the card's kinds, templates, and certainty into plain words (Change, Where, Content, When) for the panel only; the card itself keeps its machine fields. The model is plain strings. The panel wraps cells in `Text` and passes `head` and `rows` to `DynamicTable`, the same way `StepTable` does. There is no `Table` component.
 
 - `appearance` is `information`, or `warning` when `gate.insert` is true.
 - The summary is `3 child issues, 4 comments (1 after the run finishes), 0 transitions, 0 field changes`.

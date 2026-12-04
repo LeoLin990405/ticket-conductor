@@ -26,7 +26,7 @@ Packs live in `skills/*.md`. `procedure: builtin` runs the existing worker (`res
 About 60 seconds. Do this on the dev site or against `node --test`. Do not deploy to production.
 
 1. Ask Conductor to plan the refunds Epic. It calls `recall-memory` first. Point at `skillIndex`: names and one-line descriptions, no skill text. It should be free to pick `risk-review` as well as `research`.
-2. Confirm the plan. On the Epic, open the new child issue. The description has the brief: objective, allowed tools, done when, budget. The Run panel shows the same four lines under Sub-agents.
+2. Confirm the plan. On the Epic, open the new child issue. The description has the brief: objective, allowed tools, done when, budget. The Run panel shows the same four lines under Step briefs.
 3. When the step finishes, the panel's stored result is a short summary. Open the child issue comment. That comment has the full checklist or the full issue list. Say: "The lead keeps the short result. Jira keeps the rest."
 4. Drop a new pack in with no code change. From the app root:
 

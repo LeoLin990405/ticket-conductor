@@ -323,11 +323,58 @@ test('accounted writes match a mocked Jira log and leave only the omitted wave r
 test('the panel model is plain text for UI Kit', () => {
   const card = previewBlastRadius({ run: RUN, steps: steps(3) });
   const model = panelModel(card);
-  assert.equal(model.title, 'Blast radius');
+  assert.equal(model.title, 'Blast radius: what this run changes in Jira');
   assert.equal(model.appearance, 'information');
-  assert.match(model.summary, /^3 child issues, 4 comments \(1 after the run finishes\), 0 transitions, 0 field changes, plus one wave report on the Epic per wave$/);
+  assert.equal(
+    model.summary,
+    'This run will make 3 new child issues, 4 comments (1 only if the run finishes), no status changes, and no field edits. The lead also posts one progress comment on the Epic for each wave.',
+  );
   assert.equal(model.rows.length, card.writes.length);
   assert.equal(typeof model.rows[0].cells[0].content, 'string');
+  assert.deepEqual(model.head.cells.map((cell) => cell.content), ['Change', 'Where', 'Content', 'When']);
+});
+
+test('the panel model translates kinds, templates, and certainty into plain words', () => {
+  const card = previewBlastRadius({ run: RUN, steps: steps(3) });
+  const model = panelModel(card);
+  const text = model.rows.flatMap((row) => row.cells.map((cell) => cell.content));
+  // Every row is translated. No machine id or enum reaches a cell.
+  for (const cell of text) {
+    assert.doesNotMatch(cell, /createIssue|research-comment|draft-spec-comment|check-deps-comment|memory:epic-comment|plan:lesson-citation|child-issue|if-done|^certain$/);
+  }
+  const create = model.rows.find((row) => row.cells[0].content === 'Create issue');
+  assert.ok(create, 'a create row');
+  assert.equal(create.cells[2].content, 'One child issue for this step');
+  assert.equal(create.cells[3].content, 'Will happen');
+  assert.match(create.cells[1].content, /under PAY-1$/);
+  const research = model.rows.find((row) => row.cells[2].content === 'Research findings');
+  assert.ok(research, 'a research comment row');
+  assert.equal(research.cells[0].content, 'Add comment');
+  assert.match(research.cells[1].content, /^Child issue of step \d+$/);
+  const memory = model.rows.find((row) => row.cells[2].content === 'Run summary and what was saved to memory');
+  assert.ok(memory, 'the memory comment row');
+  assert.equal(memory.cells[1].content, 'PAY-1 (the Epic)');
+  assert.equal(memory.cells[3].content, 'Only if the run finishes');
+
+  // A row whose effect already landed reads "Already done".
+  const applied = previewBlastRadius({
+    run: RUN,
+    steps: steps(3),
+    appliedRequestKeys: [card.writes[0].requestKey],
+  });
+  assert.equal(panelModel(applied).rows[0].cells[3].content, 'Already done');
+
+  // The gate note says which steps wait, in words.
+  const gated = panelModel({
+    counts: { issues: 1, comments: 0, transitions: 1, fieldChanges: 0 },
+    writes: [],
+    gate: { insert: true, fits: true, waitFor: [2] },
+  });
+  assert.equal(gated.appearance, 'warning');
+  assert.match(gated.gateNote, /step 2 waits for a person to approve first/);
+  assert.match(gated.summary, /1 new child issue, no comments, 1 status change, and no field edits\.$/);
+  const full = panelModel({ counts: {}, writes: [], gate: { insert: true, fits: false, waitFor: [] } });
+  assert.match(full.gateNote, /maximum of 8 steps/);
 });
 
 test('undo closes a created child after its comment is recorded removed', () => {

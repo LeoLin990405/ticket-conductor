@@ -12,17 +12,28 @@ import {
   chaosSummary,
   effectMetricsSummary,
   emptyRunCopy,
+  effectKindLabel,
+  effectRowCopy,
   eventAppearance,
+  formatDay,
   hasChaosActivity,
   hasEffectMetrics,
   isRunning,
+  lessonMetaLine,
+  lessonStatusLabel,
   lozengeAppearance,
+  memoryLine,
+  replaySummaryCopy,
   routingHintCopy,
   runWhy,
   statusLozenge,
+  stepList,
   stepWhy,
   subAgentLines,
+  workerLabel,
 } from '../status.js';
+import { EVENT_LABELS } from '../../recorder/timeline.js';
+import { EFFECT_KINDS, EVENT_KINDS } from '../../store/types.js';
 
 const UI_KIT_APPEARANCES = ['default', 'inprogress', 'moved', 'new', 'removed', 'success'];
 
@@ -77,23 +88,23 @@ test('flight-recorder markers use a distinct lozenge', () => {
 });
 
 test('chaos summary stays quiet until a counter moves', () => {
-  assert.equal(chaosSummary(null), '0 injected, 0 healed, 0 duplicate writes');
+  assert.equal(chaosSummary(null), 'Fault drill: 0 faults injected, 0 recovered automatically, 0 duplicate Jira writes.');
   assert.equal(hasChaosActivity(null), false);
   assert.equal(hasChaosActivity({ injected: 0, healed: 0, duplicateWrites: 0 }), false);
   assert.equal(
     chaosSummary({ injected: 3, healed: 3, duplicateWrites: 0 }),
-    '3 injected, 3 healed, 0 duplicate writes',
+    'Fault drill: 3 faults injected, 3 recovered automatically, 0 duplicate Jira writes.',
   );
   assert.equal(hasChaosActivity({ injected: 1, healed: 0, duplicateWrites: 0 }), true);
 });
 
 test('effect metrics stay quiet until a counter moves', () => {
-  assert.equal(effectMetricsSummary(null), '0 applied, 0 deduped, 0 retried');
+  assert.equal(effectMetricsSummary(null), 'Jira changes: 0 written, 0 duplicates skipped, 0 retried.');
   assert.equal(hasEffectMetrics(null), false);
   assert.equal(hasEffectMetrics({ applied: 0, deduped: 0, retried: 0 }), false);
   assert.equal(
     effectMetricsSummary({ applied: 4, deduped: 1, retried: 1 }),
-    '4 applied, 1 deduped, 1 retried',
+    'Jira changes: 4 written, 1 duplicate skipped, 1 retried.',
   );
   assert.equal(hasEffectMetrics({ applied: 0, deduped: 0, retried: 1 }), true);
 });
@@ -137,17 +148,30 @@ test('sub-agent lines show the brief and stay empty without one', () => {
     },
   });
   assert.equal(lines.length, 4);
-  assert.match(lines[0], /research/);
-  assert.match(lines[1], /searchIssues/);
+  assert.equal(lines[0], 'Step 0 · Research: Find refund issues. Goal: Ship refunds');
+  assert.equal(lines[1], 'Can use: searchIssues');
   assert.match(lines[2], /Done when/);
-  assert.match(lines[3], /2048/);
+  assert.equal(lines[3], 'Limits: 4 tool calls, 2048 bytes of output, 1 automatic fix');
+
+  const checklist = subAgentLines({
+    idx: 2,
+    skill: 'risk-review',
+    workerType: 'research',
+    brief: { objective: 'Review risk', allowedTools: [], doneWhen: 'x', budget: { maxToolCalls: 1 }, dependsOn: [0, 1] },
+  });
+  assert.equal(checklist[0], 'Step 2 · Risk review: Review risk');
+  assert.equal(checklist[1], 'Can use: no Jira tools');
+  assert.equal(checklist[3], 'Limits: 1 tool call, 0 bytes of output, 1 automatic fix');
+  assert.equal(checklist[4], 'Waits for: steps 0, 1');
 });
 
 test('empty panel copy tells a Jira user how to start a run', () => {
   const copy = emptyRunCopy();
   assert.equal(copy.header, 'No run yet');
   assert.match(copy.description, /plan this Epic/);
-  assert.match(copy.description, /confirm the plan/);
+  assert.match(copy.description, /Ticket Conductor/);
+  assert.match(copy.description, /"Plan and run this Epic"/);
+  assert.match(copy.description, /confirm it/);
   assert.match(copy.description, /Refresh/);
   assert.doesNotMatch(`${copy.header} ${copy.description}`, /plan-split|workerType|KVS/i);
 });
@@ -169,7 +193,7 @@ test('blocked copy names a schema repair failure and a refused tool call', () =>
   });
   assert.equal(schema.title, 'This run is blocked');
   assert.match(schema.body, /1\. Risk review is blocked/);
-  assert.match(schema.body, /after one repair/);
+  assert.match(schema.body, /after one automatic fix/);
   assert.match(schema.body, /\$\.notes must be an array/);
   assert.match(schema.body, /PAY-12/);
   assert.match(schema.body, /Retry step/);
@@ -210,7 +234,7 @@ test('blocked copy names a schema repair failure and a refused tool call', () =>
       },
     }],
   });
-  assert.match(watchdog.body, /deadline budget was used up/);
+  assert.match(watchdog.body, /time limit on every try/);
   assert.match(watchdog.body, /Retry step/);
 
   const jira = blockedRunCopy({
@@ -233,7 +257,7 @@ test('blocked copy names a schema repair failure and a refused tool call', () =>
       error: { code: 'UNKNOWN_WORKER_TYPE', message: 'Unknown workerType "delegate-agent"' },
     }],
   });
-  assert.match(unknown.body, /worker the app does not run/);
+  assert.match(unknown.body, /step type Conductor does not have/);
 
   assert.equal(blockedRunCopy({ run: { status: 'running' }, steps: [] }), null);
 });
@@ -269,7 +293,7 @@ test('awaiting review names the child issue to move to Done', () => {
   assert.equal(lead.gate, null);
   assert.equal(lead.lead.title, 'Report back, you decide');
   assert.match(lead.lead.body, /The next wave needs a person/);
-  assert.match(lead.lead.body, /conductor continue/);
+  assert.match(lead.lead.body, /"conductor continue"/);
   assert.match(lead.lead.body, /conductor stop/);
   assert.match(lead.lead.body, /In Progress/);
 
@@ -294,10 +318,10 @@ test('budget badge shows used versus cap and the critical-path ETA', () => {
   });
   assert.equal(copy.label, 'Within budget');
   assert.equal(copy.over, false);
-  assert.match(copy.body, /2\/8 steps/);
-  assert.match(copy.body, /1\/28 model calls/);
-  assert.match(copy.body, /12 min of 96 min/);
-  assert.match(copy.body, /ETA 24 min \(steps 0 → 2\)/);
+  assert.equal(
+    copy.body,
+    '2 of 8 steps · 1 of 28 AI calls · 12 min of 96 min used · About 24 min left (longest chain: steps 0 → 2).',
+  );
 
   // What the panel passes: the run row plus the schedule loadRun already attached.
   const fromPanel = budgetBadgeCopy({
@@ -336,11 +360,15 @@ test('budget badge shows used versus cap and the critical-path ETA', () => {
   });
   assert.equal(fromStatus.label, 'Over budget');
   assert.equal(fromStatus.over, true);
-  assert.match(fromStatus.body, /9\/8 steps/);
-  assert.match(fromStatus.body, /0\/28 model calls/);
-  assert.match(fromStatus.body, /0 min of 96 min/);
-  assert.match(fromStatus.body, /Critical path is clear/);
-  assert.match(fromStatus.body, /Past the step cap and the time cap/);
+  assert.match(fromStatus.body, /9 of 8 steps/);
+  assert.match(fromStatus.body, /0 of 28 AI calls/);
+  assert.match(fromStatus.body, /0 min of 96 min used/);
+  assert.match(fromStatus.body, /Nothing left on the longest chain/);
+  assert.match(fromStatus.body, /Over the step limit and the time limit\.$/);
+
+  const unknownEta = budgetBadgeCopy({ budget: {} });
+  assert.equal(unknownEta.label, 'Run budget');
+  assert.match(unknownEta.body, /Time left unknown\.$/);
 });
 
 test('step why reuses the banner sentences and stays short', () => {
@@ -354,7 +382,7 @@ test('step why reuses the banner sentences and stays short', () => {
     },
   };
   const watchdogCopy = blockedRunCopy({ run: { status: 'blocked' }, steps: [watchdog] });
-  assert.equal(stepWhy(watchdog), 'The watchdog retried it until the deadline budget was used up.');
+  assert.equal(stepWhy(watchdog), 'It ran past its time limit on every try, so Conductor stopped retrying it.');
   assert.ok(watchdogCopy.body.includes(stepWhy(watchdog)));
   assert.ok(stepWhy(watchdog).length <= 180);
 
@@ -368,7 +396,7 @@ test('step why reuses the banner sentences and stays short', () => {
       details: ['$.notes must be an array'],
     },
   };
-  assert.match(stepWhy(schema), /after one repair/);
+  assert.match(stepWhy(schema), /after one automatic fix/);
   assert.match(stepWhy(schema), /\$\.notes must be an array/);
 
   const tool = {
@@ -388,7 +416,7 @@ test('step why reuses the banner sentences and stays short', () => {
     status: 'failed',
     error: { code: 'UNKNOWN_WORKER_TYPE', message: 'Unknown workerType "delegate-agent"' },
   };
-  assert.equal(stepWhy(unknown), 'This step names a worker the app does not run.');
+  assert.equal(stepWhy(unknown), 'This step asks for a step type Conductor does not have.');
 
   const gate = {
     idx: 1,
@@ -403,7 +431,7 @@ test('step why reuses the banner sentences and stays short', () => {
 
   assert.equal(
     stepWhy({ status: 'running', attempt: 2, workerType: 'research' }),
-    'Watchdog retry, attempt 2.',
+    'Retried automatically after it stalled (retry 2).',
   );
   assert.equal(stepWhy({ status: 'running', attempt: 0, workerType: 'research' }), '');
   assert.equal(stepWhy({ status: 'done', attempt: 2 }), '');
@@ -486,4 +514,166 @@ test('the panel renders the four copy helpers', () => {
     'forkRun',
     'exportRunTrace',
   ]);
+});
+
+test('internal statuses read as plain words on the lozenge', () => {
+  assert.equal(statusLozenge('applying').label, 'Writing');
+  assert.equal(statusLozenge('applied').label, 'Written');
+  assert.equal(statusLozenge('awaiting-review').label, 'Needs your input');
+  assert.equal(statusLozenge('running').label, 'Running');
+});
+
+test('worker and effect names are plain words, with the stored value as fallback', () => {
+  assert.equal(workerLabel('research'), 'Research');
+  assert.equal(workerLabel('draft-spec'), 'Draft spec');
+  assert.equal(workerLabel('check-deps'), 'Check dependencies');
+  assert.equal(workerLabel('summarize'), 'Summary');
+  assert.equal(workerLabel('approval'), 'Approval');
+  assert.equal(workerLabel('test-plan'), 'Test plan');
+  assert.equal(workerLabel('delegate-agent'), 'delegate-agent');
+  assert.equal(workerLabel(undefined), 'Step');
+  assert.equal(workerLabel('constructor'), 'constructor');
+
+  // Every effect kind the store can write has its own label.
+  const labels = EFFECT_KINDS.map((kind) => effectKindLabel(kind));
+  assert.equal(new Set(labels).size, EFFECT_KINDS.length);
+  for (const [index, label] of labels.entries()) {
+    assert.notEqual(label, EFFECT_KINDS[index]);
+  }
+  assert.equal(effectKindLabel('createIssue'), 'Create child issue');
+  assert.equal(effectKindLabel('closeIssue'), 'Close issue (undo)');
+  assert.equal(effectKindLabel('mystery'), 'mystery');
+  assert.equal(effectKindLabel(undefined), 'Jira change');
+
+  assert.equal(stepList([3]), 'step 3');
+  assert.equal(stepList([0, 1]), 'steps 0, 1');
+  assert.equal(stepList([]), '');
+});
+
+test('a Jira change row names the step and issue, never the request key', () => {
+  const steps = [{ stepId: 's1', idx: 1 }];
+  assert.equal(
+    effectRowCopy({ requestKey: 'abc123', kind: 'comment', stepId: 's1', result: { issueKey: 'PAY-102' } }, steps),
+    'Add comment · step 1 · PAY-102',
+  );
+  assert.equal(
+    effectRowCopy({ requestKey: 'abc123', kind: 'comment', stepId: null, payload: { issueKey: 'PAY-1' } }, steps),
+    'Add comment · Epic · PAY-1',
+  );
+  assert.equal(effectRowCopy({ kind: 'createIssue', stepId: 'gone' }, steps), 'Create child issue');
+  assert.doesNotMatch(effectRowCopy({ requestKey: 'abc123', kind: 'transition', stepId: 's1' }, steps), /abc123/);
+});
+
+test('memory lines drop the app header and name the type', () => {
+  assert.equal(memoryLine({ memType: 'decision', text: 'Keep the ledger' }), 'Decision: Keep the ledger');
+  assert.equal(
+    memoryLine({ memType: 'fact', text: '[Conductor memory]\nRefunds settle   next day' }),
+    'Fact: Refunds settle next day',
+  );
+  assert.equal(memoryLine({ memType: 'other', text: 'x' }), 'Note: x');
+  assert.equal(memoryLine(null), 'Note: ');
+});
+
+test('lesson status and the lesson small print are readable', () => {
+  assert.equal(lessonStatusLabel('proposed'), 'Proposed');
+  assert.equal(lessonStatusLabel('accepted'), 'Accepted');
+  assert.equal(lessonStatusLabel('rejected'), 'Rejected');
+  assert.equal(lessonStatusLabel('expired'), 'Expired');
+  assert.equal(lessonStatusLabel('odd'), 'odd');
+
+  assert.equal(formatDay(Date.UTC(2026, 11, 4, 23, 59)), '2026-12-04');
+  assert.equal(formatDay(0), '');
+  assert.equal(formatDay(undefined), '');
+
+  const from = Date.UTC(2026, 10, 20);
+  const to = Date.UTC(2026, 11, 20);
+  assert.equal(
+    lessonMetaLine({ lessonId: 'les-1', votes: 1, confidence: 0.8, scope: 'project', validFrom: from, validTo: 0 }),
+    'les-1 · 1 vote · confidence 0.80 · applies to this project · valid since 2026-11-20',
+  );
+  assert.equal(
+    lessonMetaLine({ lessonId: 'les-2', votes: 3, confidence: 0.55, scope: 'global', validFrom: from, validTo: to }),
+    'les-2 · 3 votes · confidence 0.55 · applies to all projects · valid 2026-11-20 to 2026-12-20',
+  );
+  // Raw epoch milliseconds never reach the panel.
+  assert.doesNotMatch(lessonMetaLine({ lessonId: 'les-3', validFrom: from }), /\d{10,}/);
+});
+
+test('replay copy is built from the structured result and says nothing was written', () => {
+  assert.equal(
+    replaySummaryCopy({
+      changedSteps: [],
+      effects: [{ verdict: 'already-applied-skipped' }, { verdict: 'already-applied-skipped' }, { verdict: 'would-apply' }],
+      lessons: { newer: [] },
+    }),
+    'Run against Jira as it is today, every step would produce the same result. 2 Jira changes from this run already happened and would be skipped. Replay wrote nothing.',
+  );
+  assert.equal(
+    replaySummaryCopy({
+      changedSteps: [1],
+      effects: [{ verdict: 'already-applied-skipped' }],
+      lessons: { newer: [{ lessonId: 'les-9' }] },
+    }),
+    'Run against Jira as it is today, step 1 would produce a different result. 1 Jira change from this run already happened and would be skipped. 1 newer lesson would change the plan. Replay wrote nothing.',
+  );
+  // An older resolver shape falls back to its own sentence.
+  assert.equal(replaySummaryCopy({ summary: 'Replay against today\'s Jira.' }), 'Replay against today\'s Jira.');
+  assert.equal(replaySummaryCopy(null), '');
+});
+
+test('every event kind has a plain label on the timeline', () => {
+  for (const kind of EVENT_KINDS) {
+    const label = EVENT_LABELS[kind];
+    assert.equal(typeof label, 'string', `${kind} has a label`);
+    assert.doesNotMatch(label, /[._]|effect|digest|self-heal|replan/i, `${kind} label is plain`);
+  }
+});
+
+/**
+ * Words that mean something inside this codebase but not to a person who
+ * knows Jira. None of them may reach a panel string.
+ */
+const JARGON = /\b(effect|effects|requestKey|request key|discriminator|DAG|consumer|workerType|dependsOn|plan-split|dispatch-run|deduped|dedupe|OTLP|KVS|enqueue|payload|idempotent)\b/i;
+
+test('panel helper strings carry no internal jargon', () => {
+  const samples = [
+    emptyRunCopy().header,
+    emptyRunCopy().description,
+    chaosSummary({ injected: 1, healed: 1, duplicateWrites: 0 }),
+    effectMetricsSummary({ applied: 2, deduped: 1, retried: 1 }),
+    budgetBadgeCopy({ budget: {} }).body,
+    ...subAgentLines({ idx: 0, workerType: 'research', brief: { objective: 'o', allowedTools: ['searchIssues'], doneWhen: 'd', budget: {}, dependsOn: [1], upstream: 'u' } }),
+    ...EFFECT_KINDS.map((kind) => effectKindLabel(kind)),
+    replaySummaryCopy({ changedSteps: [0], effects: [], lessons: { newer: [] } }),
+    awaitingReviewCopy({ run: { status: 'awaiting-review' }, steps: [{ workerType: 'approval', status: 'waiting', title: 'Approve' }] }).gate.body,
+    awaitingReviewCopy({ run: { status: 'awaiting-review' }, steps: [] }).lead.body,
+    ...['SCHEMA_INVALID', 'TOOL_NOT_ALLOWED', 'BUDGET_EXCEEDED', 'WATCHDOG_ATTEMPTS_EXHAUSTED', 'EFFECT_APPLY_FAILED', 'UNKNOWN_WORKER_TYPE', '']
+      .map((code) => blockedRunCopy({ steps: [{ idx: 0, title: 'T', status: 'blocked', error: { code, message: '' } }] }).body),
+    stepWhy({ status: 'running', attempt: 1 }),
+  ];
+  for (const text of samples) {
+    assert.doesNotMatch(text, JARGON, text);
+  }
+});
+
+test('panel source copy carries no internal jargon', () => {
+  const source = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8');
+  // Strings a person reads in the JSX: titles, intros, placeholders,
+  // empty-state text, table headers, and the text between tags.
+  const props = [...source.matchAll(/\b(?:title|intro|placeholder|header|description|label)="([^"]+)"/g)].map((match) => match[1]);
+  const heads = [...source.matchAll(/content: '([^']*)'/g)].map((match) => match[1]);
+  const texts = [...source.matchAll(/>\s*([A-Z][^<>{}]*?)\s*</g)].map((match) => match[1]);
+  const copy = [...props, ...heads, ...texts];
+  assert.ok(copy.length > 30, 'found the panel copy');
+  for (const text of copy) {
+    assert.doesNotMatch(text, JARGON, text);
+  }
+  for (const gone of ['Dependency graph', 'Plan card', 'Export OTLP JSON', 'Sub-agents', 'Replay dry-run', 'No effects yet']) {
+    assert.doesNotMatch(source, new RegExp(gone), gone);
+  }
+  // What is happening now comes before history: banners sit above the tabs.
+  assert.ok(source.indexOf('blockedCopy ? (') < source.indexOf('<Tabs id="conductor-run">'));
+  assert.ok(source.indexOf('reviewCopy?.gate ? (') < source.indexOf('<Tabs id="conductor-run">'));
+  const tabs = [...source.matchAll(/<Tab>([^<]+)<\/Tab>/g)].map((match) => match[1]);
+  assert.deepEqual(tabs, ['Run', 'Timeline', 'Memory', 'Lessons']);
 });
