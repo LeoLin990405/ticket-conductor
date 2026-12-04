@@ -332,6 +332,80 @@ test('createIssue sends project, parent, ADF description, and issue type', async
   }
 });
 
+test('createIssue falls back to the project Task type when Jira refuses Sub-task (team-managed)', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira((path, init) => {
+    if (path === '/rest/api/3/project/TMG') {
+      return jsonResponse({
+        issueTypes: [
+          { name: 'Epic', subtask: false, hierarchyLevel: 1 },
+          { name: 'Subtask', subtask: true, hierarchyLevel: -1 },
+          { name: 'Story', subtask: false, hierarchyLevel: 0 },
+          { name: 'Task', subtask: false, hierarchyLevel: 0 },
+        ],
+      });
+    }
+    const fields = JSON.parse(init.body).fields;
+    if (fields.issuetype.name === 'Sub-task') {
+      return jsonResponse({ errorMessages: [], errors: { issuetype: 'Specify a valid issue type' } }, 400);
+    }
+    return jsonResponse({ key: 'TMG-2' }, 201);
+  });
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'createIssue',
+      payload: { projectKey: 'TMG', parentKey: 'TMG-1', summary: 'Research', issueType: 'Sub-task' },
+      discriminator: 'child-issue',
+    });
+
+    await effectApplierHandler(queue.events[0]);
+
+    assert.deepEqual(jira.calls.map((call) => `${call.method} ${call.path}`), [
+      'POST /rest/api/3/issue',
+      'GET /rest/api/3/project/TMG',
+      'POST /rest/api/3/issue',
+    ]);
+    assert.deepEqual(jira.calls[2].body.fields.issuetype, { name: 'Task' });
+    assert.deepEqual(jira.calls[2].body.fields.parent, { key: 'TMG-1' });
+    const effects = await store.listEffectsByRun(runId);
+    assert.equal(effects[0].status, 'applied');
+    assert.equal(effects[0].result.issueKey, 'TMG-2');
+  } finally {
+    teardown();
+  }
+});
+
+test('createIssue does not retry a 400 that is not about the issue type', async () => {
+  const queue = createFakeQueue();
+  const jira = createFakeJira(() => jsonResponse({ errorMessages: [], errors: { summary: 'You must specify a summary' } }, 400));
+  const { store } = setup({ queue, requestJira: jira.requestJira });
+
+  try {
+    const { runId, stepId } = await seedStep(store);
+    await enqueueEffect({
+      runId,
+      stepId,
+      kind: 'createIssue',
+      payload: { projectKey: 'TC', parentKey: 'TC-1', summary: 'Research', issueType: 'Sub-task' },
+      discriminator: 'child-issue',
+    });
+
+    await effectApplierHandler(queue.events[0]);
+
+    assert.equal(jira.calls.length, 1);
+    const effects = await store.listEffectsByRun(runId);
+    assert.notEqual(effects[0].status, 'applied');
+    assert.match(String(effects[0].lastError ?? effects[0].error ?? JSON.stringify(effects[0])), /summary/);
+  } finally {
+    teardown();
+  }
+});
+
 test('comment applies bodyText as ADF and stores the comment id', async () => {
   const queue = createFakeQueue();
   const jira = createFakeJira(() => jsonResponse({ id: 10001 }));

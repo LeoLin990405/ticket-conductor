@@ -189,7 +189,10 @@ function mentionClauses(words) {
  *    {@link mentionClauses}).
  *
  * Sub-tasks are left out, so a run does not find the child issues it just
- * created for its own steps. The Epic itself is left out too.
+ * created for its own steps. In a team-managed project those children are
+ * Tasks, not sub-tasks. They are created as the app and this search runs as
+ * the app, so `currentUser()` is the app and the reporter clause leaves them
+ * out too. The Epic itself is left out.
  *
  * @param {import('../store/types.js').Run} run
  * @param {{title?: string}} step
@@ -202,6 +205,7 @@ export function defaultResearchJql(run, step) {
     `project = "${escapeQuoted(run.projectKey)}" ` +
     `AND key != "${epic}" ` +
     'AND issuetype not in subTaskIssueTypes() ' +
+    'AND (reporter is EMPTY OR reporter != currentUser()) ' +
     `AND (parent = "${epic}" OR ${mentions}) ` +
     'ORDER BY updated DESC'
   );

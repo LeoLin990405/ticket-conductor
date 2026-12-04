@@ -378,6 +378,44 @@ function createIssueFields(payload) {
 }
 
 /**
+ * A standard (level 0, not subtask) issue type of the project that can be an
+ * Epic's child: `Task` when the project has it, else the first one Jira
+ * lists. Null when the read fails or the only candidate is the type Jira just
+ * refused. Read with the existing `read:jira-work` scope.
+ *
+ * @param {Function} requestJira
+ * @param {string} projectKey
+ * @param {string} rejected
+ * @returns {Promise<string|null>}
+ */
+async function childIssueTypeFor(requestJira, projectKey, rejected) {
+  let response;
+  try {
+    response = await requestJira(
+      `/rest/api/3/project/${encodeURIComponent(projectKey)}`,
+      { headers: { Accept: 'application/json' } },
+    );
+  } catch {
+    return null;
+  }
+  if (!isOk(response)) {
+    return null;
+  }
+  const body = await readJsonBody(response);
+  const types = Array.isArray(body?.issueTypes) ? body.issueTypes : [];
+  const standard = types.filter((type) => (
+    type
+    && typeof type.name === 'string'
+    && type.name.length > 0
+    && type.subtask !== true
+    && Number(type.hierarchyLevel ?? 0) === 0
+    && type.name !== rejected
+  ));
+  const pick = standard.find((type) => type.name.toLowerCase() === 'task') ?? standard[0];
+  return pick ? pick.name : null;
+}
+
+/**
  * Find a Jira transition whose destination status matches `toStatusName`.
  *
  * Jira transition ids are workflow-specific, so the applier must read the
@@ -545,14 +583,33 @@ export async function applyJiraEffect(effect, options) {
 
   if (effect.kind === 'createIssue') {
     const payload = validateCreateIssuePayload(effect.payload);
-    const response = await requestJira('/rest/api/3/issue', {
+    const post = (fields) => requestJira('/rest/api/3/issue', {
       method: 'POST',
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ fields: createIssueFields(payload) }),
+      body: JSON.stringify({ fields }),
     });
+    const fields = createIssueFields(payload);
+    let response = await post(fields);
+    // A team-managed project has no `Sub-task` type (it is `Subtask`), and a
+    // subtask cannot sit directly under an Epic there. Jira answers 400 on
+    // the issuetype field and creates nothing, so one more POST with the
+    // project's own standard type cannot make a second child.
+    if (!isOk(response) && response?.status === 400) {
+      const body = await readErrorBody(response);
+      const fallback = /"issuetype"/.test(body)
+        ? await childIssueTypeFor(requestJira, payload.projectKey, payload.issueType)
+        : null;
+      if (!fallback) {
+        throw new EffectApplyError(
+          `Jira create issue failed with status 400${body ? `: ${body}` : ''}`,
+          { status: 400, kind: effect.kind, body },
+        );
+      }
+      response = await post({ ...fields, issuetype: { name: fallback } });
+    }
     await assertJiraOk(response, 'create issue', effect.kind);
     const body = await readJsonBody(response);
     const issueKey = body?.key ?? body?.issueKey;
