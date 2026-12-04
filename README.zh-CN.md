@@ -19,9 +19,10 @@ Jira 即账本 · 确认后才创建 · Jira 副作用幂等 · Watchdog 自动�
 </div>
 
 > [!NOTE]
-> **当前状态。** Codegeist 2026 的开发阶段作品。两个 agent、七个 action、两个队列 consumer、Watchdog、
-> Flight Recorder 与模拟测试框架都在本仓库里，没有任何东西部署到 production。live 端到端验证只发生在
-> development 站点，排期见 [`docs/milestones.md`](docs/milestones.md)。
+> **当前状态。** Codegeist 2026 参赛作品。两个 agent、七个 action、两个队列 consumer、Watchdog、
+> Flight Recorder 与模拟测试框架都在本仓库里。首批 live 端到端运行已于 2026-12-03 在一个 development
+> 站点上通过（见 [`docs/milestones.md`](docs/milestones.md)）。production 已部署，配置为
+> `CONDUCTOR_LLM=off`，评委可以通过分享链接安装。
 
 ## ✨ 特性
 
@@ -35,6 +36,29 @@ Jira 即账本 · 确认后才创建 · Jira 副作用幂等 · Watchdog 自动�
 - **记忆会影响下一次计划。** run 结束后写一条 `[Conductor memory]` 评论；召回的记忆注入时受 1,536 字节预算约束。
 - **Blast radius 预览。** `previewBlastRadius` 在 dispatch 之前就列出这次计划会产生哪些 Jira 写入。
 - **有模拟测试。** 54 个 `node --test` 测试文件，包括 KVS、队列、Jira REST、Confluence CQL 与 `@forge/llm` 的内存 fake，以及逐场景的 KVS 字节预算。
+
+## 🧑‍⚖️ 试用（评委）
+
+你需要一个自己是管理员、并且**已开启 Rovo** 的 Jira Cloud 站点。如果站点上没有 Rovo 按钮，就无法调用
+Ticket Conductor。这个 app 自己不做任何模型调用（`CONDUCTOR_LLM=off`），所以它写出的评论来自你的
+Epic 文本、Jira 搜索和固定的检查清单。
+
+1. 通过 Devpost 页面上的安装链接安装 app。批准它的四个 scope：
+   `read:jira-work`、`write:jira-work`、`storage:app`、`search:confluence`。
+2. 创建一个公司管理（company-managed）的软件项目，里面放一个 Epic 和几张子工单。想用演示数据的话，
+   照 [`demo/seed.md`](demo/seed.md) 做：项目 `PAY`，Epic 为 "Ship payment refunds"。
+3. 打开这个 Epic。在工单的 **Agents** 菜单里选 **Ticket Conductor**，或者打开 Rovo 对话后在那里选它。
+   让它为这个 Epic 做计划。它会回复一份计划，并在保存前先征求你的同意。
+4. 接受 Rovo 的两次确认：**Plan split** 保存计划，**Dispatch run** 启动执行。Dispatch 之前 Jira
+   里不会创建任何东西。
+5. 打开 Epic 上的 **Conductor run** 面板（标题下方的应用按钮）。如果计划要创建的工单很多，run 会停在
+   一张名为 "Approve blast radius" 的审批子工单上。把这张工单移到 Done，run 才会继续。
+6. 大约一分钟内，每个 step 都会有一张带一条评论的子工单。Epic 上会出现一份 `[Conductor wave]` 报告
+   和一条 `[Conductor memory]` 评论。
+
+已知限制：undo 没有按钮；[`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md)
+里的五个对抗性对话脚本还没有在 live 环境跑过；app 只把数据存在 Forge 托管存储里
+（[`docs/PRIVACY.md`](docs/PRIVACY.md)）。
 
 ## 🧠 架构
 
@@ -128,9 +152,10 @@ forge tunnel                                                                    
 ```
 
 > [!WARNING]
-> **只用于 development 环境。** [`docs/AGENTS-PROTOCOL.md`](docs/AGENTS-PROTOCOL.md) 禁止
-> `forge deploy -e production`，也禁止安装到其他站点。production 部署由协调者负责，仓库里多个文件
-> 因此标注为 "development only"。
+> **Production 归项目所有者。** 所有者在 2026-12-03 批准了一次 production 部署，让评委能拿到安装
+> 链接。production 以 `CONDUCTOR_LLM=off` 和 `CONDUCTOR_APP_ENV=production` 运行，没有设置
+> `DEV_WEBTRIGGER_SECRET`。agent 仍然只部署到 development，如
+> [`docs/AGENTS-PROTOCOL.md`](docs/AGENTS-PROTOCOL.md) 所述。
 
 > [!TIP]
 > `dev-dispatch` 可以不经 Rovo 对话直接 plan 或 dispatch 一次 run。除非请求头里 `x-dev-secret`
@@ -234,13 +259,13 @@ npm run lint                # forge lint；需要 FORGE_EMAIL 与 FORGE_API_TOKE
 | Agent | Forge 没有 agent-to-agent 调用，所以 worker 是队列 consumer，不会被包装成 agent |
 | `rovo:mcp` | Preview，每个 app 一个；外部客户端默认关闭，需站点管理员开启 |
 | 实测证据 | [`tests/scenarios/`](tests/scenarios) 里多个场景标注 "not yet run live"，仓库不会给出相反的说法 |
-| 分发 | 没有 Marketplace 上架、没有 production 部署、没有安装链接 |
+| 分发 | production 已于 2026-12-03 部署；Jira 已开启向任何人分享（Sharing with anyone），链接在 Devpost 表单里。没有发布到 Marketplace |
 
 路线图来自 [`docs/milestones.md`](docs/milestones.md) 与 [`docs/novelty.md`](docs/novelty.md)：
 
 - [ ] 用真实 Router 跑完 [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) 里的五个对抗用例
 - [ ] 让一个外部客户端连上 `rovo:mcp` 并确认 `tools/list`
-- [ ] 在 demo 站点完成 live 端到端验证（M4）
+- [ ] 在 demo 站点完成 live 端到端验证（M4）。happy path 已于 2026-12-03 通过
 - [x] `approval` DAG 节点与按风险触发的 gate（novelty #5），模拟测试已覆盖
 - [x] transition 会记下 `result.before`，undo 才能把状态改回去
 - [ ] `setFields` 与 `restoreFields`（不在 `EFFECT_KINDS` 里，见 [`docs/freeze.md`](docs/freeze.md)）
