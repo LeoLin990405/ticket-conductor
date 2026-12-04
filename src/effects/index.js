@@ -320,7 +320,11 @@ export function setRequestJira(requestJira) {
  *   kind: 'createIssue'|'comment'|'transition'|'closeIssue'|'recordRemovedComment'|'restoreStatus',
  *   payload: any,
  *   discriminator?: unknown,
- * }} input
+ *   stepIdx?: number,
+ * }} input `stepIdx` is the owning step's `idx`, for the journal event
+ *   only. It is not part of the request key or the stored row. A caller
+ *   that already holds the step passes it, so the step is not read again
+ *   (`idx` never changes after `createSteps`). Without it, the step is read.
  * @param {{store?: any, queue?: object|Function}} [options] Test/DI overrides.
  * @returns {Promise<{requestKey: string, created: boolean}>}
  */
@@ -403,8 +407,8 @@ export async function enqueueEffect(input, options = {}) {
     // Replay looks this key up and will not write it to Jira again once the
     // applier has recorded phase `applied`.
     if (typeof input.runId === 'string' && input.runId.length > 0) {
-      let stepIdx;
-      if (typeof input.stepId === 'string' && input.stepId.length > 0 && typeof store.getStep === 'function') {
+      let stepIdx = Number.isInteger(input.stepIdx) ? input.stepIdx : undefined;
+      if (stepIdx === undefined && typeof input.stepId === 'string' && input.stepId.length > 0 && typeof store.getStep === 'function') {
         const owner = await store.getStep(input.stepId);
         if (Number.isInteger(owner?.idx)) {
           stepIdx = owner.idx;
