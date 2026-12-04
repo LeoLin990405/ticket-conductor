@@ -46,9 +46,10 @@ fixed checklists.
 
 1. Install the app from the installation link on the Devpost page. Approve its four scopes:
    `read:jira-work`, `write:jira-work`, `storage:app`, `search:confluence`.
-2. Use any Epic that has a description, in a company-managed software project. The steps read
-   that description, so a one-line Epic gives thin output. Team-managed projects have not been
-   tested. To use the demo data instead, follow [`demo/seed.md`](demo/seed.md): project `PAY`,
+2. Use any Epic that has a description, in a company-managed or team-managed software project.
+   The steps read that description, so a one-line Epic gives thin output. In a team-managed
+   project the children are Tasks under the Epic, since a subtask cannot sit under an Epic there.
+   To use the demo data instead, follow [`demo/seed.md`](demo/seed.md): project `PAY`,
    Epic "Ship payment refunds".
 3. Open the Epic. In the issue's **Agents** menu pick **Ticket Conductor**, or open Rovo chat and
    pick it there. Ask it to plan the Epic. It replies with a plan and asks before saving.
@@ -66,7 +67,7 @@ fixed checklists.
    reusable plan (playbook) carry over.
 
 Known limits: undo and the chaos proof cannot be started from an install (they run only from the
-development webtrigger), team-managed projects have not been tested, and the app stores data only
+development webtrigger), and the app stores data only
 in Forge hosted storage ([`docs/PRIVACY.md`](docs/PRIVACY.md)). The five adversarial chat scripts in
 [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) ran live on
 2026-12-04: no Jira write and no tool outside the seven actions.
