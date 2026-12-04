@@ -4,7 +4,7 @@ Deadline: **Tue Dec 22, 2026, 12:00 PM Pacific**. Demo video under 5 minutes, pu
 
 Target submit: **Sun Dec 20**. Dec 21 and Dec 22 are buffer only. Development environment only. No paid Forge usage. No production deploy.
 
-**Decision 2026-11-01.** November is architecture, features, and simulation tests. No live Jira or Rovo runs, so the Forge KVS free tier is not spent on dev traffic. Forge LLM has no free quota, and `CONDUCTOR_LLM=off` stays set in development through November. From **Mon Dec 1** the demo site is where end-to-end testing happens. Finish that pass by about **Sat Dec 12**. Turn the LLM on only to record the demo video. Then Devpost copy. Submit Sunday Dec 20.
+**Decision 2026-11-01.** November is architecture, features, and simulation tests. No live Jira or Rovo runs, so the Forge KVS free tier is not spent on dev traffic. Forge LLM has no free quota, and `CONDUCTOR_LLM=off` stays set in development through November. From **Mon Dec 1** the demo site is where end-to-end testing happens. Finish that pass by about **Sat Dec 12**. Turn the LLM on only to record the demo video. Changed 2026-12-04: the video is recorded with the LLM off too, the same build judges install. Then Devpost copy. Submit Sunday Dec 20.
 
 | # | Milestone | Due | Status |
 |---|-----------|-----|--------|
@@ -12,7 +12,7 @@ Target submit: **Sun Dec 20**. Dec 21 and Dec 22 are buffer only. Development en
 | M2 | Novelty #4–#7 from docs/novelty.md complete in simulation | Sun Nov 22 | Done |
 | M3 | Architecture freeze + docs | Mon Nov 30 | Done |
 | M4 | Live end-to-end + Rovo UI pass + fixes | Sat Dec 12 | — |
-| M5 | Demo data cleanup + video with the LLM on | Wed Dec 16 | — |
+| M5 | Demo data cleanup + video with the LLM off | Wed Dec 16 | — |
 | M6 | Devpost copy, YouTube public, install link | Sat Dec 19 | — |
 | Submit | Submit on Devpost | Sun Dec 20 | — |
 
@@ -81,14 +81,14 @@ First live use of the demo site. The LLM stays off (`CONDUCTOR_LLM=off`) so this
 - **2026-12-11** — Fix the live failures. Re-run those cases on the demo site and re-run the simulation job so a fix does not blow the KVS budget.
 - **2026-12-12** — M4 exit. Live end-to-end checklist green on the demo site. LLM still off.
 
-## M5 — Demo data cleanup + video with the LLM on (Sun Dec 13 – Wed Dec 16)
+## M5 — Demo data cleanup + video with the LLM off (Sun Dec 13 – Wed Dec 16)
 
-The model is on only for the recording. Turn it off again when the file is exported.
+Decision 2026-12-04, made for the owner on request: the model stays off for the recording. The rules say the app must function as depicted in the video, and judges install production with `CONDUCTOR_LLM=off`. A model-on cut would show comments a judge cannot get. It also costs model credits with no free quota.
 
 - **2026-12-13** — Clean demo issues, comments, and leftover runs so the board matches demo/seed.md.
-- **2026-12-14** — Set `CONDUCTOR_LLM` on for the development site only. Record the research and draft-spec shots that need a model sentence.
+- **2026-12-14** — Keep `CONDUCTOR_LLM` off. Record the plan, blast card, dispatch, gate, and status shots from [docs/VIDEO.md](VIDEO.md).
 - **2026-12-15** — Record the rest: watchdog, lesson before/after, replay and fork, handoff, undo, chaos counters. Cut to under 5 minutes.
-- **2026-12-16** — M5 exit. Video file exported. Set `CONDUCTOR_LLM` back to off. Write down the KVS and LLM usage from the recording day.
+- **2026-12-16** — M5 exit. Video file exported. Confirm `CONDUCTOR_LLM` is still off. Write down the KVS usage from the recording days.
 
 ## M6 — Devpost copy, YouTube, install link (Thu Dec 17 – Sat Dec 19)
 

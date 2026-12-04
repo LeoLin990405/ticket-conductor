@@ -38,7 +38,7 @@ Record on the development site in the M5 window, after [demo/seed.md](../demo/se
 
 Rovo's own confirm card is what a person accepts. `dispatchRun` does not read a confirm field. `plan-split` is CREATE and `dispatch-run` is UPDATE, so the product shows that card.
 
-Undo has no Rovo action and no panel button. Run `enqueueCompensations` off camera, the way scenario `blast-undo` does, then film the board and the Jira changes list.
+Undo has no Rovo action and no panel button. Start it off camera with the development webtrigger's undo body (`devDispatchWebtrigger`, which calls `planCompensations` and `enqueueCompensations`), then film the board and the Jira changes list. Put an on-screen caption "Development site only" on the undo shot and the chaos shot: a judge install cannot start either. Judges install the same model-off build this page records, so every other shot is what an install does.
 
 The budget and the ETA are the Rovo reply from `get-run-status` and the header badge from `budgetBadgeCopy`. `loadRun` attaches `schedule`. The panel header draws the status lozenge, that badge, and, once a counter has moved, the chaos line. Film the reply and the badge. Hover the waiting-gate lozenge. The tooltip text is `stepWhy`, clipped to 180 characters. `runWhy` is the run lozenge, and only while the run is awaiting review. `planning` does not poll.
 
