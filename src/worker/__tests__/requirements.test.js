@@ -70,3 +70,15 @@ test('an access rule without must or should still makes the three-line spec', ()
   assert.ok(top3.includes('A user can only export invoices from accounts they can see.'), top3.join(' | '));
   assert.ok(goalRequirements('Only admins can delete a ledger line.').includes('Only admins can delete a ledger line.'));
 });
+
+test('a scope sentence does not push a real rule out of a three-line spec', () => {
+  // Seen in the harness on 2026-12-05: "This Epic owns the refund API..."
+  // shared "refund" and "api" with the step and beat the webhook rule.
+  const rules = goalRequirements(PAY_GOAL);
+  const picked = relevantRequirements(rules, 'Draft the refund API spec Idempotent on payment id', 3);
+  assert.equal(picked.length, 3);
+  assert.ok(picked.every((rule) => !rule.startsWith('This Epic owns')), picked.join(' | '));
+  assert.ok(picked.some((rule) => rule.includes('refund.succeeded must keep')), picked.join(' | '));
+  // A "This feature must..." sentence still says what must happen.
+  assert.ok(goalRequirements('This feature must load in two seconds. Reports are blue.').includes('This feature must load in two seconds.'));
+});

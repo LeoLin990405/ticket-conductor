@@ -390,7 +390,7 @@ test('a thrown model call leaves the deterministic research comment', async () =
   assert.match(result.output.summary, /Found 1 related issue/);
   assert.equal(result.effects.length, 1);
   assert.equal(result.effects[0].kind, 'comment');
-  assert.match(result.effects[0].payload.bodyText, /deterministic fallback/);
+  assert.match(result.effects[0].payload.bodyText, /Source: built-in rules, no model call\./);
 });
 
 test('draft-spec keeps plan acceptance criteria and only comments on the child', async () => {

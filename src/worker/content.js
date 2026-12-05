@@ -37,7 +37,7 @@ import {
   summarizeUserPrompt,
   SYSTEM_PROMPT,
 } from './prompts.js';
-import { gatherResearch, loadUpstream, normalizeLinks } from './sources.js';
+import { gatherResearch, loadUpstream, normalizeLinks, researchSubjectWords } from './sources.js';
 import { inProject } from './projectScope.js';
 import { goalHeadline, goalRequirements, relevantRequirements, requirementText } from './requirements.js';
 import { stripPlaybookName } from '../memory/playbook.js';
@@ -189,18 +189,46 @@ function noteFallback(ctx, kind, llm) {
 }
 
 /**
+ * Why a retrieved issue is in the research comment, without a model.
+ *
+ * The description excerpt is the best reason when the issue has one. An
+ * issue with no description used to repeat its own title here
+ * ("PAY-3 Define the refund API — Define the refund API"). Now the line
+ * names the search's subject words the title contains, then the type and
+ * status Jira returned. Nothing is guessed: each part is read off the
+ * search result.
+ *
+ * @param {Record<string, any>} issue
+ * @param {string[]} words Subject words of the search, best first.
+ * @returns {string}
+ */
+export function issueReason(issue, words = []) {
+  if (issue.excerpt) return issue.excerpt;
+  const title = String(issue.summary || '').toLowerCase();
+  // "refunds" in the search still matches "refund" in a title.
+  const stem = (/** @type {string} */ word) => word.toLowerCase().replace(/(ing|es|s)$/, '');
+  const hits = words.filter((word) => word && title.includes(stem(word)));
+  const parts = [];
+  if (hits.length > 0) parts.push(`Mentions ${hits.join(', ')}.`);
+  const meta = [issue.issueType, issue.status].filter(Boolean).join(', ');
+  if (meta) parts.push(`${meta}.`);
+  return parts.length > 0 ? parts.join(' ') : 'Related issue.';
+}
+
+/**
  * @param {Array<Record<string, any>>} issues
  * @param {Array<Record<string, any>>} pages
+ * @param {string[]} [words] Subject words of the search.
  * @returns {Array<Record<string, any>>}
  */
-function fallbackFindings(issues, pages) {
+function fallbackFindings(issues, pages, words = []) {
   return [
     ...issues.slice(0, 8).map((issue) => ({
       source: 'jira',
       key: issue.key,
       title: issue.summary,
       url: issue.url || '',
-      why: issue.excerpt || issue.summary || issue.status || 'Related issue.',
+      why: issueReason(issue, words),
     })),
     ...pages.slice(0, 5).map((page) => ({
       source: 'confluence',
@@ -281,7 +309,7 @@ export async function composeResearch(step, ctx) {
   const gathered = await gatherResearch(step, ctx);
   const killCheckpoint = beginFaultCheckpoint(ctx, 'after-evidence');
   if (killCheckpoint) await killCheckpoint;
-  const findings = fallbackFindings(gathered.issues, gathered.pages);
+  const findings = fallbackFindings(gathered.issues, gathered.pages, researchSubjectWords(ctx.run, step));
   let summary = gathered.issues.length === 0
     ? `No related issues found for "${step.title}".`
     : `Found ${gathered.issues.length} related issue(s): ${gathered.issues
@@ -642,6 +670,41 @@ function renderDepsAdf(output) {
 }
 
 /**
+ * What an open link means for the checked issue, read from the Jira link
+ * phrase. `simplifyLinks` stores the phrase as seen from the checked issue:
+ * "is blocked by" means the other issue blocks it.
+ *
+ * - `blocker`: the other issue has to finish first.
+ * - `downstream`: the other issue waits on the checked one.
+ * - `related`: any other phrase ("relates to", "duplicates", "clones").
+ *
+ * @param {{type?: string}} link
+ * @returns {'blocker'|'downstream'|'related'}
+ */
+export function linkRole(link) {
+  const phrase = String(link?.type || '').toLowerCase();
+  if (/\bis blocked by\b|\bdepends on\b|\bis caused by\b|\brequires\b/.test(phrase)) return 'blocker';
+  if (/\bblocks\b|\bis depended on by\b|\bcauses\b|\bis required by\b/.test(phrase)) return 'downstream';
+  return 'related';
+}
+
+/**
+ * @param {{key: string, status?: string, type?: string}} link
+ * @param {'blocker'|'downstream'|'related'} role
+ * @param {string} issueKey
+ * @returns {string}
+ */
+function linkRisk(link, role, issueKey) {
+  // The status is not repeated: the comment prints it next to the key.
+  // Each risk is stored on the step output, so a shorter line is fewer KVS
+  // bytes on every later read of the run.
+  const phrase = link.type ? ` (${link.type})` : '';
+  if (role === 'blocker') return `Blocks ${issueKey}${phrase}. Finish it first.`;
+  if (role === 'downstream') return `Waits on ${issueKey}${phrase}.`;
+  return `Related${phrase}, not blocking.`;
+}
+
+/**
  * @param {import('../store/types.js').Step} step
  * @param {any} ctx
  * @returns {Promise<{output: object, effects: Array<object>}>}
@@ -666,18 +729,26 @@ export async function composeDeps(step, ctx) {
       ? input.doneStatuses.map((status) => String(status).toLowerCase())
       : ['done', 'closed', 'resolved', 'complete'],
   );
+  // `blockers` keeps its stored meaning (every link that is not done), so
+  // older runs and the sub-agent schema read the same key.
   const blockers = links.filter(
     (link) => !doneStatuses.has(String(link.status).toLowerCase()),
   );
+  const blocking = blockers.filter((link) => linkRole(link) === 'blocker');
   const summary = links.length === 0
     ? `No linked issues on ${issueKey}.`
-    : `${links.length} linked issue(s) on ${issueKey}; ${blockers.length} not done.`;
-  const fallbackRisks = blockers.map((link) => ({
-    key: link.key,
-    summary: link.summary,
-    status: link.status,
-    risk: `${link.key} is ${link.status || 'not done'}${link.type ? ` (${link.type})` : ''}.`,
-  }));
+    : `${links.length} linked issue(s) on ${issueKey}; ${blockers.length} not done, ${blocking.length} blocking.`;
+  // Blockers first, then work that waits on this issue, then the rest.
+  const order = { blocker: 0, downstream: 1, related: 2 };
+  const fallbackRisks = blockers
+    .map((link, index) => ({ link, index, role: linkRole(link) }))
+    .sort((a, b) => order[a.role] - order[b.role] || a.index - b.index)
+    .map(({ link, role }) => ({
+      key: link.key,
+      summary: link.summary,
+      status: link.status,
+      risk: linkRisk(link, role, issueKey),
+    }));
 
   /** @type {Record<string, any>} */
   let output = {

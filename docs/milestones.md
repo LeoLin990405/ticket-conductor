@@ -104,6 +104,13 @@ Decision 2026-12-04, made for the owner on request: the model stays off for the 
 
 ## Status log
 
+- **Model-off output pass, 2026-12-05** — What a judge reads in the child comments with `CONDUCTOR_LLM` off, checked in the e2e harness on the PAY-1 seed. No new action, resolver, entity, attribute, event kind or scope.
+  - **Footer.** "Source: deterministic fallback (Forge LLM unavailable)." read like a fault on the build judges install. It is now "Source: built-in rules, no model call."
+  - **Research.** An issue with no description repeated its own title as the reason ("PAY-3 Define the refund API — Define the refund API"). The reason now names the search words the title contains, then type and status ("Mentions refund. Story, To Do.").
+  - **Spec.** "This Epic owns the refund API, the ledger line, and the webhook handler" shared words with every step and pushed the webhook rule out of the three-line spec. A "This Epic/feature…" sentence without must/should is scope now, not a rule, and "refund.succeeded" also counts as "refund".
+  - **Dependencies.** Every open link was a risk, worded the same. Now a link that blocks the Epic comes first ("Blocks PAY-1 (is blocked by). Finish it first."), then work that waits on it, then related links marked "not blocking". The summary adds "N blocking". `blockers` on the step output keeps its old meaning.
+  - **Checks.** `npm test` 475 pass, headroom 35 pass with approval-trigger writes at 90.8% and blast-preview at 90.9% of their caps (warn, no cap raised). Not run live yet.
+
 - **Production 2.5.0, deployed 2026-12-04 (night)** — Main 8e1464f, after #117 and #118 were squash-merged with CI green, on the owner's "Merge and deploy".
   - **Included since 2.4.0.** #116 (no invented goals in the router and handoff prompts, docs), #117 (the frozen Jira client fix: 2.4.0 failed every step), #118 (child issues in team-managed projects, research leaves out issues the app reported, access rules kept in the spec, cancel rule in the router prompt, docs).
   - **Checks.** `npm test` 472 pass, `npm run test:headroom` 35 pass (two scenarios warn at 90.1% of their write caps), `forge lint` clean. `manifest.yml` is unchanged since 2.2.0, so no new scope and no new consent. All 16 production indexes ACTIVE. Variables unchanged: `CONDUCTOR_LLM=off`, `CONDUCTOR_APP_ENV=production`.
