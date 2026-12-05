@@ -261,9 +261,14 @@ export function runChecklist({ skill, brief, step, run, epicText }) {
   const goal = stripInstruction(run?.goal);
   const description = typeof epicText === 'string' ? epicText.trim() : '';
   // When the goal already holds the description, it is one source.
+  // Otherwise the description comes first and the goal adds only sentences
+  // that read as rules. The goal is often the chat request itself, and
+  // without `rulesOnly` its every sentence became a "rule" when it had none
+  // (live run 5da72441 listed "Plan a run for PAY-1 with exactly two
+  // independent steps…" as a risk and as a test case).
   const squash = (/** @type {string} */ value) => value.replace(/\s+/g, ' ').trim().toLowerCase();
   const sources = description && !squash(goal).includes(squash(description))
-    ? [goalRequirements(description), goalRequirements(goal)]
+    ? [goalRequirements(description), goalRequirements(goal, 8, { rulesOnly: true })]
     : [goalRequirements(goal)];
   // The skill file holds the general checks. The goal-specific lines come
   // from the Epic itself: its rule sentences that match this step. Without

@@ -825,7 +825,9 @@ export function budgetBadgeCopy(source) {
     label: !known ? 'Run budget' : over ? 'Over budget' : 'Within budget',
     appearance: !known ? 'default' : over ? 'removed' : 'success',
     over,
-    body: `${usedSteps} of ${maxSteps} steps · ${usedCalls} of ${maxCalls} AI calls · ${elapsed} of ${wall} used · ${tail}`,
+    // "planned steps": the budget counts the plan's steps, not the final
+    // summary step, while the progress line above lists every step.
+    body: `${usedSteps} of ${maxSteps} planned steps · ${usedCalls} of ${maxCalls} AI calls · ${elapsed} of ${wall} used · ${tail}`,
   };
 }
 
@@ -1192,12 +1194,18 @@ export function runStageCopy(detail) {
  * @returns {string}
  */
 export function runProgressCopy(steps, runStatus) {
-  const list = Array.isArray(steps) ? steps : [];
-  if (list.length === 0 || runStatus === 'planning') return '';
+  const all = Array.isArray(steps) ? steps : [];
+  if (all.length === 0 || runStatus === 'planning') return '';
+  // The final summary step is not a planned step. Counting it here gave
+  // "3 of 3 steps done" right above the budget line's "2 of 8 steps" (seen
+  // live, run 5da72441). It gets its own short clause instead.
+  const summary = all.find((step) => step?.workerType === 'summarize');
+  const list = all.filter((step) => step !== summary);
   /** @param {string[]} statuses */
   const count = (statuses) => list.filter((step) => statuses.includes(step?.status)).length;
   const done = count(['done']);
-  const parts = [`${done} of ${list.length} ${plural(list.length, 'step')} done`];
+  const noun = summary ? 'planned step' : 'step';
+  const parts = [`${done} of ${list.length} ${plural(list.length, noun)} done`];
   const running = count(['running']);
   const queued = count(['queued']);
   const waiting = count(['waiting']);
@@ -1206,8 +1214,21 @@ export function runProgressCopy(steps, runStatus) {
   if (queued > 0) parts.push(`${queued} about to start`);
   if (waiting > 0) parts.push(`${waiting} waiting for earlier steps`);
   if (stopped > 0) parts.push(`${stopped} stopped`);
+  if (summary) parts.push(SUMMARY_CLAUSE[summary.status] || 'summary waits for the steps');
   return parts.join(' · ');
 }
+
+/**
+ * The summary step's clause in {@link runProgressCopy}, by status.
+ *
+ * @constant {Readonly<Record<string, string>>}
+ */
+const SUMMARY_CLAUSE = Object.freeze({
+  done: 'summary done',
+  running: 'summary running',
+  failed: 'summary stopped',
+  blocked: 'summary stopped',
+});
 
 /**
  * A note for a run made by Fork run. `forkRun` stores `forkedFromRunId`

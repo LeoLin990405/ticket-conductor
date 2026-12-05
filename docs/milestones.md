@@ -104,6 +104,13 @@ Decision 2026-12-04, made for the owner on request: the model stays off for the 
 
 ## Status log
 
+- **Four parallel in-freeze PRs, merged and checked live, 2026-12-05** — #122 (step output no longer copied into the `step.succeeded` event; replay keeps the old fallback), #123 (risk-review and test-plan: Epic rules first, no repeats), #124 (action replies say why when nothing is found or a call is refused), #125 (panel copy and states for judges). Each was built in its own session and worktree; none touched the same file. Merged together: `npm test` 527 pass, headroom 35 pass with no warning (approval-trigger writes 89.7%, the highest), `forge lint` clean. Development from main 45de673.
+  - **Live, run `5da72441` on PAY-1.** `get-run-status` for PAY-6 (no run): the agent said no run was found and gave the reasons and a next step. Plan card, dispatch card, two steps plus summary, `done`, no error in the logs. Panel: "Run finished" banner naming PAY-62 and PAY-63, plan notes, steps table with the child keys.
+  - **Bug found live, fixed in this PR.** The agent stored the chat request as the goal ("Plan a run for PAY-1 with exactly two independent steps…"). With the Epic description known, the checklist still took the goal as a second source, and a goal with no rule sentence returned every sentence as a rule. PAY-62 and PAY-63 each listed the chat request as a risk and as a test case, which pushed out the webhook rule. Now the goal adds only sentences that read as rules when the description is known; with no description the old fallback stays.
+  - **Panel counts.** "3 of 3 steps done" sat above "2 of 8 steps": the first counted the summary step, the second the plan. Now "2 of 2 planned steps done · summary done" and "2 of 8 planned steps".
+  - **Usage after the run:** KVS reads 0.0182 GB, writes 0.0026 GB, functions 275.2 GB-s, LLM 0, $0.
+  - **Left on the site.** PAY-62, PAY-63 and run `5da72441` join the 12-13 cleanup.
+
 - **Production 2.6.0, deployed 2026-12-05** — Main bc5b9c6, after #120 was squash-merged with CI green, on the owner's "Deploy production".
   - **Included since 2.5.0.** #119 (docs) and #120 (model-off output: footer, research reasons, scope sentences out of specs, blocker roles in check-deps).
   - **Checks.** `npm test` 475 pass before the deploy. `manifest.yml` is unchanged since 2.2.0, so no new scope and no new consent. All 16 production indexes ACTIVE. Variables unchanged: `CONDUCTOR_LLM=off`, `CONDUCTOR_APP_ENV=production`.

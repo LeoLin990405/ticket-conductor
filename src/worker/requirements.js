@@ -246,12 +246,20 @@ export function requirementText(goal, description) {
  *
  * @param {unknown} goal
  * @param {number} [max]
+ * @param {{rulesOnly?: boolean}} [options] `rulesOnly`: return nothing
+ *   when no sentence reads as a rule.
  * @returns {string[]}
  */
-export function goalRequirements(goal, max = 8) {
+export function goalRequirements(goal, max = 8, options = {}) {
   const clean = stripPlaybookName(goal).goal;
   const all = candidates(clean);
   const rules = all.filter((entry) => entry.tier > 0);
+  // `rulesOnly` turns the "every sentence" fallback off. A caller that
+  // already has the Epic description uses it for the stored goal: that goal
+  // is often the chat request ("Plan a run for PAY-1 with exactly two
+  // steps…"), which states no rule and is not one (seen live, run
+  // 5da72441, 2026-12-05).
+  if (rules.length === 0 && options.rulesOnly) return [];
   const chosen = (rules.length > 0 ? rules : all)
     .map((entry, index) => ({ ...entry, index }))
     .sort((a, b) => b.tier - a.tier || a.index - b.index);

@@ -333,7 +333,7 @@ test('budget badge shows used versus cap and the critical-path ETA', () => {
   assert.equal(copy.over, false);
   assert.equal(
     copy.body,
-    '2 of 8 steps · 1 of 28 AI calls · 12 min of 96 min used · About 24 min left (longest chain: steps 0 → 2).',
+    '2 of 8 planned steps · 1 of 28 AI calls · 12 min of 96 min used · About 24 min left (longest chain: steps 0 → 2).',
   );
 
   // What the panel passes: the run row plus the schedule loadRun already attached.
@@ -373,7 +373,7 @@ test('budget badge shows used versus cap and the critical-path ETA', () => {
   });
   assert.equal(fromStatus.label, 'Over budget');
   assert.equal(fromStatus.over, true);
-  assert.match(fromStatus.body, /9 of 8 steps/);
+  assert.match(fromStatus.body, /9 of 8 planned steps/);
   assert.match(fromStatus.body, /0 of 28 AI calls/);
   assert.match(fromStatus.body, /0 min of 96 min used/);
   assert.match(fromStatus.body, /Nothing left on the longest chain/);
