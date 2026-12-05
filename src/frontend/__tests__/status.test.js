@@ -149,9 +149,9 @@ test('sub-agent lines show the brief and stay empty without one', () => {
   });
   assert.equal(lines.length, 4);
   assert.equal(lines[0], 'Step 0 · Research: Find refund issues. Goal: Ship refunds');
-  assert.equal(lines[1], 'Can use: searchIssues');
+  assert.equal(lines[1], 'Can use: Jira search');
   assert.match(lines[2], /Done when/);
-  assert.equal(lines[3], 'Limits: 4 tool calls, 2048 bytes of output, 1 automatic fix');
+  assert.equal(lines[3], 'Limits: 4 Jira lookups, 2 KB of output, 1 automatic fix');
 
   const checklist = subAgentLines({
     idx: 2,
@@ -161,17 +161,23 @@ test('sub-agent lines show the brief and stay empty without one', () => {
   });
   assert.equal(checklist[0], 'Step 2 · Risk review: Review risk');
   assert.equal(checklist[1], 'Can use: no Jira tools');
-  assert.equal(checklist[3], 'Limits: 1 tool call, 0 bytes of output, 1 automatic fix');
+  assert.equal(checklist[3], 'Limits: 1 Jira lookup, 0 bytes of output, 1 automatic fix');
   assert.equal(checklist[4], 'Waits for: steps 0, 1');
 });
 
 test('empty panel copy tells a Jira user how to start a run', () => {
   const copy = emptyRunCopy();
-  assert.equal(copy.header, 'No run yet');
-  assert.match(copy.description, /plan this Epic/);
+  assert.equal(copy.header, 'Nothing planned for this Epic yet');
+  // Where to start: the issue's Agents menu or Rovo chat, the agent's
+  // name, and the starter chip, exactly as manifest.yml spells them.
+  assert.match(copy.description, /Agents menu/);
+  assert.match(copy.description, /Rovo chat/);
   assert.match(copy.description, /Ticket Conductor/);
   assert.match(copy.description, /"Plan and run this Epic"/);
-  assert.match(copy.description, /confirm it/);
+  // The two confirmation cards, by their titles.
+  assert.match(copy.description, /Plan split card/);
+  assert.match(copy.description, /Dispatch run card/);
+  assert.match(copy.description, /Nothing is created in Jira before Dispatch run/);
   assert.match(copy.description, /Refresh/);
   assert.doesNotMatch(`${copy.header} ${copy.description}`, /plan-split|workerType|KVS/i);
 });
@@ -194,9 +200,11 @@ test('blocked copy names a schema repair failure and a refused tool call', () =>
   assert.equal(schema.title, 'This run is blocked');
   assert.match(schema.body, /1\. Risk review is blocked/);
   assert.match(schema.body, /after one automatic fix/);
-  assert.match(schema.body, /\$\.notes must be an array/);
-  assert.match(schema.body, /PAY-12/);
-  assert.match(schema.body, /Retry step/);
+  // The validator's JSON path is not judge copy.
+  assert.doesNotMatch(schema.body, /\$\.notes|schema/);
+  assert.match(schema.body, /child issue is PAY-12/);
+  // What Retry step does, in plain words.
+  assert.match(schema.body, /Retry step runs it again from the start\. Jira changes it already made are not made a second time\./);
 
   const tool = blockedRunCopy({
     run: { status: 'blocked' },
@@ -219,7 +227,7 @@ test('blocked copy names a schema repair failure and a refused tool call', () =>
     steps: [{ idx: 0, title: 'Research', status: 'failed' }],
   });
   assert.equal(failed.title, 'This run failed');
-  assert.match(failed.body, /no retries left/);
+  assert.match(failed.body, /no automatic retries left/);
   assert.match(failed.body, /Retry step/);
 
   const watchdog = blockedRunCopy({
@@ -257,7 +265,12 @@ test('blocked copy names a schema repair failure and a refused tool call', () =>
       error: { code: 'UNKNOWN_WORKER_TYPE', message: 'Unknown workerType "delegate-agent"' },
     }],
   });
-  assert.match(unknown.body, /step type Conductor does not have/);
+  assert.match(unknown.body, /step type Ticket Conductor does not have/);
+
+  // A stopped run with no stopped step still says what to do.
+  const bare = blockedRunCopy({ run: { status: 'failed' }, steps: [] });
+  assert.equal(bare.title, 'This run failed');
+  assert.match(bare.body, /"Show the status of this run"/);
 
   assert.equal(blockedRunCopy({ run: { status: 'running' }, steps: [] }), null);
 });
@@ -382,7 +395,7 @@ test('step why reuses the banner sentences and stays short', () => {
     },
   };
   const watchdogCopy = blockedRunCopy({ run: { status: 'blocked' }, steps: [watchdog] });
-  assert.equal(stepWhy(watchdog), 'It ran past its time limit on every try, so Conductor stopped retrying it.');
+  assert.equal(stepWhy(watchdog), 'It ran past its time limit on every try, so Ticket Conductor stopped retrying it.');
   assert.ok(watchdogCopy.body.includes(stepWhy(watchdog)));
   assert.ok(stepWhy(watchdog).length <= 180);
 
@@ -397,7 +410,7 @@ test('step why reuses the banner sentences and stays short', () => {
     },
   };
   assert.match(stepWhy(schema), /after one automatic fix/);
-  assert.match(stepWhy(schema), /\$\.notes must be an array/);
+  assert.doesNotMatch(stepWhy(schema), /\$\.notes/);
 
   const tool = {
     status: 'blocked',
@@ -416,7 +429,7 @@ test('step why reuses the banner sentences and stays short', () => {
     status: 'failed',
     error: { code: 'UNKNOWN_WORKER_TYPE', message: 'Unknown workerType "delegate-agent"' },
   };
-  assert.equal(stepWhy(unknown), 'This step asks for a step type Conductor does not have.');
+  assert.equal(stepWhy(unknown), 'This step asks for a step type Ticket Conductor does not have.');
 
   const gate = {
     idx: 1,
@@ -431,7 +444,7 @@ test('step why reuses the banner sentences and stays short', () => {
 
   assert.equal(
     stepWhy({ status: 'running', attempt: 2, workerType: 'research' }),
-    'Retried automatically after it stalled (retry 2).',
+    'Running again (retry 2).',
   );
   assert.equal(stepWhy({ status: 'running', attempt: 0, workerType: 'research' }), '');
   assert.equal(stepWhy({ status: 'done', attempt: 2 }), '');
@@ -444,14 +457,16 @@ test('step why reuses the banner sentences and stays short', () => {
       citation: 'Lesson les-1 (confidence 0.80, scope project): last run blocked on billing, so added a check-deps step first',
     },
   };
-  assert.match(stepWhy(cited), /^Lesson les-1/);
-  assert.match(stepWhy(cited), /check-deps/);
+  assert.equal(
+    stepWhy(cited),
+    'Past lesson (this project): last run blocked on billing, so added a check-deps step first',
+  );
 
   const memory = {
     status: 'done',
     input: { memoryNotes: ['Memory mem-9 (confidence 0.50, scope project): refunds settle next day'] },
   };
-  assert.match(stepWhy(memory), /^Memory mem-9/);
+  assert.equal(stepWhy(memory), 'Saved memory (this project): refunds settle next day');
 
   const secret = {
     status: 'queued',
@@ -480,7 +495,7 @@ test('run why is the lead pause, clipped, and empty otherwise', () => {
 
   const quiet = { status: 'awaiting-review', ledger: {} };
   const quietCopy = awaitingReviewCopy({ run: quiet, steps: [] });
-  assert.equal(runWhy(quiet), 'Conductor paused this run and is waiting for you.');
+  assert.equal(runWhy(quiet), 'Ticket Conductor paused this run and is waiting for you.');
   assert.ok(quietCopy.lead.body.startsWith(runWhy(quiet)));
 
   const long = { status: 'awaiting-review', ledger: { lastDecision: { why: 'w'.repeat(400) } } };
@@ -589,11 +604,11 @@ test('lesson status and the lesson small print are readable', () => {
   const to = Date.UTC(2026, 11, 20);
   assert.equal(
     lessonMetaLine({ lessonId: 'les-1', votes: 1, confidence: 0.8, scope: 'project', validFrom: from, validTo: 0 }),
-    'les-1 · 1 vote · confidence 0.80 · applies to this project · valid since 2026-11-20',
+    '1 vote · confidence 0.80 · applies to this project · valid since 2026-11-20',
   );
   assert.equal(
     lessonMetaLine({ lessonId: 'les-2', votes: 3, confidence: 0.55, scope: 'global', validFrom: from, validTo: to }),
-    'les-2 · 3 votes · confidence 0.55 · applies to all projects · valid 2026-11-20 to 2026-12-20',
+    '3 votes · confidence 0.55 · applies to all projects · valid 2026-11-20 to 2026-12-20',
   );
   // Raw epoch milliseconds never reach the panel.
   assert.doesNotMatch(lessonMetaLine({ lessonId: 'les-3', validFrom: from }), /\d{10,}/);

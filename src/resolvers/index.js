@@ -17,7 +17,14 @@ import {
 import { lessonOp } from '../memory/lessons.js';
 import { forkRun } from '../recorder/fork.js';
 import { replayRun } from '../recorder/replay.js';
-import { issueKeyFrom, exportRunTrace, loadRun, loadRunsForIssue } from './panelData.js';
+import {
+  PANEL_ERRORS,
+  issueKeyFrom,
+  exportRunTrace,
+  loadRun,
+  loadRunsForIssue,
+  panelErrorMessage,
+} from './panelData.js';
 import { pushWithRetry } from '../platform/queuePushRetry.js';
 
 // Node's CJS interop exposes `{ default, makeResolver }` while the Forge
@@ -28,7 +35,14 @@ const Resolver = typeof resolverModule === 'function'
 
 const resolver = new Resolver();
 
-export { issueKeyFrom, exportRunTrace, loadRun, loadRunsForIssue } from './panelData.js';
+export {
+  PANEL_ERRORS,
+  issueKeyFrom,
+  exportRunTrace,
+  loadRun,
+  loadRunsForIssue,
+  panelErrorMessage,
+} from './panelData.js';
 
 resolver.define('getRunsForIssue', async (request) => {
   return loadRunsForIssue(issueKeyFrom(request));
@@ -56,14 +70,14 @@ resolver.define('getRun', async (request) => {
 resolver.define('retryStep', async (request) => {
   const stepId = request?.payload?.stepId;
   if (typeof stepId !== 'string' || stepId.length === 0) {
-    return { ok: false, error: 'stepId is required' };
+    return { ok: false, error: PANEL_ERRORS.noStep };
   }
   const step = await getStep(stepId);
   if (!step) {
-    return { ok: false, error: 'step not found' };
+    return { ok: false, error: PANEL_ERRORS.stepGone };
   }
   if (step.status !== 'failed' && step.status !== 'blocked') {
-    return { ok: false, error: 'only a failed or blocked step can be retried' };
+    return { ok: false, error: PANEL_ERRORS.notStopped };
   }
   const attempt = step.attempt + 1;
   const updated = await updateStep(stepId, {
@@ -83,7 +97,7 @@ resolver.define('retryStep', async (request) => {
 resolver.define('lessonOp', async (request) => {
   const payload = request?.payload;
   if (!payload || typeof payload !== 'object') {
-    return { ok: false, error: 'lesson op payload is required' };
+    return { ok: false, error: PANEL_ERRORS.noLessonOp };
   }
   return lessonOp(payload);
 });
@@ -91,7 +105,7 @@ resolver.define('lessonOp', async (request) => {
 resolver.define('replayRun', async (request) => {
   const runId = request?.payload?.runId;
   if (typeof runId !== 'string' || runId.length === 0) {
-    return { ok: false, error: 'runId is required' };
+    return { ok: false, error: PANEL_ERRORS.noRun };
   }
   try {
     const result = await replayRun(runId);
@@ -99,7 +113,7 @@ resolver.define('replayRun', async (request) => {
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: panelErrorMessage(error),
     };
   }
 });
@@ -108,7 +122,7 @@ resolver.define('forkRun', async (request) => {
   const runId = request?.payload?.runId;
   const stepIdx = request?.payload?.stepIdx;
   if (typeof runId !== 'string' || runId.length === 0) {
-    return { ok: false, error: 'runId is required' };
+    return { ok: false, error: PANEL_ERRORS.noRun };
   }
   try {
     /** @type {Record<string, unknown>} */
@@ -121,7 +135,7 @@ resolver.define('forkRun', async (request) => {
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: panelErrorMessage(error),
     };
   }
 });
@@ -129,7 +143,7 @@ resolver.define('forkRun', async (request) => {
 resolver.define('exportRunTrace', async (request) => {
   const runId = request?.payload?.runId;
   if (typeof runId !== 'string' || runId.length === 0) {
-    return { ok: false, error: 'runId is required' };
+    return { ok: false, error: PANEL_ERRORS.noRun };
   }
   return exportRunTrace(runId);
 });

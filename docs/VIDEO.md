@@ -61,7 +61,7 @@ The Seconds column is the picture, including a short hold after the spoken line.
 | 18 | Budget and critical-path ETA | Rovo reply of get-run-status while the gate is waiting. | Action `get-run-status`, `getRunStatus`, `scheduleFor`, `criticalPathOf` |
 | 20 | Approve by transitioning the child | The gate's child issue. Transition it to Done. Then the Run tab: the gate is done and a dependent leaves waiting. | Trigger `child-issue-updated`, `childIssueUpdated`, `approveGate` |
 | 20 | Replay | Timeline tab flight recorder, then Replay and the replay result. | `buildTimeline`, `scrubTo`, action `replay-run`, `replayRun` |
-| 16 | Fork | Timeline tab step number and Fork. The panel loads the new run. | Action `fork-run`, `forkRun`, `selectForkSets` |
+| 16 | Fork | Timeline tab step number and Fork run. The panel loads the new run and shows the "This run is a fork" banner. | Action `fork-run`, `forkRun`, `selectForkSets` |
 | 20 | Compensating undo | Jira board and the Run tab Jira changes list, after the off-camera call. Children are Done and labelled. Comments are gone. | `planCompensations`, `enqueueCompensations` |
 | 10 | Accept the lesson | Lessons tab, Accept. | Resolver `lessonOp`, `acceptLesson` |
 | 22 | Lesson, after | Rovo plan reply, Run tab plan, Memory tab, Epic comment. Three steps, so the score stays under the threshold. | Action `plan-split`, `applyMemoriesToPlan`, `publishPlanCard` |
@@ -72,7 +72,7 @@ The Seconds column is the picture, including a short hold after the spoken line.
 
 ### Empty panel
 
-Surface: the issue panel, then Rovo. `loadRunsForIssue` in `src/resolvers/panelData.js` returns no runs, so `src/frontend/index.jsx` shows the empty state. Header "No run yet". The description names Ticket Conductor and the starter "Plan and run this Epic". No action has run.
+Surface: the issue panel, then Rovo. `loadRunsForIssue` in `src/resolvers/panelData.js` returns no runs, so `src/frontend/index.jsx` shows the empty state. Header "Nothing planned for this Epic yet". The description names the Agents menu, Ticket Conductor, the starter "Plan and run this Epic", and the Plan split and Dispatch run cards. No action has run.
 
 ### Blast card, under the threshold
 
@@ -130,11 +130,11 @@ There is no Approve button on the panel. The transition is the approval.
 
 On the finished run, scrub the flight recorder. The events come from `listEventsByRun`. `loadRun` calls `buildTimeline` in `src/recorder/timeline.js`. The range calls `scrubTo`. Scrubbing writes nothing.
 
-On the Timeline tab, press Replay. The same button is action key `replay-run` and resolver `replayRun` in `src/recorder/replay.js`. The result says whether any step would come out differently against today's Jira, how many Jira changes already happened and would be skipped, and that replay wrote nothing. `lessonsAt` is the lesson read at the run's createdAt and at now. A newer accepted lesson is named. The plan is not rewritten. The model is not called.
+On the Timeline tab, press Replay run. The same button is action key `replay-run` and resolver `replayRun` in `src/recorder/replay.js`. The result says whether any step would come out differently against today's Jira, how many Jira changes already happened and would be skipped, and that replay wrote nothing. `lessonsAt` is the lesson read at the run's createdAt and at now. A newer accepted lesson is named. The plan is not rewritten. The model is not called.
 
 ### Fork
 
-Type the step index of the research step and press Fork. Action key `fork-run`. `forkRun` in `src/recorder/fork.js` uses `selectForkSets` and `downstreamIdxs` in `src/recorder/graph.js`. The rerun set is the transitive dependsOn dependents of that step. An empty dependsOn means the step starts with the run. The new run stores `run.forkedFromRunId`. Copied steps stay done and keep their child. The panel calls `loadRun` on the new run id. The original run gains one `run.forked` event.
+Type the step index of the research step and press Fork run. Action key `fork-run`. `forkRun` in `src/recorder/fork.js` uses `selectForkSets` and `downstreamIdxs` in `src/recorder/graph.js`. The rerun set is the transitive dependsOn dependents of that step. An empty dependsOn means the step starts with the run. The new run stores `run.forkedFromRunId`. Copied steps stay done and keep their child. The panel calls `loadRun` on the new run id. The original run gains one `run.forked` event.
 
 ### Compensating undo
 
