@@ -203,7 +203,9 @@ test('risk-review runs from the markdown file with no worker function', async ()
   assert.equal(step.output.notes, undefined);
   const comment = harness.enqueuedEffects.find((effect) => effect.kind === 'comment');
   assert.match(comment.payload.bodyText, /Risk if missed: /);
-  assert.match(comment.payload.bodyText, /must not repeat a write the first attempt already made/);
+  assert.match(comment.payload.bodyText, /must not write the same change twice/);
+  // The heading names what the list is. It is not an instruction.
+  assert.match(comment.payload.bodyText, /^Delivery risks for this step/);
   // The comment is for a person: no internal brief and no raw JSON.
   assert.doesNotMatch(comment.payload.bodyText, /Objective:|Done when:|Allowed tools:|Full output:/);
 });

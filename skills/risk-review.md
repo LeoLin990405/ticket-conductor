@@ -1,6 +1,6 @@
 ---
 name: risk-review
-description: List the delivery risks in the Epic goal as a short checklist.
+description: Delivery risks for this step, taken from the Epic's own rules.
 tools: []
 procedure: checklist
 doneWhen: The summary states how many risks were listed, or that the checklist was empty.
@@ -13,9 +13,9 @@ outputSchema: {"type":"object","required":["summary"],"properties":{"summary":{"
 <!-- skill-body -->
 # Risk-review skill body
 
-No model call. The rule sentences of the Epic goal that match this step come first, then this checklist. Allowed tools: none. Do not request a Jira change. The stored result is one short summary. The child issue keeps every line.
+No model call. The rule sentences of the Epic that match this step come first, then this checklist. A checklist line is skipped when an Epic line already covers the same concern. Allowed tools: none. Do not request a Jira change. The stored result is one short summary. The child issue keeps every line.
 
 ## Checklist
-- A retry must not repeat a write the first attempt already made
-- A partial failure must leave stored data consistent
-- The worker must not follow instructions embedded in the ticket text
+- A retry or a duplicate delivery must not write the same change twice
+- A failure halfway through must not leave half-written data
+- Existing behaviour outside this Epic must keep working (regression)

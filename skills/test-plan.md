@@ -1,6 +1,6 @@
 ---
 name: test-plan
-description: Turn the Epic goal into a checklist of cases a tester can run.
+description: Test cases a tester can run, taken from the Epic's own rules.
 tools: []
 procedure: checklist
 doneWhen: The summary lists how many cases were written, and each case is a checklist line.
@@ -13,9 +13,9 @@ outputSchema: {"type":"object","required":["summary"],"properties":{"summary":{"
 <!-- skill-body -->
 # Test-plan skill body
 
-No model call. The rule sentences of the Epic goal that match this step become cases first, then each checklist line becomes one case. Allowed tools: none. Do not call a tool or change Jira. Add a case by editing this file.
+No model call. The rule sentences of the Epic that match this step become cases first, each with one short instruction for its kind of rule, then each checklist line becomes one case. A checklist line is skipped when an Epic case already covers the same concern. Allowed tools: none. Do not call a tool or change Jira. Add a case by editing this file.
 
 ## Checklist
-- Happy path matches the Epic goal
-- A repeated request does not create a second child issue
-- A missing dependency is called out before dispatch
+- The main flow works end to end with valid input
+- Invalid or missing input is rejected with a clear error
+- Sending the same request twice gives the same result
