@@ -508,3 +508,30 @@ test('replay and fork descriptions follow the 255 character action contract', ()
   assert.equal(mcp.includes('replay-run'), false);
   assert.equal(mcp.includes('fork-run'), false);
 });
+
+test('replay takes the original side from step.output, and old journal copies still work', async () => {
+  const store = createMemoryStore({ now: () => 1_700_000_000_000 });
+  const { run } = await seedDoneRun(store);
+  const research = (await store.listSteps(run.runId)).find((step) => step.idx === 0);
+  const pinned = { workerType: 'research', summary: 'pinned on the step row' };
+  await store.updateStep(research.stepId, { output: pinned });
+
+  const fromStep = await replayRun(run.runId, {
+    store,
+    jira: jiraStub([]),
+    now: () => 1_700_000_000_000,
+  });
+  const stepDiff = fromStep.steps.find((step) => step.idx === 0);
+  assert.equal(stepDiff.before.summary, 'pinned on the step row');
+
+  // A run journalled before reportStep stopped copying the output: the
+  // step has no output, and seedDoneRun's step.succeeded event carries the
+  // old copy (`detail.output.summary` is the step title).
+  await store.updateStep(research.stepId, { output: null });
+  const fromJournal = await replayRun(run.runId, {
+    store,
+    jira: jiraStub([]),
+    now: () => 1_700_000_000_000,
+  });
+  assert.equal(fromJournal.steps.find((step) => step.idx === 0).before.summary, 'Research refunds');
+});

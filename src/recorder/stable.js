@@ -30,8 +30,10 @@ export function stableStringify(value) {
 
 /**
  * Keep a checkpoint small enough for one entity value. The full worker
- * output still lives on the step. The journal keeps a copy so replay can
- * show the original side of the diff even if the caller only has events.
+ * output lives on the step. `step.succeeded` events no longer carry a
+ * copy (`reportStep` stopped writing one), so nothing in the app calls
+ * this today. Events written before that change still hold a copy, and
+ * replay falls back to it when a step has no output.
  *
  * @param {unknown} value
  * @param {number} [maxChars]

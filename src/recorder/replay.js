@@ -199,6 +199,9 @@ export async function replayRun(runId, overrides = {}) {
       }
     }
 
+    // `step.output` is the original side. Only events written before
+    // `reportStep` stopped copying the output into the journal carry
+    // `detail.output`, so the fallback serves those older runs.
     const before = comparableOutput(step.output ?? journal[0]?.detail?.output ?? null);
     const after = comparableOutput(replayOutput);
     const changed = error !== null || stableStringify(before) !== stableStringify(after);

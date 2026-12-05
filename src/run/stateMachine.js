@@ -37,7 +37,6 @@ import {
 
 import { stepResultKey } from '../recorder/journal.js';
 import { recordEvent } from '../recorder/log.js';
-import { compactDetail } from '../recorder/stable.js';
 import { resolveDependencies, STEP_DEADLINE_MS } from './dependencies.js';
 import {
   dependenciesSatisfied,
@@ -670,7 +669,10 @@ export async function reportStep(stepId, report, overrides) {
           status: updatedStep.status,
           generator: outputRecord?.generator,
           model: outputRecord?.generator === 'llm' ? outputRecord.model : null,
-          output: succeeded ? compactDetail(report.output) : undefined,
+          // No copy of the output. It is on `step.output`, written just
+          // above from the same report, and replay and fork read it there.
+          // A copy here was the largest event in a run (a research output
+          // is about 3.7 KB) and every byte of it is a billed KVS write.
           error: report.error,
         },
       });

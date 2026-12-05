@@ -163,3 +163,38 @@ test('startRun pushes the remaining steps when one step push is refused', async 
   assert.equal(calls, 2);
   assert.equal(pushed.length, 1);
 });
+
+test('step.succeeded journals the step facts without a second copy of the output', async () => {
+  const harness = createHarness();
+  const run = await harness.createRun();
+  const [only] = await harness.createSteps(run.runId, [
+    { title: 'Research refunds', workerType: 'research', input: {} },
+  ]);
+  await startRun(run.runId, harness.dependencies);
+
+  const output = {
+    summary: 'Found 2 related issue(s).',
+    issues: [{ key: 'PAY-3', summary: 'Define the refund API' }],
+    generator: 'llm',
+    model: 'claude-haiku-4-5-20251001',
+  };
+  await reportStep(only.stepId, { status: 'done', output }, harness.dependencies);
+
+  // The output lives on the step row. Replay and fork read it there.
+  const stored = await harness.store.getStep(only.stepId);
+  assert.deepEqual(stored.output, output);
+
+  const events = await harness.store.listEventsByRun(run.runId);
+  const succeeded = events.filter(
+    (event) => event.kind === 'step.succeeded' && event.stepId === only.stepId,
+  );
+  assert.equal(succeeded.length, 1);
+  const detail = succeeded[0].detail;
+  assert.equal(Object.prototype.hasOwnProperty.call(detail, 'output'), false);
+  assert.equal(detail.title, 'Research refunds');
+  assert.equal(detail.workerType, 'research');
+  assert.equal(detail.status, 'done');
+  assert.equal(detail.generator, 'llm');
+  assert.equal(detail.model, 'claude-haiku-4-5-20251001');
+  assert.equal(typeof succeeded[0].journalKey, 'string');
+});
