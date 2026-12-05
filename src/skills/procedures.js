@@ -15,16 +15,18 @@
  * If WP11 later registers a model runner, the harness may ask it to fill
  * the same output shape. A null result falls back to this procedure.
  *
- * A checklist also gets up to three lines from the Epic goal: the rule
+ * A checklist also gets up to three lines from the Epic: the rule
  * sentences that match the step (`worker/requirements.js`, a pure text
- * helper with no worker registry import), read from the stored goal and,
- * when the worker read it, the Epic description. They come first, so the
- * child comment opens with what this Epic asked for.
+ * helper with no worker registry import), read from the Epic description
+ * when the worker read it, then from the stored goal. They come first, so
+ * the child comment opens with what this Epic asked for. A general line
+ * from the skill file is dropped when an Epic line already covers the same
+ * concern, so a comment does not say "do not write twice" two ways.
  *
  * @module skills/procedures
  */
 
-import { goalRequirements, relevantRequirements, requirementText } from '../worker/requirements.js';
+import { goalRequirements, relevantRequirements } from '../worker/requirements.js';
 
 /**
  * How a goal sentence is introduced, per skill. A risk review asks what
@@ -47,7 +49,7 @@ const DERIVED_PREFIX = Object.freeze({
  */
 const DERIVED_HINTS = Object.freeze({
   'risk-review': 'fail fails failed failure error errors exceed exceeds peak load loads concurrent degrade degrades degradation regression affected consistency synchronization duplicate twice retry idempotent security',
-  'test-plan': 'test tests testing verify verified regression within maximum seconds least should must case',
+  'test-plan': 'test tests testing verify verified regression within maximum seconds least exceed exceeds limit should must case',
 });
 
 /**
@@ -87,6 +89,164 @@ function shorten(text, max) {
 }
 
 /**
+ * The agent's own instruction at the start of a stored goal: "Plan and run
+ * this Epic: ship refunds…", "Plan how to reconcile…". It tells Conductor
+ * what to do. It is not a rule of the Epic, and "Risk if missed: Plan and
+ * run this Epic: …" read like a copy error (seen on PAY-1).
+ *
+ * @constant {RegExp}
+ */
+const INSTRUCTION_PREFIX = /^\s*(?:please\s+)?(?:plan(?:\s+and\s+run)?(?:\s+(?:this|the)\s+epic)?\s*:\s*|plan\s+how\s+to\s+)/i;
+
+/**
+ * The goal without the agent's instruction prefix on any line. What is
+ * left starts with a capital again: "Ship payment refunds that…".
+ *
+ * @param {unknown} goal
+ * @returns {string}
+ */
+export function stripInstruction(goal) {
+  return String(goal || '')
+    .split('\n')
+    .map((line) => {
+      const match = line.match(INSTRUCTION_PREFIX);
+      if (!match) return line;
+      const rest = line.slice(match[0].length);
+      return rest.charAt(0).toUpperCase() + rest.slice(1);
+    })
+    .join('\n');
+}
+
+/** Words that carry no meaning when two lines are compared. */
+const FILLER = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'are', 'was',
+  'its', 'one', 'per', 'each', 'when', 'must', 'should', 'can', 'not', 'any',
+]);
+
+/**
+ * @param {string} text
+ * @returns {Set<string>}
+ */
+function words(text) {
+  return new Set(
+    (String(text || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])
+      .filter((word) => word.length > 2 && !FILLER.has(word)),
+  );
+}
+
+/**
+ * @param {string} sentence
+ * @param {Set<string>} wanted
+ * @returns {boolean}
+ */
+function sharesWord(sentence, wanted) {
+  for (const word of words(sentence)) if (wanted.has(word)) return true;
+  return false;
+}
+
+/**
+ * True when one line says what the other already says: at least 80% of the
+ * shorter line's words are in the longer one. "Keep one refund per payment
+ * id." is inside "Keep one refund per payment id, and keep a duplicate
+ * webhook on the original ledger line." (PAY-2 listed both).
+ *
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+export function sameRule(a, b) {
+  const left = words(a);
+  const right = words(b);
+  const [small, large] = left.size <= right.size ? [left, right] : [right, left];
+  if (small.size === 0) return false;
+  let shared = 0;
+  for (const word of small) if (large.has(word)) shared += 1;
+  return shared / small.size >= 0.8;
+}
+
+/**
+ * What a line is about, for two uses: a general checklist line is dropped
+ * when an Epic line already covers the same concern, and a test case gets
+ * one short instruction for that concern. First match wins.
+ *
+ * @constant {ReadonlyArray<{concern: string, pattern: RegExp, testHint: string, hintUnless?: RegExp}>}
+ */
+const CONCERNS = Object.freeze([
+  { concern: 'access', pattern: /\b(permissions?|unauthori[sz]ed|can only|may only|not allowed|access|roles?)\b/i, testHint: 'Also try it as a user without access.' },
+  { concern: 'limit', pattern: /\b(exceeds?|exceeded|at most|at least|no more than|less than|more than|within \d|up to|maximum|minimum|limits?)\b/i, testHint: 'Test at the limit and just past it.' },
+  { concern: 'load', pattern: /\b(concurrent|peak|degrad\w*|performance|under load)\b/i, testHint: 'Run it again under peak load.' },
+  // No hint when the rule already says how to repeat it ("when it is
+  // delivered twice"): the instruction would only echo it.
+  { concern: 'repeat', pattern: /\b(idempoten\w*|duplicates?|twice|retry|retries|repeated|again)\b/i, testHint: 'Send it twice; expect one result.', hintUnless: /\b(twice|duplicates?|again|repeated)\b/i },
+  { concern: 'consistency', pattern: /\b(halfway|consisten\w*|rollback|roll back|atomic\w*|half-written)\b/i, testHint: 'Stop it halfway; check what was stored.' },
+  { concern: 'error', pattern: /\b(errors?|fails?|failed|failure|invalid|reject\w*)\b/i, testHint: 'Force the failure; check the message.' },
+  { concern: 'regression', pattern: /\b(regression|existing|backward)\b/i, testHint: 'Re-run the existing flows.' },
+]);
+
+/**
+ * @param {string} text
+ * @returns {{concern: string, pattern: RegExp, testHint: string, hintUnless?: RegExp}|null}
+ */
+export function concernOf(text) {
+  return CONCERNS.find((entry) => entry.pattern.test(text)) || null;
+}
+
+/**
+ * Up to `max` Epic lines for this step, description first. The description
+ * is what the team wrote. The stored goal is the agent's paraphrase of it,
+ * so it only fills slots the description left. A line that repeats one
+ * already chosen is skipped.
+ *
+ * The first pass takes the best line of each concern. PAY-1 has three
+ * ways of saying "do not write twice" and one limit ("A partial refund
+ * cannot exceed the captured amount"). Ranked by words alone, all three
+ * slots went to the duplicate rule and the limit was never named. The
+ * second pass fills what is left, best first.
+ *
+ * @param {string[][]} sources Requirement lists, most trusted first.
+ * @param {string} text Step title, objective and skill hints.
+ * @param {number} max
+ * @returns {string[]}
+ */
+function pickRules(sources, text, max) {
+  /** @type {string[]} */
+  const ranked = [];
+  for (const list of sources) {
+    // relevantRequirements sorts by score, then goal order, before it cuts
+    // to k, so the top k is inside the top k+1. Growing k walks the list
+    // best first.
+    for (let k = 1; k <= list.length; k += 1) {
+      for (const sentence of relevantRequirements(list, text, k)) {
+        if (!ranked.includes(sentence)) ranked.push(sentence);
+      }
+    }
+    // Lines that share no word with the step still belong to the Epic.
+    // They come last, so they only fill a slot nothing better took.
+    for (const sentence of list) {
+      if (!ranked.includes(sentence)) ranked.push(sentence);
+    }
+  }
+  const wanted = words(text);
+  /** @type {string[]} */
+  const chosen = [];
+  const concerns = new Set();
+  for (const onePerConcern of [true, false]) {
+    for (const sentence of ranked) {
+      if (chosen.length >= max) break;
+      if (chosen.includes(sentence) || chosen.some((other) => sameRule(other, sentence))) continue;
+      const concern = concernOf(sentence)?.concern;
+      if (onePerConcern && concern && concerns.has(concern)) continue;
+      // A line that shares no word with the step and names no concern
+      // ("The payments service owns capture") waits for the second pass.
+      if (onePerConcern && !concern && !sharesWord(sentence, wanted)) continue;
+      chosen.push(sentence);
+      if (concern) concerns.add(concern);
+    }
+  }
+  return chosen;
+}
+
+/**
  * @param {object} args
  * @param {import('./types.js').SkillPack} args.skill
  * @param {import('./types.js').SubAgentBrief} args.brief
@@ -98,18 +258,44 @@ function shorten(text, max) {
  */
 export function runChecklist({ skill, brief, step, run, epicText }) {
   const items = checklistItems(skill.body);
+  const goal = stripInstruction(run?.goal);
+  const description = typeof epicText === 'string' ? epicText.trim() : '';
+  // When the goal already holds the description, it is one source.
+  const squash = (/** @type {string} */ value) => value.replace(/\s+/g, ' ').trim().toLowerCase();
+  const sources = description && !squash(goal).includes(squash(description))
+    ? [goalRequirements(description), goalRequirements(goal)]
+    : [goalRequirements(goal)];
   // The skill file holds the general checks. The goal-specific lines come
   // from the Epic itself: its rule sentences that match this step. Without
   // them, every Epic got the same fixed list, whatever it asked for.
-  const derived = relevantRequirements(
-    goalRequirements(requirementText(run?.goal, epicText)),
+  // Three, like draft-spec. Each line is stored in the step's comment
+  // effect, so a fourth line cost KVS bytes on every later read of the run
+  // without adding a different rule.
+  const rules = pickRules(
+    sources,
     `${step?.title || ''} ${brief?.objective || ''} ${DERIVED_HINTS[skill.name] || ''}`,
-    // Three, like draft-spec. Each line is stored in the step's comment
-    // effect as text and as ADF, so a fourth line cost KVS bytes on every
-    // later read of the run without adding a different rule.
     3,
-  ).map((sentence) => `${DERIVED_PREFIX[skill.name] || 'Check'}: ${sentence}`);
-  const notes = [...derived, ...items].map((note) => shorten(note, 300));
+  );
+  const covered = new Set(rules.map((sentence) => concernOf(sentence)?.concern).filter(Boolean));
+  const prefix = DERIVED_PREFIX[skill.name] || 'Check';
+  const hinted = new Set();
+  const derived = rules.map((sentence) => {
+    // One instruction per kind of case. Three "Send it twice" lines in a
+    // row read as a template, not a plan.
+    const found = skill.name === 'test-plan' ? concernOf(sentence) : null;
+    if (!found || hinted.has(found.concern) || found.hintUnless?.test(sentence)) {
+      return `${prefix}: ${sentence}`;
+    }
+    hinted.add(found.concern);
+    return `${prefix}: ${sentence} ${found.testHint}`;
+  });
+  // A general line the Epic already covers says the same thing twice:
+  // "A retry must not write twice" under "A refund is idempotent".
+  const general = items.filter((item) => {
+    const concern = concernOf(item)?.concern;
+    return !concern || !covered.has(concern);
+  });
+  const notes = [...derived, ...general].map((note) => shorten(note, 300));
   const summary = notes.length === 0
     ? `${skill.name}: no checklist items in the skill file.`
     : `${skill.name}: ${notes.length} check(s). ${shorten(notes[0], 240)}`;
