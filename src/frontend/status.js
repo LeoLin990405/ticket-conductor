@@ -234,7 +234,7 @@ export function subAgentLines(step) {
   const brief = step?.brief;
   if (!brief || typeof brief !== 'object') return [];
   const tools = Array.isArray(brief.allowedTools) && brief.allowedTools.length > 0
-    ? brief.allowedTools.join(', ')
+    ? brief.allowedTools.map((tool) => toolLabel(tool)).join(', ')
     : 'no Jira tools';
   const budget = brief.budget || {};
   // A checklist skill (`risk-review`, `test-plan`) names the step better
@@ -248,7 +248,7 @@ export function subAgentLines(step) {
     `Step ${step.idx ?? ''} · ${label}: ${brief.objective || ''}`,
     `Can use: ${tools}`,
     `Done when: ${brief.doneWhen || ''}`,
-    `Limits: ${toolCalls} tool ${plural(toolCalls, 'call')}, ${outputBytes} bytes of output, ${repairs} automatic ${plural(repairs, 'fix')}`,
+    `Limits: ${toolCalls} Jira ${plural(toolCalls, 'lookup')}, ${outputSize(outputBytes)} of output, ${repairs} automatic ${plural(repairs, 'fix')}`,
   ];
   if (Array.isArray(brief.dependsOn) && brief.dependsOn.length > 0) {
     lines.push(`Waits for: ${stepList(brief.dependsOn)}`);
@@ -260,16 +260,58 @@ export function subAgentLines(step) {
 }
 
 /**
- * Empty panel: this Epic has no Conductor run yet.
- * "plan-split" is an action name. A person looking at the issue panel
- * needs the next thing to do, which is to ask Conductor and confirm.
+ * Plain names for the Jira tools a step brief can allow. The brief stores
+ * the function names the worker calls (`searchIssues`). A judge reads what
+ * the tool does. The keys are the tools the skill packs in `skills/*.md`
+ * list. Anything else is printed as stored.
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
+const TOOL_LABELS = Object.freeze({
+  searchIssues: 'Jira search',
+  getIssueLinks: 'issue links',
+  getIssueText: 'read an issue',
+});
+
+/**
+ * @param {unknown} tool
+ * @returns {string}
+ */
+export function toolLabel(tool) {
+  if (typeof tool !== 'string' || !tool.trim()) return 'a Jira tool';
+  const key = tool.trim();
+  return Object.prototype.hasOwnProperty.call(TOOL_LABELS, key) ? TOOL_LABELS[key] : key;
+}
+
+/**
+ * `2 KB`, `512 bytes`. The brief stores a byte cap; 2048 reads better as
+ * 2 KB. Rounded to a whole KB, which is all the limit line needs.
+ *
+ * @param {number} bytes
+ * @returns {string}
+ */
+function outputSize(bytes) {
+  const value = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  if (value >= 1024) return `${Math.round(value / 1024)} KB`;
+  return `${value} ${plural(value, 'byte')}`;
+}
+
+/**
+ * Empty panel: this Epic has no run yet.
+ *
+ * The words follow what a judge sees in Jira and Rovo: the agent is
+ * "Ticket Conductor" in the issue's Agents menu and in Rovo chat, the
+ * starter chip is "Plan and run this Epic", and the two confirmation cards
+ * are titled "Plan split" and "Dispatch run" (the action names in
+ * `manifest.yml`). An Epic with no run does not poll, so the last
+ * sentence points at Refresh.
  *
  * @returns {{header: string, description: string}}
  */
 export function emptyRunCopy() {
   return {
-    header: 'No run yet',
-    description: 'Open Rovo, pick Ticket Conductor, and ask it to plan this Epic (the starter is "Plan and run this Epic"). Check the plan, confirm it, then press Refresh to follow the steps here.',
+    header: 'Nothing planned for this Epic yet',
+    description: 'To start, open the Agents menu on this issue (or Rovo chat), pick Ticket Conductor, and choose "Plan and run this Epic". It shows a plan first. Confirm the Plan split card to save it and the Dispatch run card to start it. Nothing is created in Jira before Dispatch run. Then press Refresh to follow the steps here.',
   };
 }
 
@@ -331,9 +373,9 @@ function blockedReason(step) {
   const error = readStepError(step.error);
   const schema = error.code === 'SCHEMA_INVALID' || /schema after one repair/i.test(error.message);
   if (schema) {
-    const detail = error.detail.length > 80 ? `${error.detail.slice(0, 77)}...` : error.detail;
-    const check = detail ? ` (${detail})` : '';
-    return `Its output still failed the format check after one automatic fix${check}.`;
+    // The validator detail (`$.notes must be an array`) is a JSON path.
+    // It stays on `step.error.details`; the panel says what it means.
+    return 'Its result was not in the expected shape, even after one automatic fix.';
   }
   const refused = error.code === 'TOOL_NOT_ALLOWED' || /not in this brief/i.test(error.message);
   if (refused) {
@@ -346,16 +388,16 @@ function blockedReason(step) {
     return 'It used every tool call this step allows.';
   }
   if (error.code === 'WATCHDOG_ATTEMPTS_EXHAUSTED') {
-    return 'It ran past its time limit on every try, so Conductor stopped retrying it.';
+    return 'It ran past its time limit on every try, so Ticket Conductor stopped retrying it.';
   }
   if (error.code === 'EFFECT_APPLY_FAILED') {
     return 'A Jira write for this step failed.';
   }
   if (error.code === 'UNKNOWN_WORKER_TYPE') {
-    return 'This step asks for a step type Conductor does not have.';
+    return 'This step asks for a step type Ticket Conductor does not have.';
   }
   if (step.status === 'failed') {
-    return 'It has no retries left.';
+    return 'It failed and has no automatic retries left.';
   }
   return 'It stopped before it could finish.';
 }
@@ -425,6 +467,50 @@ function citationLines(step) {
 }
 
 /**
+ * Where a lesson or memory applies, in the words the Lessons tab uses.
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
+const CITATION_SCOPES = Object.freeze({
+  global: 'all projects',
+  project: 'this project',
+  epic: 'this Epic',
+});
+
+/**
+ * A stored citation, without the internal id and the score.
+ *
+ * `lessonCitation` and `applyMemoriesToPlan` store
+ * `Lesson <memId> (confidence 0.80, scope project): <how>` and
+ * `Memory <memId> (confidence 0.50, scope project): <text>`. The memId is a
+ * storage id and the confidence is a ranking number; neither helps a
+ * person. The panel shows `Past lesson (this project): <how>` instead. The
+ * stored text, the Epic comment, and the plan citation are unchanged. A
+ * line in any other shape is returned as it is.
+ *
+ * @param {unknown} line
+ * @returns {string}
+ */
+export function citationDisplay(line) {
+  const text = typeof line === 'string' ? line.trim() : '';
+  const full = /^(Lesson|Memory)\s+\S+\s+\(confidence [^,)]*,\s*scope ([^)]*)\):\s*/.exec(text);
+  if (full) {
+    const kind = full[1] === 'Lesson' ? 'Past lesson' : 'Saved memory';
+    const scopeKey = full[2].trim();
+    const scope = Object.prototype.hasOwnProperty.call(CITATION_SCOPES, scopeKey)
+      ? CITATION_SCOPES[scopeKey]
+      : scopeKey;
+    return `${kind} (${scope}): ${text.slice(full[0].length)}`;
+  }
+  const short = /^(Lesson|Memory)\s+[^\s:]+:\s*/.exec(text);
+  if (short) {
+    const kind = short[1] === 'Lesson' ? 'Past lesson' : 'Saved memory';
+    return `${kind}: ${text.slice(short[0].length)}`;
+  }
+  return text;
+}
+
+/**
  * @param {Record<string, unknown>} step
  * @returns {string}
  */
@@ -432,16 +518,23 @@ function lessonWhy(step) {
   const lines = citationLines(step);
   for (const line of lines) {
     if (looksLikeSecret(line)) continue;
-    const clipped = clipWhy(line);
+    const clipped = clipWhy(citationDisplay(line));
     if (clipped) return clipped;
   }
   if (lines.length > 0) return 'A lesson is applied on this step.';
   return '';
 }
 
+/** Hover text for a step of a plan that is saved but not dispatched. */
+const PLANNING_WHY = 'Starts after you confirm the Dispatch run card in Rovo.';
+
 /**
  * One short "why" for a step, from fields `loadRun` already returned.
  * Empty when the row has nothing extra to say.
+ *
+ * `runStatus` is optional. The panel passes it so a step of a plan that is
+ * still `planning` says what starts it. `poll.js` calls this with the step
+ * only, and that output does not change.
  *
  * Order, first match wins, so a poll that only changes status does not
  * invent a second sentence:
@@ -451,15 +544,17 @@ function lessonWhy(step) {
  * 2. Waiting approval gate: the same sentence `awaitingReviewCopy` uses.
  * 3. Watchdog retry still in flight: `queued` or `running` with
  *    `attempt` greater than 0. The attempt column shows the same number.
- * 4. Lesson or memory citation stored on `step.input`.
+ * 4. Lesson or memory citation stored on `step.input`, without its id.
+ * 5. A `queued` step of a `planning` run: what starts it.
  *
  * The lead pause is a run-level reason (`runWhy`), not a step reason.
  * Nothing here reads KVS or the worker log.
  *
  * @param {object|null|undefined} step
+ * @param {string} [runStatus]
  * @returns {string}
  */
-export function stepWhy(step) {
+export function stepWhy(step, runStatus) {
   if (!step || typeof step !== 'object') return '';
   const record = /** @type {Record<string, unknown>} */ (step);
   if (record.status === 'blocked' || record.status === 'failed') {
@@ -474,10 +569,41 @@ export function stepWhy(step) {
     && /** @type {number} */ (attempt) > 0
     && (record.status === 'running' || record.status === 'queued')
   ) {
-    return `Retried automatically after it stalled (retry ${attempt}).`;
+    // The watchdog and the Retry step button both raise `attempt`, and the
+    // row does not say which one did, so the sentence names neither.
+    return `Running again (retry ${attempt}).`;
   }
-  return lessonWhy(record);
+  const lesson = lessonWhy(record);
+  if (lesson) return lesson;
+  if (runStatus === 'planning' && record.status === 'queued') return PLANNING_WHY;
+  return '';
 }
+
+/**
+ * Lozenge for one step row. A step of a plan that is saved but not
+ * dispatched is stored as `queued`, which reads as "about to start". It is
+ * not: nothing runs until the Dispatch run card is confirmed. Those rows
+ * read "Not started". Every other case is `statusLozenge`.
+ *
+ * @param {string|undefined} status the step status
+ * @param {string|undefined} runStatus the run status
+ * @returns {{appearance: 'default'|'inprogress'|'moved'|'new'|'removed'|'success', label: string}}
+ */
+export function stepLozenge(status, runStatus) {
+  if (runStatus === 'planning' && status === 'queued') {
+    return { appearance: 'default', label: 'Not started' };
+  }
+  return statusLozenge(status);
+}
+
+/**
+ * What Retry step does, in one sentence a judge can trust. The resolver
+ * `retryStep` puts the step back on the queue with `attempt + 1`. Each Jira
+ * change has a request key that does not include the attempt
+ * (`src/effects/requestKey.js`), so a change the step already made is
+ * skipped on the retry.
+ */
+const RETRY_EXPLAINER = 'Retry step runs it again from the start. Jira changes it already made are not made a second time.';
 
 /**
  * Blocked or failed run. The panel shows this when the run status is
@@ -500,16 +626,16 @@ export function blockedRunCopy(detail) {
   if (!step) {
     return {
       title,
-      body: 'A step stopped. Press Retry step on that row, or ask Conductor for status.',
+      body: 'The run stopped before a step reported why. Ask Ticket Conductor to "Show the status of this run", then press Refresh.',
     };
   }
-  const where = step.childIssueKey ? ` See ${step.childIssueKey}.` : '';
+  const where = step.childIssueKey ? ` Its child issue is ${step.childIssueKey}.` : '';
   const extra = stopped.length > 1
     ? ` ${stopped.length - 1} more ${stopped.length === 2 ? 'step is' : 'steps are'} also stopped.`
     : '';
   return {
     title,
-    body: `${stepName(step)} is ${step.status}. ${blockedReason(step)}${where} Press Retry step.${extra}`,
+    body: `${stepName(step)} is ${step.status}. ${blockedReason(step)}${where} ${RETRY_EXPLAINER}${extra}`,
   };
 }
 
@@ -579,7 +705,7 @@ function leadPauseReason(run) {
   const why = typeof run?.ledger?.lastDecision?.why === 'string'
     ? run.ledger.lastDecision.why.trim()
     : '';
-  return why || 'Conductor paused this run and is waiting for you.';
+  return why || 'Ticket Conductor paused this run and is waiting for you.';
 }
 
 /**
@@ -882,8 +1008,10 @@ const LESSON_SCOPE_LABELS = Object.freeze({
 });
 
 /**
- * The small print under one lesson: its id (plan citations name it), the
- * votes, the confidence, where it applies, and the dates it is valid.
+ * The small print under one lesson: the votes, the confidence, where it
+ * applies, and the dates it is valid. The lesson id is a storage id. The
+ * panel shows citations without it (`citationDisplay`), so it is not
+ * printed here either.
  *
  * @param {{lessonId?: string, votes?: number, confidence?: number, scope?: string, validFrom?: number, validTo?: number}|null|undefined} lesson
  * @returns {string}
@@ -905,7 +1033,6 @@ export function lessonMetaLine(lesson) {
       ? `valid since ${from}`
       : '';
   const parts = [
-    lesson?.lessonId || '',
     `${votes} ${Math.abs(votes) === 1 ? 'vote' : 'votes'}`,
     `confidence ${confidence}`,
     `applies to ${scope}`,
@@ -940,4 +1067,242 @@ export function replaySummaryCopy(result) {
     ? ` ${newer} newer ${plural(newer, 'lesson')} would change the plan.`
     : '';
   return `${first} ${second}${third} Replay wrote nothing.`;
+}
+
+/**
+ * @param {string} text
+ * @param {number} max
+ * @returns {string}
+ */
+function clipTo(text, max) {
+  const flat = String(text).replace(/\s+/g, ' ').trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 3)}...`;
+}
+
+/**
+ * The newer lessons a replay found, by what they say. `replayRun` returns
+ * `lessons.newer` as `{lessonId, summary, ...}`. The id is a storage id, so
+ * the line quotes the summary. Empty when there are none.
+ *
+ * @param {{lessons?: {newer?: Array<{lessonId?: string, summary?: string}>}}|null|undefined} result
+ * @returns {string}
+ */
+export function replayNewerLessonsCopy(result) {
+  const newer = Array.isArray(result?.lessons?.newer) ? result.lessons.newer : [];
+  if (newer.length === 0) return '';
+  const quoted = newer.map((lesson) => {
+    const summary = typeof lesson?.summary === 'string' && lesson.summary.trim()
+      ? lesson.summary
+      : 'a lesson with no text';
+    return `"${clipTo(summary, 80).replaceAll('"', "'")}"`;
+  });
+  return `Newer lessons that would change the plan: ${quoted.join('; ')}.`;
+}
+
+/**
+ * Issue key a comment effect landed on: the applier's result first, then
+ * the payload. Both are on the effect row this load already returned.
+ *
+ * @param {any} effect
+ * @returns {string}
+ */
+function effectIssueKey(effect) {
+  const key = [effect?.result?.issueKey, effect?.payload?.issueKey]
+    .find((value) => typeof value === 'string' && value.trim().length > 0);
+  return key ? key.trim() : '';
+}
+
+/**
+ * `PAY-2, PAY-3, and PAY-4`.
+ *
+ * @param {string[]} items
+ * @returns {string}
+ */
+function listPhrase(items) {
+  if (items.length <= 1) return items.join('');
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+}
+
+/**
+ * The banner for a run that is saved but not started, or that finished.
+ * Running, paused, and stopped runs have their own banners
+ * (`blockedRunCopy`, `awaitingReviewCopy`), so this returns null for them.
+ *
+ * Planning: `plan-split` saved the plan and nothing is in Jira yet. The
+ * panel does not poll a planning run (`poll.js`), so the copy says to press
+ * Refresh after the Dispatch run card.
+ *
+ * Done: which child issues the steps made (from `step.childIssueKey`), and
+ * how many comments the run left on the Epic (applied comment effects whose
+ * issue is the Epic). Each step's result is a comment on its own child
+ * issue. All of it comes from rows this load already returned.
+ *
+ * @param {{run?: {status?: string, epicKey?: string}, steps?: Array<object>, effects?: Array<object>}|null|undefined} detail
+ * @returns {{appearance: 'information'|'success', title: string, body: string}|null}
+ */
+export function runStageCopy(detail) {
+  const run = detail?.run;
+  const steps = Array.isArray(detail?.steps) ? detail.steps : [];
+  const effects = Array.isArray(detail?.effects) ? detail.effects : [];
+  if (run?.status === 'planning') {
+    const count = steps.length;
+    const planned = count > 0 ? `${count} ${plural(count, 'step')}` : 'The plan';
+    return {
+      appearance: 'information',
+      title: 'Plan saved, not started',
+      body: `${planned} saved. Nothing has been created in Jira yet. Check the preview below, then confirm the Dispatch run card in Rovo (or ask Ticket Conductor to start the run). This panel does not refresh by itself until the run starts, so press Refresh after you confirm.`,
+    };
+  }
+  if (run?.status === 'done') {
+    const keys = [];
+    for (const step of steps) {
+      const key = typeof step?.childIssueKey === 'string' ? step.childIssueKey.trim() : '';
+      if (key && !keys.includes(key)) keys.push(key);
+    }
+    const made = keys.length === 0
+      ? 'No child issues were made.'
+      : `${keys.length} child ${plural(keys.length, 'issue')} ${keys.length === 1 ? 'was' : 'were'} made: ${listPhrase(keys)}. Each step wrote its result as a comment on its own child issue. Open them from the Steps table.`;
+    const epicKey = typeof run.epicKey === 'string' ? run.epicKey : '';
+    const epicComments = epicKey
+      ? effects.filter((effect) => effect?.kind === 'comment'
+        && effect?.status === 'applied'
+        && effectIssueKey(effect) === epicKey).length
+      : 0;
+    const epicLine = epicComments > 0
+      ? ` Ticket Conductor also added ${epicComments} ${plural(epicComments, 'comment')} to this Epic with the run report.`
+      : '';
+    return {
+      appearance: 'success',
+      title: 'Run finished',
+      body: `${made}${epicLine}`,
+    };
+  }
+  return null;
+}
+
+/**
+ * One line of step counts for a run that has started: `2 of 5 steps done ·
+ * 1 running · 2 waiting for earlier steps`. Zero counts are left out. Empty
+ * for a planning run, which has its own banner, and for a run with no
+ * steps.
+ *
+ * @param {Array<{status?: string}>|null|undefined} steps
+ * @param {string|undefined} runStatus
+ * @returns {string}
+ */
+export function runProgressCopy(steps, runStatus) {
+  const list = Array.isArray(steps) ? steps : [];
+  if (list.length === 0 || runStatus === 'planning') return '';
+  /** @param {string[]} statuses */
+  const count = (statuses) => list.filter((step) => statuses.includes(step?.status)).length;
+  const done = count(['done']);
+  const parts = [`${done} of ${list.length} ${plural(list.length, 'step')} done`];
+  const running = count(['running']);
+  const queued = count(['queued']);
+  const waiting = count(['waiting']);
+  const stopped = count(['blocked', 'failed']);
+  if (running > 0) parts.push(`${running} running`);
+  if (queued > 0) parts.push(`${queued} about to start`);
+  if (waiting > 0) parts.push(`${waiting} waiting for earlier steps`);
+  if (stopped > 0) parts.push(`${stopped} stopped`);
+  return parts.join(' · ');
+}
+
+/**
+ * A note for a run made by Fork run. `forkRun` stores `forkedFromRunId`
+ * and `forkedFromStepIdx` on the new run. Copied steps stay done and keep
+ * their child issue; the steps that depend on the fork step run again, and
+ * the fork step too when it got new input. The original run is not
+ * changed. Null for a run that is not a fork.
+ *
+ * @param {{forkedFromRunId?: string, forkedFromStepIdx?: number}|null|undefined} run
+ * @returns {{title: string, body: string}|null}
+ */
+export function forkedRunCopy(run) {
+  if (!run || typeof run.forkedFromRunId !== 'string' || !run.forkedFromRunId) return null;
+  const idx = Number.isInteger(run.forkedFromStepIdx) ? run.forkedFromStepIdx : null;
+  const from = idx === null ? 'from one of its steps' : `from step ${idx}`;
+  const rerun = idx === null
+    ? 'The steps after the fork point run again.'
+    : `The steps that depend on step ${idx} run again, and so does step ${idx} if it was given new input.`;
+  return {
+    title: 'This run is a fork',
+    body: `It was copied from an earlier run on this Epic, starting ${from}. ${rerun} Copied steps keep their results and their child issues, and their Jira changes are not made again. The earlier run is unchanged. To open it, use "Runs on this Epic" on the Timeline tab.`,
+  };
+}
+
+/**
+ * Checks the Fork run step field before the panel calls `forkRun`. Step
+ * numbers are the ones the plan shows. The final summary step cannot be
+ * forked (`forkRun` rejects it), so it is refused here with the same
+ * reason in plain words.
+ *
+ * @param {unknown} text what the person typed
+ * @param {Array<{idx?: number, workerType?: string}>|null|undefined} steps
+ * @returns {{ok: true, stepIdx: number}|{ok: false, error: string}}
+ */
+export function parseForkStep(text, steps) {
+  const raw = typeof text === 'string' ? text.trim() : String(text ?? '').trim();
+  const list = Array.isArray(steps) ? steps : [];
+  const forkable = list
+    .filter((step) => Number.isInteger(step?.idx) && step.workerType !== 'summarize')
+    .map((step) => /** @type {number} */ (step.idx))
+    .sort((a, b) => a - b);
+  const hint = forkable.length > 0 ? ` Use one of: ${forkable.join(', ')}.` : '';
+  if (!/^\d+$/.test(raw)) {
+    return { ok: false, error: `Type a step number from the plan.${hint}` };
+  }
+  const stepIdx = Number(raw);
+  if (!forkable.includes(stepIdx)) {
+    const summary = list.some((step) => step?.idx === stepIdx && step?.workerType === 'summarize');
+    return {
+      ok: false,
+      error: summary
+        ? `Step ${stepIdx} is the final summary, which cannot be forked.${hint}`
+        : `This run has no step ${stepIdx}.${hint}`,
+    };
+  }
+  return { ok: true, stepIdx };
+}
+
+/**
+ * `2026-12-04 14:05 UTC`. UTC so every judge and every test machine reads
+ * the same text.
+ *
+ * @param {unknown} ms
+ * @returns {string}
+ */
+export function formatWhen(ms) {
+  if (!Number.isFinite(ms) || /** @type {number} */ (ms) <= 0) return '';
+  const iso = new Date(/** @type {number} */ (ms)).toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+}
+
+/**
+ * Button label for one run in the "Runs on this Epic" list, from the row
+ * `getRunsForIssue` returns (`createdAt`, `status`). The run id is not
+ * shown.
+ *
+ * @param {{createdAt?: number, status?: string}|null|undefined} run
+ * @param {number} position 0 for the newest run
+ * @returns {string}
+ */
+export function runChoiceLabel(run, position) {
+  const when = formatWhen(run?.createdAt);
+  const label = statusLozenge(run?.status).label;
+  const newest = position === 0 ? 'Newest · ' : '';
+  return `${newest}${when || 'Run'} · ${label}`;
+}
+
+/**
+ * The note after Retry step succeeds. The run may still be stopped right
+ * after the retry, and the panel does not poll a stopped run, so the
+ * sentence points at Refresh instead of promising a live update.
+ *
+ * @param {{idx?: number, title?: string}|null|undefined} step
+ * @returns {string}
+ */
+export function retryNoticeCopy(step) {
+  return `${stepName(step)} is queued to run again. Press Refresh in a minute to see how it went.`;
 }

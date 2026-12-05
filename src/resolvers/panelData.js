@@ -158,7 +158,47 @@ export async function loadRun(runId) {
 export async function exportRunTrace(runId) {
   const detail = await loadRun(runId);
   if (!detail.run) {
-    return { ok: false, error: 'run not found' };
+    return { ok: false, error: PANEL_ERRORS.runGone };
   }
   return { ok: true, otlp: toOtlpJson(detail.run, detail.events || []) };
+}
+
+/**
+ * Sentences the panel shows when a write from the panel is refused. The
+ * panel prints `error` from `{ok: false, error}` in its warning banner, so
+ * these are written for a person who knows Jira, not this codebase. The
+ * response keys stay `ok` and `error`.
+ */
+export const PANEL_ERRORS = Object.freeze({
+  noStep: 'No step was picked to retry. Press Refresh and try again.',
+  stepGone: 'That step is no longer in this run. Press Refresh.',
+  notStopped: 'This step is not stopped any more, so there is nothing to retry. Press Refresh to see where it is.',
+  noRun: 'No run was picked. Press Refresh and try again.',
+  runGone: 'This run is no longer stored. Press Refresh.',
+  badStep: 'Type a step number from the plan.',
+  notAStep: 'That step number is not in this run, or it is the final summary step, which cannot be forked.',
+  noLessonOp: 'The lesson change was empty. Press Refresh and try again.',
+});
+
+/**
+ * Plain sentence for an error thrown by `replayRun` or `forkRun`.
+ *
+ * `forkRun` throws `StoreValidationError` with messages such as
+ * `fork stepIdx 9 is not a step on run <runId>`, and `NotFoundError`
+ * (`code` `NOT_FOUND`) for a missing run. Those carry a storage id and a
+ * field name, so they are mapped to `PANEL_ERRORS`. Any other message is
+ * returned as it is: hiding an unknown failure would make it harder to
+ * report.
+ *
+ * @param {unknown} error
+ * @returns {string}
+ */
+export function panelErrorMessage(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  const code = error && typeof error === 'object' ? /** @type {{code?: unknown}} */ (error).code : undefined;
+  if (code === 'NOT_FOUND' || /^run \S+ not found$/.test(message)) return PANEL_ERRORS.runGone;
+  if (/stepIdx must be a non-negative integer/.test(message)) return PANEL_ERRORS.badStep;
+  if (/stepIdx \S+ is not a step on run/.test(message)) return PANEL_ERRORS.notAStep;
+  if (/runId is required/.test(message)) return PANEL_ERRORS.noRun;
+  return message;
 }

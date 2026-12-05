@@ -57,20 +57,29 @@ import {
   budgetBadgeCopy,
   canRetry,
   chaosSummary,
+  citationDisplay,
   displayGoal,
   effectMetricsSummary,
   effectRowCopy,
   emptyRunCopy,
   eventAppearance,
+  forkedRunCopy,
   hasChaosActivity,
   hasEffectMetrics,
   lessonMetaLine,
   lessonStatusLabel,
   memoryLine,
+  parseForkStep,
+  replayNewerLessonsCopy,
   replaySummaryCopy,
+  retryNoticeCopy,
   routingHintCopy,
+  runChoiceLabel,
+  runProgressCopy,
+  runStageCopy,
   runWhy,
   statusLozenge,
+  stepLozenge,
   stepWhy,
   subAgentLines,
   workerLabel,
@@ -93,10 +102,13 @@ function openIssue(issueKey) {
  * per-row form, not the only copy. An empty reason is not wrapped: Tooltip
  * requires content.
  *
- * @param {{status?: string, why?: string}} props
+ * `runStatus` is passed only for step rows, so a step of a plan that is
+ * not dispatched yet reads "Not started" (`stepLozenge`).
+ *
+ * @param {{status?: string, why?: string, runStatus?: string}} props
  */
-function StatusLozenge({ status, why }) {
-  const view = statusLozenge(status);
+function StatusLozenge({ status, why, runStatus }) {
+  const view = runStatus === undefined ? statusLozenge(status) : stepLozenge(status, runStatus);
   const lozenge = <Lozenge appearance={view.appearance}>{view.label}</Lozenge>;
   if (!why) return lozenge;
   return (
@@ -223,21 +235,23 @@ function linesOf(text) {
  */
 function MemoryView({ applied, planCard, memories }) {
   const rows = applied || [];
+  // Citations name a storage id (`Lesson <memId> (confidence ...)`).
+  // `citationDisplay` drops it; the stored text is unchanged.
   const lessonLines = rows
     .filter((item) => item.kind === 'lesson')
-    .map((item) => item.citation || item.how)
+    .map((item) => citationDisplay(item.citation || item.how))
     .filter(Boolean);
-  const lessons = lessonLines.length > 0 ? lessonLines : linesOf(planCard);
+  const lessons = lessonLines.length > 0 ? lessonLines : linesOf(planCard).map(citationDisplay);
   const memoryLines = rows
     .filter((item) => item.kind !== 'lesson')
-    .map((item) => item.citation || item.how)
+    .map((item) => citationDisplay(item.citation || item.how))
     .filter(Boolean);
   const saved = memories || [];
   return (
     <Stack space="space.300">
       <Section
         title="Reused by this plan"
-        intro="Conductor checks saved lessons and memories before it plans. Each line says what it reused and how."
+        intro="Ticket Conductor checks saved lessons and memories before it plans. Each line says what it reused and how."
       >
         {lessons.length === 0 && memoryLines.length === 0
           ? <Text>This plan did not reuse any lessons or memories.</Text>
@@ -253,7 +267,7 @@ function MemoryView({ applied, planCard, memories }) {
         title="Saved by this run"
         intro="Decisions and facts this run or this Epic left for the next plan."
       >
-        {saved.length === 0 ? <Text>Nothing saved yet. With the AI model on, a finished run saves its decisions here. With it off, ask Ticket Conductor to remember a decision for this project.</Text> : (
+        {saved.length === 0 ? <Text>Nothing saved yet. To keep a decision for the next plan, ask Ticket Conductor to remember it ("Remember this decision for the project") and confirm the Record decision card.</Text> : (
           <Stack space="space.050">
             {saved.map((memory) => <Text key={memory.memId}>{memoryLine(memory)}</Text>)}
           </Stack>
@@ -286,7 +300,7 @@ function LessonsView({ lessons, projectKey, epicKey, onOp, busy }) {
     <Stack space="space.300">
       <Section
         title="Lessons"
-        intro="Lessons are what Conductor learned from earlier runs. One from a failed or blocked step starts as Proposed. Accept it to let later plans use it. Reject keeps it on record but out of plans. Downvoting an accepted lesson below one vote expires it."
+        intro="Lessons are what Ticket Conductor learned from earlier runs. One from a failed or blocked step starts as Proposed. Accept it to let later plans use it. Reject keeps it on record but out of plans. Downvoting an accepted lesson below one vote expires it."
       >
         <Textfield
           appearance="standard"
@@ -333,7 +347,7 @@ function LessonsView({ lessons, projectKey, epicKey, onOp, busy }) {
       {rows.length === 0 ? (
         <EmptyState
           header="No lessons yet"
-          description="When a step fails or is blocked, Conductor proposes a lesson here. You can also add one above."
+          description="When a step fails or is blocked, Ticket Conductor proposes a lesson here. You can also add one above."
         />
       ) : null}
       {rows.map((lesson) => {
@@ -419,13 +433,15 @@ function LessonsView({ lessons, projectKey, epicKey, onOp, busy }) {
  * @param {{run: any, onRetry: (stepId: string) => void, retrying: string}} props
  */
 function StepTable({ run, onRetry, retrying }) {
+  // `run` is the whole `getRun` payload; the run row is `run.run`.
+  const runStatus = run.run?.status || '';
   const rows = (run.steps || []).map((step) => ({
     key: step.stepId,
     cells: [
       { key: 'idx', content: <Text>{step.idx}</Text> },
       { key: 'title', content: <Text>{step.title}</Text> },
       { key: 'type', content: <Text>{workerLabel(step.skill || step.workerType)}</Text> },
-      { key: 'status', content: <StatusLozenge status={step.status} why={stepWhy(step)} /> },
+      { key: 'status', content: <StatusLozenge status={step.status} why={stepWhy(step, runStatus)} runStatus={runStatus} /> },
       { key: 'attempt', content: <Text>{step.attempt}</Text> },
       {
         key: 'issue',
@@ -477,9 +493,9 @@ function StepTable({ run, onRetry, retrying }) {
  * lozenge and what it waits for. A step that waits on another is indented
  * one level deeper. Row text comes from `graphRowCopy`.
  *
- * @param {{steps?: Array<object>, planCard?: string}} props
+ * @param {{steps?: Array<object>, planCard?: string, runStatus?: string}} props
  */
-function PlanView({ steps, planCard }) {
+function PlanView({ steps, planCard, runStatus }) {
   const list = Array.isArray(steps) ? steps : [];
   const nodes = layoutDependencyGraph(list);
   const hasSummarize = list.some((step) => step.workerType === 'summarize');
@@ -490,7 +506,7 @@ function PlanView({ steps, planCard }) {
   // The layout drops error, attempt, and the lesson citation. The why is
   // computed from the original step so a status change cannot reorder rows.
   const byKey = new Map(list.map((step) => [step.stepId || String(step.idx), step]));
-  const lessons = linesOf(planCard);
+  const lessons = linesOf(planCard).map(citationDisplay);
   return (
     <Section
       title="Plan"
@@ -502,7 +518,7 @@ function PlanView({ steps, planCard }) {
         return (
           <Inline key={node.stepId || String(node.idx)} space="space.100" alignBlock="center" shouldWrap>
             <Text>{row.label}</Text>
-            <StatusLozenge status={node.status} why={stepWhy(source)} />
+            <StatusLozenge status={node.status} why={stepWhy(source, runStatus || '')} runStatus={runStatus || ''} />
             <Text>{row.after}</Text>
           </Inline>
         );
@@ -589,7 +605,7 @@ function JiraChanges({ effects, steps }) {
   return (
     <Section
       title="Jira changes"
-      intro="Conductor writes to Jira only through this list. Each change has a fixed key, so a retry cannot write it twice."
+      intro="Ticket Conductor writes to Jira only through this list. Each change has a fixed key, so a retry cannot write it twice."
     >
       {list.length === 0 ? <Text>No Jira changes yet.</Text> : (
         <Stack space="space.050">
@@ -605,12 +621,22 @@ function JiraChanges({ effects, steps }) {
   );
 }
 
+/**
+ * How many runs the "Runs on this Epic" list shows. `getRunsForIssue`
+ * already returns up to 20, newest first. Picking one costs the same two
+ * invokes as Refresh; listing them costs nothing extra.
+ */
+const RUN_CHOICES_MAX = 6;
+
 function App() {
   const [issueKey, setIssueKey] = useState('');
   const [runs, setRuns] = useState([]);
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  // A short confirmation after an action worked (Retry step). Cleared by
+  // the next action or Refresh.
+  const [notice, setNotice] = useState('');
   const [retrying, setRetrying] = useState('');
   const [lessonBusy, setLessonBusy] = useState('');
   const [cursor, setCursor] = useState(0);
@@ -769,6 +795,7 @@ function App() {
 
   async function refresh() {
     setError('');
+    setNotice('');
     setLoading(true);
     try {
       await load(issueKey, detail?.run?.runId);
@@ -800,10 +827,14 @@ function App() {
   async function retry(stepId) {
     setRetrying(stepId);
     setError('');
+    setNotice('');
     try {
       const result = await invoke('retryStep', { stepId });
       if (result && result.ok === false) {
         setError(result.error || 'The step could not be retried.');
+      } else {
+        const step = (detail?.steps || []).find((item) => item.stepId === stepId);
+        setNotice(retryNoticeCopy(step));
       }
       await load(issueKey, detail?.run?.runId);
     } catch (retryError) {
@@ -835,16 +866,47 @@ function App() {
     }
   }
 
+  /**
+   * Show another run of this Epic. Same two invokes as Refresh. Later
+   * polls keep this run because `load` stores it in `preferRunId`. A
+   * replay result or a trace belongs to the run it was made for, so both
+   * are cleared.
+   *
+   * @param {string} runId
+   */
+  async function showRun(runId) {
+    setError('');
+    setNotice('');
+    setReplay(null);
+    setTrace('');
+    setLoading(true);
+    try {
+      await load(issueKey, runId);
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : String(loadError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function onFork() {
     const runId = detail?.run?.runId;
     if (!runId) {
       return;
     }
-    setForking(true);
     setError('');
+    setNotice('');
+    // Check the step number here so a typo gets a plain sentence instead
+    // of the store's validation message.
+    const parsed = parseForkStep(forkIdx, detail?.steps || []);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
+    setForking(true);
     try {
       /** @type {Record<string, unknown>} */
-      const payload = { runId, stepIdx: Number(forkIdx) };
+      const payload = { runId, stepIdx: parsed.stepIdx };
       if (forkInput.trim().length > 0) {
         payload.input = forkInput;
       }
@@ -852,6 +914,8 @@ function App() {
       if (result && result.ok === false) {
         setError(result.error || 'The fork did not start.');
       } else if (result?.runId) {
+        setReplay(null);
+        setTrace('');
         await load(issueKey, result.runId);
       }
     } catch (forkError) {
@@ -879,7 +943,7 @@ function App() {
   }
 
   if (loading && !detail) {
-    return <Spinner label="Loading Conductor runs" />;
+    return <Spinner label="Loading the runs for this Epic" />;
   }
 
   if (!runs.length) {
@@ -906,12 +970,16 @@ function App() {
   const reviewCopy = awaitingReviewCopy({ run, steps: panelSteps });
   const budgetCopy = run ? budgetBadgeCopy({ run, schedule: detail?.schedule }) : null;
   const routingCopy = routingHintCopy(panelSteps);
+  const stageCopy = runStageCopy({ run, steps: panelSteps, effects: detail?.effects });
+  const forkCopy = forkedRunCopy(run);
   const projectKey = run?.projectKey || runs[0].projectKey || '';
   const epicKey = run?.epicKey || issueKey;
   const runStatus = run?.status || runs[0].status;
   // Before dispatch the blast card is the preview to check, so it leads
   // the Run tab. After dispatch the steps lead and the card follows.
   const previewFirst = runStatus === 'planning';
+  const progressCopy = runProgressCopy(panelSteps, runStatus);
+  const shownRunId = run?.runId || '';
 
   return (
     <Stack space="space.200">
@@ -927,6 +995,7 @@ function App() {
           <StatusLozenge status={runStatus} why={runWhy(run)} />
           {budgetCopy ? <Lozenge appearance={budgetCopy.appearance}>{budgetCopy.label}</Lozenge> : null}
         </Inline>
+        {progressCopy ? <Text>{progressCopy}</Text> : null}
         {budgetCopy ? <Text>{budgetCopy.body}</Text> : null}
         {hasEffectMetrics(detail?.effectMetrics) ? <Text>{effectMetricsSummary(detail.effectMetrics)}</Text> : null}
         {hasChaosActivity(detail?.chaos) ? <Text>{chaosSummary(detail.chaos)}</Text> : null}
@@ -937,6 +1006,21 @@ function App() {
       {error ? (
         <SectionMessage appearance="warning" title="Something did not work">
           <Text>{error}</Text>
+        </SectionMessage>
+      ) : null}
+      {notice ? (
+        <SectionMessage appearance="information" title="Retry sent">
+          <Text>{notice}</Text>
+        </SectionMessage>
+      ) : null}
+      {stageCopy ? (
+        <SectionMessage appearance={stageCopy.appearance} title={stageCopy.title}>
+          <Text>{stageCopy.body}</Text>
+        </SectionMessage>
+      ) : null}
+      {forkCopy ? (
+        <SectionMessage appearance="discovery" title={forkCopy.title}>
+          <Text>{forkCopy.body}</Text>
         </SectionMessage>
       ) : null}
       {blockedCopy ? (
@@ -966,7 +1050,7 @@ function App() {
         <TabPanel>
           <Stack space="space.300">
             {previewFirst ? <BlastRadius blast={detail?.blast} /> : null}
-            {detail ? <PlanView steps={detail.steps} planCard={detail.planCard} /> : null}
+            {detail ? <PlanView steps={detail.steps} planCard={detail.planCard} runStatus={runStatus} /> : null}
             <Section title="Steps">
               {detail ? <StepTable run={detail} onRetry={retry} retrying={retrying} /> : <Spinner />}
             </Section>
@@ -996,32 +1080,28 @@ function App() {
               onScrub={setCursor}
             />
             <Section
-              title="Replay (dry run)"
-              intro="Checks this run against Jira as it is today, using the lessons that applied when the run started. Replay writes nothing."
+              title="Replay run"
+              intro="A dry run: checks this run against Jira as it is today, using the lessons that applied when the run started. Replay writes nothing to Jira."
             >
               <Inline space="space.100">
                 <Button appearance="primary" isDisabled={replaying} onClick={onReplay}>
-                  {replaying ? 'Replaying…' : 'Replay'}
+                  {replaying ? 'Replaying…' : 'Replay run'}
                 </Button>
               </Inline>
               {replay ? (
                 <SectionMessage appearance="information" title="Replay result">
                   <Text>{replaySummaryCopy(replay)}</Text>
-                  {(replay.lessons?.newer || []).length > 0 ? (
-                    <Text>
-                      {`Newer lessons that would change the plan: ${replay.lessons.newer.map((lesson) => lesson.lessonId).join(', ')}`}
-                    </Text>
-                  ) : null}
+                  {replayNewerLessonsCopy(replay) ? <Text>{replayNewerLessonsCopy(replay)}</Text> : null}
                 </SectionMessage>
               ) : null}
             </Section>
             <Section
-              title="Fork from a step"
-              intro="Starts a new run from one step. Every step that depends on it runs again, and so does the step itself if you give it new input. The other steps keep their results. This run stays as it is."
+              title="Fork run from a step"
+              intro="Starts a new run from one step, using the step numbers in the plan. Every step that depends on it runs again, and so does the step itself if you give it new input. The other steps keep their results. This run stays as it is."
             >
               <Inline space="space.100" alignBlock="end" shouldWrap>
                 <Textfield
-                  placeholder="Step number"
+                  placeholder="Step number from the plan"
                   value={forkIdx}
                   onChange={(value) => setForkIdx(readControlValue(value))}
                 />
@@ -1031,7 +1111,7 @@ function App() {
                   onChange={(value) => setForkInput(readControlValue(value))}
                 />
                 <Button appearance="warning" isDisabled={forking} onClick={onFork}>
-                  {forking ? 'Forking…' : 'Fork'}
+                  {forking ? 'Forking…' : 'Fork run'}
                 </Button>
               </Inline>
             </Section>
@@ -1044,6 +1124,27 @@ function App() {
               </Inline>
               {trace ? <CodeBlock language="json" text={trace} shouldWrapLongLines /> : null}
             </Section>
+            {runs.length > 1 ? (
+              <Section
+                title="Runs on this Epic"
+                intro="Newest first. A fork is a new run, so the run it came from is listed here. Pick one to show it in this panel."
+              >
+                <Stack space="space.050">
+                  {runs.slice(0, RUN_CHOICES_MAX).map((item, position) => (
+                    <Inline key={item.runId} space="space.100" alignBlock="center">
+                      <Button
+                        appearance={item.runId === shownRunId ? 'primary' : 'subtle'}
+                        isDisabled={loading || item.runId === shownRunId}
+                        onClick={() => showRun(item.runId)}
+                      >
+                        {runChoiceLabel(item, position)}
+                      </Button>
+                      {item.runId === shownRunId ? <Text>Showing</Text> : null}
+                    </Inline>
+                  ))}
+                </Stack>
+              </Section>
+            ) : null}
           </Stack>
         </TabPanel>
         <TabPanel>
