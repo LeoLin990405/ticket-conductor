@@ -102,7 +102,7 @@ modules:
       name: Dispatch run
       function: dispatchRun
       actionVerb: UPDATE
-      description: "Other agents call this to start a saved plan. Input runId from plan-split. Returns {ok,runId,status}. A step starts when every dependsOn index is done; others wait. A repeat call does not enqueue again. No Jira writes."
+      description: "Other agents call this to start a saved plan. Input runId from plan-split. Returns {ok,runId,status}. A step starts when every dependsOn index is done; others wait. A repeat call does not enqueue again; message says so. No Jira writes."
       inputs:
         runId:
           title: Run id
@@ -113,7 +113,7 @@ modules:
       name: Get run status
       function: getRunStatus
       actionVerb: GET
-      description: "Other agents call this to read a Conductor run. Pass runId, or epicKey for the latest run. Returns {ok,run,steps}. Each step has idx, title, workerType, status, dependsOn, childIssueKey, attempt. waiting means a dependency is not done. Read-only."
+      description: "Other agents call this to read a Conductor run. Pass runId, or epicKey for its latest run. Returns {ok,run,steps}. With no run, run is null and message says why. Steps have idx, title, workerType, status, dependsOn, childIssueKey, attempt. Read-only."
       inputs:
         runId:
           title: Run id
@@ -129,7 +129,7 @@ modules:
       name: Recall memory
       function: recallMemory
       actionVerb: GET
-      description: "Other agents call this before planning. Returns {ok,memories,skillIndex}. memories stay inside a 1536-byte budget. skillIndex is {name,description} only and is not part of that budget. Read-only."
+      description: "Other agents call this before planning. Returns {ok,memories,skillIndex}. memories stay inside a 1536-byte budget; when empty, message says why. skillIndex is {name,description} only and is not part of that budget. Read-only."
       inputs:
         projectKey:
           title: Project key

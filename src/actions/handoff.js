@@ -25,6 +25,7 @@
  */
 
 import { StoreValidationError } from '../store/index.js';
+import { REQUIRED_HINTS } from './replies.js';
 import {
   dispatchRun,
   getRunStatus,
@@ -100,10 +101,10 @@ function describeError(error) {
 export async function handoffGoal(input, context, overrides) {
   const source = input && typeof input === 'object' ? input : {};
   if (typeof source.epicKey !== 'string' || source.epicKey.trim().length === 0) {
-    throw new StoreValidationError('epicKey is required');
+    throw new StoreValidationError(`epicKey is required. ${REQUIRED_HINTS.epicKey}`);
   }
   if (typeof source.goal !== 'string' || source.goal.trim().length === 0) {
-    throw new StoreValidationError('goal is required');
+    throw new StoreValidationError(`goal is required. ${REQUIRED_HINTS.goal}`);
   }
 
   const epicKey = source.epicKey.trim();

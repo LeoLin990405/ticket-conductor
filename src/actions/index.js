@@ -57,6 +57,19 @@ import {
   publicRun,
   publicStatusStep,
 } from './contract.js';
+import {
+  REQUIRED_HINTS,
+  alreadyStartedMessage,
+  forkStepHint,
+  installationOf,
+  isRunNotFound,
+  isValidationError,
+  noMemoryMessage,
+  noRunMessage,
+  planRefusalHint,
+  runNotFoundHint,
+  withHint,
+} from './replies.js';
 import { planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
 import { applyBlastGate } from '../run/approval.js';
 import { readRunBudget } from '../run/budget.js';
@@ -120,7 +133,9 @@ function jiraContext(payload) {
 /**
  * @param {Record<string, unknown>} payload
  * @param {string} name
- * @param {{required?: boolean, fallback?: unknown}} [options]
+ * @param {{required?: boolean, fallback?: unknown, hint?: string}} [options]
+ *   `hint` follows "<name> is required." and says what to pass. It defaults
+ *   to the shared hint for that input name.
  * @returns {string}
  */
 function readString(payload, name, options = {}) {
@@ -137,7 +152,8 @@ function readString(payload, name, options = {}) {
   if (options.required === false) {
     return '';
   }
-  throw new StoreValidationError(`${name} is required`);
+  const hint = options.hint ?? REQUIRED_HINTS[/** @type {keyof typeof REQUIRED_HINTS} */ (name)];
+  throw new StoreValidationError(hint ? `${name} is required. ${hint}` : `${name} is required`);
 }
 
 /**
@@ -158,7 +174,7 @@ function projectKeyFrom(payload) {
   if (prefix && prefix !== epicKey) {
     return prefix;
   }
-  throw new StoreValidationError('projectKey is required');
+  throw new StoreValidationError(`projectKey is required. ${REQUIRED_HINTS.projectKey}`);
 }
 
 /**
@@ -239,18 +255,28 @@ export function parsePlanSteps(raw) {
  */
 export async function planSplit(payload, context, overrides) {
   const source = payload && typeof payload === 'object' ? payload : {};
-  const epicKey = readString(source, 'epicKey', {
-    fallback: jiraContext(source).issueKey,
-  });
-  const goal = readString(source, 'goal');
-  const projectKey = projectKeyFrom({ ...source, epicKey });
-  // Validate the caller's steps before any storage read. A cycle or an
-  // unknown worker still throws here and writes nothing, which is what the
-  // dependency-graph scenario locks. A playbook is a seed on top of a plan
-  // that already parsed, not a way around that rejection.
-  const callerSteps = parsePlanSteps(
-    source.steps !== undefined ? source.steps : source.stepsJson,
-  );
+  let epicKey;
+  let goal;
+  let projectKey;
+  let callerSteps;
+  try {
+    epicKey = readString(source, 'epicKey', {
+      fallback: jiraContext(source).issueKey,
+    });
+    goal = readString(source, 'goal');
+    projectKey = projectKeyFrom({ ...source, epicKey });
+    // Validate the caller's steps before any storage read. A cycle or an
+    // unknown worker still throws here and writes nothing, which is what the
+    // dependency-graph scenario locks. A playbook is a seed on top of a plan
+    // that already parsed, not a way around that rejection.
+    callerSteps = parsePlanSteps(
+      source.steps !== undefined ? source.steps : source.stepsJson,
+    );
+  } catch (error) {
+    // Every refusal above happens before the run exists. The reply says so,
+    // and says how to fix the input, after the original sentence.
+    throw isValidationError(error) ? withHint(error, planRefusalHint(error.message)) : error;
+  }
   const explicitName = requestedPlaybookName(source, goal);
   const cleanGoal = stripPlaybookName(goal).goal || goal.trim();
   // The name rides on the goal the run already stores. Unnamed plans keep
@@ -445,46 +471,80 @@ export async function planSplit(payload, context, overrides) {
  * has left `planning`, which is the dispatch dedupe across retries.
  *
  * @param {Record<string, unknown>} payload
- * @param {Record<string, unknown>} [_context]
+ * @param {Record<string, unknown>} [context] Forge context. Only
+ *   `installContext` is read, to name the installation in a not-found reply.
  * @param {object} [overrides] Test injection for the state machine.
  */
-export async function dispatchRun(payload, _context, overrides) {
+export async function dispatchRun(payload, context, overrides) {
   const source = payload && typeof payload === 'object' ? payload : {};
   const runId = readString(source, 'runId');
   // Confirmation is Rovo's own card for UPDATE actions. A string or boolean
   // `confirm` from older prompts is ignored, never required.
-  const run = await startRun(runId, overrides);
+  let run;
+  try {
+    run = await startRun(runId, overrides);
+  } catch (error) {
+    if (isRunNotFound(error)) {
+      throw withHint(error, runNotFoundHint(
+        installationOf(source, context),
+        'call plan-split first and pass the runId it returns.',
+      ));
+    }
+    throw error;
+  }
   // `startRun` attaches the card only on the planning transition, and only
   // on the object it returns. A repeat dispatch is a no-op and has no card.
   // The panel recomputes one from the steps it already loaded.
+  /** @type {Record<string, unknown>} */
   const result = { ok: true, runId: run.runId, status: run.status };
   if (run.blastRadius) {
     result.blastRadius = run.blastRadius;
+  } else {
+    // No card means this call did not move the run out of `planning`: it
+    // had already been dispatched. Say so, so a caller does not retry or
+    // report a failure.
+    result.message = alreadyStartedMessage({ runId: run.runId, status: run.status });
   }
   return result;
 }
 
 /**
  * @param {Record<string, unknown>} payload
- * @param {Record<string, unknown>} [_context]
+ * @param {Record<string, unknown>} [context] Forge context. Only
+ *   `installContext` is read, to name the installation in a not-found reply.
  * @param {{now?: () => number}} [overrides] Clock for the ETA. The simulator
  *   passes its fake clock. Status does not write the path back to the run.
  */
-export async function getRunStatus(payload, _context, overrides) {
+export async function getRunStatus(payload, context, overrides) {
   const source = payload && typeof payload === 'object' ? payload : {};
   let run = null;
+  let runId = '';
+  let epicKey = '';
   if (typeof source.runId === 'string' && source.runId.trim()) {
-    run = await getRun(source.runId.trim());
+    runId = source.runId.trim();
+    run = await getRun(runId);
   } else {
-    const epicKey = readString(source, 'epicKey', {
+    epicKey = readString(source, 'epicKey', {
       fallback: jiraContext(source).issueKey,
+      hint: REQUIRED_HINTS.statusLookup,
     });
     const runs = await listRunsByEpic(epicKey, { limit: 1 });
     run = runs[0] ?? null;
   }
   // A missing run is still a successful read. Callers branch on `run`.
+  // `message` says why nothing matched and what to do next. It costs no
+  // extra read: the installation comes from the invocation context.
   if (!run) {
-    return { ok: true, run: null, steps: [] };
+    return {
+      ok: true,
+      run: null,
+      steps: [],
+      message: noRunMessage({
+        runId,
+        epicKey,
+        installation: installationOf(source, context),
+      }),
+    };
   }
   const steps = await listSteps(run.runId);
   // Effect rows this handler did not already hold. The query is a read.
@@ -523,11 +583,14 @@ export async function getRunStatus(payload, _context, overrides) {
 
 /**
  * @param {Record<string, unknown>} payload
+ * @param {Record<string, unknown>} [context] Forge context. Only
+ *   `installContext` is read, to name the installation in an empty reply.
  */
-export async function recallMemory(payload) {
+export async function recallMemory(payload, context) {
   const source = payload && typeof payload === 'object' ? payload : {};
   const projectKey = readString(source, 'projectKey', {
     fallback: jiraContext(source).projectKey,
+    hint: 'Pass the Jira project key, such as PAY.',
   });
   const query = readString(source, 'query');
   // Planner lessons are included only when a person has accepted them and
@@ -542,6 +605,17 @@ export async function recallMemory(payload) {
     acceptedLessonsOnly: true,
   });
   const skillIndex = listSkillIndex();
+  if (memories.length === 0) {
+    // An empty list is a successful read. `message` tells the caller that
+    // planning without memory is expected, or that it asked the wrong
+    // installation.
+    return {
+      ok: true,
+      memories: [],
+      skillIndex,
+      message: noMemoryMessage({ projectKey, installation: installationOf(source, context) }),
+    };
+  }
   return { ok: true, memories: memories.map(publicMemory), skillIndex };
 }
 
@@ -554,6 +628,7 @@ export async function recordDecision(payload) {
   const source = payload && typeof payload === 'object' ? payload : {};
   const epicKey = readString(source, 'epicKey', {
     fallback: jiraContext(source).issueKey,
+    hint: 'Pass the Epic the decision came from, such as PAY-1.',
   });
   const text = readString(source, 'text');
   const type = readString(source, 'type', {
@@ -561,7 +636,7 @@ export async function recordDecision(payload) {
     fallback: source.memType,
   });
   if (!type) {
-    throw new StoreValidationError('type is required');
+    throw new StoreValidationError(`type is required. ${REQUIRED_HINTS.type}`);
   }
   const projectKey = projectKeyFrom({ ...source, epicKey });
   const { memId } = await record({
@@ -573,17 +648,31 @@ export async function recordDecision(payload) {
   return { ok: true, memId };
 }
 
+/** What replay and fork need when runId is missing. @constant {string} */
+const RECORDER_RUN_HINT = 'Pass the runId of a saved run. get-run-status with the Epic key returns it.';
+
+/** Next step when replay or fork names a run this installation lacks. @constant {string} */
+const RECORDER_NOT_FOUND_NEXT = 'call get-run-status with the Epic key to find its latest runId.';
+
 /**
  * Dry-run a past run against today's Jira. Writes nothing.
  *
  * @param {Record<string, unknown>} payload
- * @param {Record<string, unknown>} [_context]
+ * @param {Record<string, unknown>} [context] Forge context. Only
+ *   `installContext` is read, to name the installation in a not-found reply.
  * @param {object} [overrides]
  */
-export async function replayRun(payload, _context, overrides) {
+export async function replayRun(payload, context, overrides) {
   const source = payload && typeof payload === 'object' ? payload : {};
-  const runId = readString(source, 'runId');
-  return replayRunImpl(runId, overrides);
+  const runId = readString(source, 'runId', { hint: RECORDER_RUN_HINT });
+  try {
+    return await replayRunImpl(runId, overrides);
+  } catch (error) {
+    if (isRunNotFound(error)) {
+      throw withHint(error, runNotFoundHint(installationOf(source, context), RECORDER_NOT_FOUND_NEXT));
+    }
+    throw error;
+  }
 }
 
 /**
@@ -596,7 +685,7 @@ export async function replayRun(payload, _context, overrides) {
  */
 export async function forkRun(payload, context, overrides) {
   const source = payload && typeof payload === 'object' ? payload : {};
-  const runId = readString(source, 'runId');
+  const runId = readString(source, 'runId', { hint: RECORDER_RUN_HINT });
   const stepIdx = source.stepIdx;
   const createdBy = accountId(source, context);
   /** @type {Record<string, unknown>} */
@@ -604,7 +693,17 @@ export async function forkRun(payload, context, overrides) {
   if (Object.prototype.hasOwnProperty.call(source, 'input') && source.input !== undefined) {
     request.input = source.input;
   }
-  return forkRunImpl(request, overrides);
+  try {
+    return await forkRunImpl(request, overrides);
+  } catch (error) {
+    if (isRunNotFound(error)) {
+      throw withHint(error, runNotFoundHint(installationOf(source, context), RECORDER_NOT_FOUND_NEXT));
+    }
+    if (isValidationError(error)) {
+      throw withHint(error, forkStepHint(error.message));
+    }
+    throw error;
+  }
 }
 
 /**
