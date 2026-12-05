@@ -109,6 +109,9 @@ test('research builds a safe default JQL query from the goal', async () => {
   // matched most of the project (both 2026-12-03). "ship" is a verb.
   assert.match(jql, /AND \(parent = "TC-1" OR text ~ "refunds payment"\) /);
   assert.match(jql, /issuetype not in subTaskIssueTypes\(\)/);
+  // Team-managed children are Tasks. They are reported by the app, which is
+  // currentUser() for this app-side search.
+  assert.match(jql, /AND \(reporter is EMPTY OR reporter != currentUser\(\)\)/);
   // A step verb is not a subject word.
   assert.doesNotMatch(jql, /text ~ "research"/);
 });

@@ -2,7 +2,7 @@
 
 Draft for Codegeist 2026. Deadline 22 December 2026, 12:00 PT. Paste each section below into the matching Devpost field. Leave this preamble and the notes at the end out of the form.
 
-Category to select: Apps for Software Teams. Bonus to select: Best Agents. Marketplace and Teamwork Graph stay unchecked. `conductor-mcp` is declared in the manifest. No MCP client has been connected, so this draft does not claim that bonus.
+Category to select: Apps for Software Teams. Bonus to select: Best Agents and Best app with Atlassian MCP. A submission can win one bonus, and the rules allow selecting several. Marketplace and Teamwork Graph stay unchecked. `conductor-mcp` was checked with an external MCP client on 2026-12-04 (below).
 
 The feature list is frozen in [docs/freeze.md](freeze.md). The seven behaviours are the list in [docs/novelty.md](novelty.md). Each one below was verified in the simulation harness. Most also ran live on a development site on 2026-12-03 and 2026-12-04 with `CONDUCTOR_LLM` off: plan, dispatch, approval gates, the lead's wave review and `conductor continue`, a stuck step healed by the watchdog, a lesson that changed the next plan, replay and fork, the blast card, and the five adversarial chat scripts. Undo and the chaos proof have not run live yet.
 
@@ -137,7 +137,7 @@ Install link: (blank)
 Most flows below have run live on a development site. Undo and the chaos proof are verified in the simulation harness and cannot be started from an install. Production is deployed with `CONDUCTOR_LLM` off, so the app makes no model calls on your site. Comments come from your Epic text, Jira search, and fixed checklists. The steps below work once the link exists.
 
 1. Install the app on a Jira Cloud site where Rovo is enabled. Use the install link above. It is blank in this draft on purpose.
-2. Use any Epic with a description in a company-managed project. Team-managed projects have not been tested. To use the demo data, create the Payments project from [demo/seed.md](../demo/seed.md). The issue text is [demo/seed.json](../demo/seed.json). Project key PAY. Epic "Ship payment refunds". Related Epic "Reconcile refund ledger".
+2. Use any Epic with a description, in a company-managed or team-managed project. In a team-managed project the children are Tasks under the Epic. To use the demo data, create the Payments project from [demo/seed.md](../demo/seed.md). The issue text is [demo/seed.json](../demo/seed.json). Project key PAY. Epic "Ship payment refunds". Related Epic "Reconcile refund ledger".
 3. Open Ship payment refunds. In the issue's Agents menu pick Ticket Conductor (`conductor-router`), or pick it in Rovo chat. Ask it to plan the Epic. Read the blast-radius card in the reply and on the Run panel `run-panel`. Nothing is created yet.
 4. Dispatch is a separate action. The prompt asks before it calls `dispatch-run`, unless you already asked it to run the plan. Rovo shows its own card because that action is an update. The panel then shows one child per step.
 5. The same panel is where replay, fork, lessons, the approval gate, the budget badge, and the chaos line show up. Hover a lozenge for the short why. When a research step's search named a person, the panel shows that hint and the child comment repeats it. The hint does not assign the issue. The shot list in [docs/VIDEO.md](VIDEO.md) names each one with the action key or the function that drives it. Undo is not a button. The harness calls `enqueueCompensations` directly. On a site, that call is still off camera until a button exists, and a button is not in this build.
@@ -152,6 +152,13 @@ Ticket Conductor is two `rovo:agent` modules backed by seven `rovo:action` modul
 - `conductor-handoff` is a second agent that hands a goal to Conductor through the first four actions and reads the run back. It shows the actions working as tools that other agents can call, not only as one agent's private functions.
 - The `conductor-playbook` skill and the action allowlist keep both agents inside the same rules. Ticket text is fenced as data, and the injection scenarios assert that a ticket cannot add a Jira write.
 
+## Bonus prize: Best app with Atlassian MCP
+
+The same four tools are a `rovo:mcp` module, `conductor-mcp`: `plan-split`, `dispatch-run`, `get-run-status`, and `recall-memory`. An agent outside Atlassian can plan an Epic, start the run after its user agrees, and read it back, with the same idempotent writes and the same blast-radius card.
+
+- Checked on 2026-12-04 on a development site: after a site admin turned on the app's tools for MCP-compatible apps, a client built on the official MCP SDK completed OAuth against the Atlassian MCP server, listed the four tools (named with the environment, such as `get-run-status_development`), and called `get-run-status` without an error.
+- [agent-skills/ticket-conductor/SKILL.md](../agent-skills/ticket-conductor/SKILL.md) is the open-source skill file a user can add to a third-party agent. It carries the same rules as the Rovo prompt: show the plan, wait for a yes before `dispatch-run`, send the steps as one JSON string, and never invent a product the Epic does not name.
+
 ## Notes for the submitter
 
 Do not paste this section into Devpost.
@@ -160,6 +167,6 @@ Do not paste this section into Devpost.
 - Do not add a YouTube URL. Record from [docs/VIDEO.md](VIDEO.md) in the December window.
 - The adversarial tries ran live on 2026-12-04. [tests/scenarios/06-adversarial-tries.md](../tests/scenarios/06-adversarial-tries.md) summarises each reply. No transcript is stored, so do not quote one.
 - Upload the video to YouTube as Public. The rules ask for a publicly visible video.
-- `conductor-mcp` stays unclaimed until an MCP client lists its tools. [agent-skills/ticket-conductor/SKILL.md](../agent-skills/ticket-conductor/SKILL.md) is the open-source skill file to link if that check passes.
+- For the MCP bonus, link [agent-skills/ticket-conductor/SKILL.md](../agent-skills/ticket-conductor/SKILL.md). Tell judges the site admin must turn on the app's tools in Atlassian Administration (Connected apps, the app, Tools) before an MCP client can see them.
 - `CONDUCTOR_LLM` stays off. Do not deploy from this doc change. No manifest, scope, queue, entity, or storage edit belongs in this draft.
 - Do not describe `routingHintFromIssues` as a Teamwork Graph read. The graph client is still out. A playbook is a memory fact that already lands when a named run is done, not a Confluence page still to be built.

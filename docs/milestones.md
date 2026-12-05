@@ -4,7 +4,7 @@ Deadline: **Tue Dec 22, 2026, 12:00 PM Pacific**. Demo video under 5 minutes, pu
 
 Target submit: **Sun Dec 20**. Dec 21 and Dec 22 are buffer only. Development environment only. No paid Forge usage. No production deploy.
 
-**Decision 2026-11-01.** November is architecture, features, and simulation tests. No live Jira or Rovo runs, so the Forge KVS free tier is not spent on dev traffic. Forge LLM has no free quota, and `CONDUCTOR_LLM=off` stays set in development through November. From **Mon Dec 1** the demo site is where end-to-end testing happens. Finish that pass by about **Sat Dec 12**. Turn the LLM on only to record the demo video. Then Devpost copy. Submit Sunday Dec 20.
+**Decision 2026-11-01.** November is architecture, features, and simulation tests. No live Jira or Rovo runs, so the Forge KVS free tier is not spent on dev traffic. Forge LLM has no free quota, and `CONDUCTOR_LLM=off` stays set in development through November. From **Mon Dec 1** the demo site is where end-to-end testing happens. Finish that pass by about **Sat Dec 12**. Turn the LLM on only to record the demo video. Changed 2026-12-04: the video is recorded with the LLM off too, the same build judges install. Then Devpost copy. Submit Sunday Dec 20.
 
 | # | Milestone | Due | Status |
 |---|-----------|-----|--------|
@@ -12,7 +12,7 @@ Target submit: **Sun Dec 20**. Dec 21 and Dec 22 are buffer only. Development en
 | M2 | Novelty #4–#7 from docs/novelty.md complete in simulation | Sun Nov 22 | Done |
 | M3 | Architecture freeze + docs | Mon Nov 30 | Done |
 | M4 | Live end-to-end + Rovo UI pass + fixes | Sat Dec 12 | — |
-| M5 | Demo data cleanup + video with the LLM on | Wed Dec 16 | — |
+| M5 | Demo data cleanup + video with the LLM off | Wed Dec 16 | — |
 | M6 | Devpost copy, YouTube public, install link | Sat Dec 19 | — |
 | Submit | Submit on Devpost | Sun Dec 20 | — |
 
@@ -81,14 +81,14 @@ First live use of the demo site. The LLM stays off (`CONDUCTOR_LLM=off`) so this
 - **2026-12-11** — Fix the live failures. Re-run those cases on the demo site and re-run the simulation job so a fix does not blow the KVS budget.
 - **2026-12-12** — M4 exit. Live end-to-end checklist green on the demo site. LLM still off.
 
-## M5 — Demo data cleanup + video with the LLM on (Sun Dec 13 – Wed Dec 16)
+## M5 — Demo data cleanup + video with the LLM off (Sun Dec 13 – Wed Dec 16)
 
-The model is on only for the recording. Turn it off again when the file is exported.
+Decision 2026-12-04, made for the owner on request: the model stays off for the recording. The rules say the app must function as depicted in the video, and judges install production with `CONDUCTOR_LLM=off`. A model-on cut would show comments a judge cannot get. It also costs model credits with no free quota.
 
 - **2026-12-13** — Clean demo issues, comments, and leftover runs so the board matches demo/seed.md.
-- **2026-12-14** — Set `CONDUCTOR_LLM` on for the development site only. Record the research and draft-spec shots that need a model sentence.
+- **2026-12-14** — Keep `CONDUCTOR_LLM` off. Record the plan, blast card, dispatch, gate, and status shots from [docs/VIDEO.md](VIDEO.md).
 - **2026-12-15** — Record the rest: watchdog, lesson before/after, replay and fork, handoff, undo, chaos counters. Cut to under 5 minutes.
-- **2026-12-16** — M5 exit. Video file exported. Set `CONDUCTOR_LLM` back to off. Write down the KVS and LLM usage from the recording day.
+- **2026-12-16** — M5 exit. Video file exported. Confirm `CONDUCTOR_LLM` is still off. Write down the KVS usage from the recording days.
 
 ## M6 — Devpost copy, YouTube, install link (Thu Dec 17 – Sat Dec 19)
 
@@ -103,6 +103,18 @@ The model is on only for the recording. Turn it off again when the file is expor
 - **2026-12-22** — Deadline 12:00 Pacific. Buffer only.
 
 ## Status log
+
+- **Owner items done on request, 2026-12-04 (night)** — Development 5.31.0 to 5.34.0 from branch `fix/team-managed-children`, `CONDUCTOR_LLM` off.
+  - **Production bug, fixed in #117.** The first dispatch after #110 failed every step: `scopedJira` assigned a method on `Object.create(defaultJiraClient)`, and that client is frozen ("Cannot assign to read only property 'searchIssues'", run `6bcdf8c6` on TMG-1, 18:37:25 UTC). Production 2.4.0 has the same code and needs a redeploy before any judge installs. Unit tests had used a mutable fake. The crashed step stayed `running`; the watchdog retried it at 19:00:43 (`scanned=1 retried=1`) on the fixed build and the run finished.
+  - **Team-managed project.** New project TMG (team-managed, owner approved). Every `createIssue` failed with 400 "Specify a valid issue type": the subtask type there is `Subtask`, and a subtask cannot sit under an Epic. Fixed on the branch: on a 400 about issuetype the applier posts once more with the project's `Task`. Research also leaves out issues the app reported, since those children are Tasks. Live: TMG-2 and TMG-3 are Tasks under TMG-1, research found no related issues (it did not list its sibling), draft-spec quoted the Epic's rules, wave and memory comments posted.
+  - **Spec rules.** The TMG-1 spec dropped "A user can only export invoices from accounts they can see". Access rules now rank as strong rules.
+  - **Prompts, live.** Try 3 re-run on 5.31.0 took its goal from PAY-1 (idempotent refunds), not an invented product. After Cancel on a card, the agent now answers in text instead of offering the card again (router prompt). One try each.
+  - **MCP, live.** The site admin switch is Connected apps, the app, Tools, "Expose tools to MCP-compatible apps", once per installation (Jira and Confluence both needed it here). A client on the official MCP SDK did OAuth against the Atlassian MCP server at the app's forge endpoint, listed four tools named with the environment (`get-run-status_development` and so on), and called `get-run-status` with no error. For TMG-1 it returned no run, likely because the call reached the Confluence installation, whose storage is separate (not verified). Both OAuth grants were removed afterwards. The tools switch stays on for development.
+  - **Video.** Decided for the owner: record with the model off, the build judges install. M5 entries changed.
+  - **Pricing, from the Forge pricing page.** The allowance is per app per month and counts every environment. Only empty KVS reads bill 1 KB; non-empty reads bill their size. The watchdog gate key is non-empty after a site's first run, so an idle install costs almost nothing after that; before it, about 2.9 MB a month. This replaces the earlier estimate. KVS reads overage is $0.055 per GB. The page says to add a payment method to avoid service interruption.
+  - **Fresh site.** `forge site provision` returns the existing demo site (one per developer; one-atlas-wbha expires 2027-01-30). A traditional developer site needs the owner to sign up; the signup form was not filled in for them.
+  - **Left on the site.** Project TMG with TMG-1 to TMG-3, failed run `8ebf0c05` on TMG-1, unconfirmed Plan split cards on PAY-1 and TMG-1. They join the 12-13 cleanup.
+  - **Usage** (console, up to 1 hour behind): KVS reads 0.017 GB of 0.1 GB, writes 0.0024 GB, functions 235.7 GB-s, LLM 0, $0.
 
 - **Rules review and adversarial tries, 2026-12-04 (evening)** — Development 5.30.0 (main 624890e), `CONDUCTOR_LLM` off.
   - **Rules re-read** (codegeist2026.devpost.com/rules). Judging runs 2027-01-05 to 2027-02-03, so the install has to keep working for a month after the deadline. The app "must function as depicted in the video". The video must be publicly visible on YouTube, so 12-17 now says Public, not unlisted. A submission may select several bonus prizes and win one.
