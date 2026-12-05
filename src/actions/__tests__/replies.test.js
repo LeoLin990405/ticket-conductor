@@ -153,6 +153,7 @@ test('get-run-status names the upper-case key when the caller sent lower case', 
     const status = await getRunStatus({ epicKey: 'pay-1' });
     assert.equal(status.run, null);
     assert.match(status.message, /Jira keys are upper case: try PAY-1\./);
+    assert.match(status.message, /\(2\) This call reached .*\(3\) pay-1 is not the Epic/);
   });
 });
 

@@ -50,7 +50,7 @@ export const CONFLUENCE_INSTALL_NOTE =
 
 /** @constant {string} */
 const OTHER_INSTALL_REASON =
-  'this call reached a different installation of the app. On a site where it is installed for Jira and for Confluence, '
+  'This call reached a different installation of the app. On a site where it is installed for Jira and for Confluence, '
   + 'each installation keeps its own storage and runs live only in the Jira one. '
   + 'In an MCP client, check that the tools come from the Jira installation '
   + '(the admin switch "Expose tools to MCP-compatible apps" is set per installation)';
@@ -104,17 +104,16 @@ function caseNote(key) {
 }
 
 /**
- * Number the reasons as one sentence each.
+ * Number the reasons as one sentence each. Each reason is written with
+ * its own capital letter: one may start with a key such as `tmg-1`, which
+ * must not be changed.
  *
  * @param {string[]} reasons
  * @returns {string}
  */
 function listReasons(reasons) {
   if (reasons.length === 1) return `Likely reason: ${reasons[0]}.`;
-  const numbered = reasons.map((reason, index) => (
-    `(${index + 1}) ${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`
-  ));
-  return `Likely reasons: ${numbered.join(' ')}`;
+  return `Likely reasons: ${reasons.map((reason, index) => `(${index + 1}) ${reason}.`).join(' ')}`;
 }
 
 /**
@@ -136,12 +135,12 @@ export function noRunMessage({ runId, epicKey, installation }) {
   /** @type {string[]} */
   const reasons = [];
   if (runId) {
-    reasons.push('the runId is mistyped, or it was returned on another site');
+    reasons.push('The runId is mistyped, or it was returned on another site');
     if (installation !== 'jira') reasons.push(OTHER_INSTALL_REASON);
     return `${subject} ${where}. ${listReasons(reasons)} `
       + 'Next: call get-run-status with the Epic key to find its latest run, or call plan-split to save a new plan.';
   }
-  reasons.push('no plan has been saved for this Epic yet');
+  reasons.push('No plan has been saved for this Epic yet');
   if (installation !== 'jira') reasons.push(OTHER_INSTALL_REASON);
   reasons.push(`${epicKey} is not the Epic the run was planned on, for example a child issue or an issue in another project`);
   return `${subject} ${where}. ${listReasons(reasons)}${caseNote(epicKey || '')} `
@@ -189,7 +188,7 @@ export function runNotFoundHint(installation, next) {
   if (installation === 'confluence') {
     return `No saved run has this runId here. ${CONFLUENCE_INSTALL_NOTE}`;
   }
-  const reasons = ['the runId is mistyped, or it was returned on another site'];
+  const reasons = ['The runId is mistyped, or it was returned on another site'];
   if (installation !== 'jira') reasons.push(OTHER_INSTALL_REASON);
   return `No saved run has this runId in this installation. ${listReasons(reasons)} Next: ${next}`;
 }
