@@ -104,6 +104,12 @@ Decision 2026-12-04, made for the owner on request: the model stays off for the 
 
 ## Status log
 
+- **Production 2.6.0, deployed 2026-12-05** — Main bc5b9c6, after #120 was squash-merged with CI green, on the owner's "Deploy production".
+  - **Included since 2.5.0.** #119 (docs) and #120 (model-off output: footer, research reasons, scope sentences out of specs, blocker roles in check-deps).
+  - **Checks.** `npm test` 475 pass before the deploy. `manifest.yml` is unchanged since 2.2.0, so no new scope and no new consent. All 16 production indexes ACTIVE. Variables unchanged: `CONDUCTOR_LLM=off`, `CONDUCTOR_APP_ENV=production`.
+  - **Not run live on production.** Production still has no installation. The same code ran live on development 5.35.0 (run `5274767b`). The production check waits for a fresh site, which the owner signs up.
+  - **Runs on Atlassian.** Still not eligible, same `dev-dispatch` reason.
+
 - **Model-off output pass, 2026-12-05** — What a judge reads in the child comments with `CONDUCTOR_LLM` off, checked in the e2e harness on the PAY-1 seed. No new action, resolver, entity, attribute, event kind or scope.
   - **Footer.** "Source: deterministic fallback (Forge LLM unavailable)." read like a fault on the build judges install. It is now "Source: built-in rules, no model call."
   - **Research.** An issue with no description repeated its own title as the reason ("PAY-3 Define the refund API — Define the refund API"). The reason now names the search words the title contains, then type and status ("Mentions refund. Story, To Do.").
