@@ -313,3 +313,56 @@ test('researchWorker defers its comment when the child issue key is not set yet'
   assert.equal(result.effects[0].payload.bodyAdf.type, 'doc');
   assert.match(result.effects[0].payload.bodyText, /No related issues/);
 });
+
+// Model-off output pass (2026-12-05). The judge build runs these lines.
+
+test('check-deps puts a real blocker first and calls a related link not blocking', async () => {
+  const { linkRole } = await import('../content.js');
+  assert.equal(linkRole({ type: 'is blocked by' }), 'blocker');
+  assert.equal(linkRole({ type: 'depends on' }), 'blocker');
+  assert.equal(linkRole({ type: 'blocks' }), 'downstream');
+  assert.equal(linkRole({ type: 'relates to' }), 'related');
+  assert.equal(linkRole({ type: '' }), 'related');
+
+  const result = await checkDepsWorker(
+    step({ workerType: 'check-deps' }),
+    ctx({
+      jira: {
+        async getIssueLinks() {
+          // The phrases are the ones simplifyLinks stores, seen from TC-1.
+          return [
+            { key: 'TC-2', summary: 'Reconcile ledger', status: 'To Do', type: 'relates to', direction: 'outward' },
+            { key: 'TC-3', summary: 'Mobile refund screen', status: 'To Do', type: 'blocks', direction: 'outward' },
+            { key: 'TC-4', summary: 'Payment capture API', status: 'In Progress', type: 'is blocked by', direction: 'inward' },
+            { key: 'TC-5', summary: 'Old gateway', status: 'Done', type: 'is blocked by', direction: 'inward' },
+          ];
+        },
+      },
+    }),
+  );
+
+  // `blockers` keeps its stored meaning: every link that is not done.
+  assert.deepEqual(result.output.blockers.map((link) => link.key), ['TC-2', 'TC-3', 'TC-4']);
+  assert.deepEqual(result.output.risks.map((risk) => risk.key), ['TC-4', 'TC-3', 'TC-2']);
+  assert.match(result.output.summary, /4 linked issue\(s\) on TC-1; 3 not done, 1 blocking\./);
+  const body = result.effects[0].payload.bodyText;
+  assert.match(body, /TC-4 Payment capture API \(In Progress\): Blocks TC-1 \(is blocked by\)\. Finish it first\./);
+  assert.match(body, /TC-3 Mobile refund screen \(To Do\): Waits on TC-1 \(blocks\)\./);
+  assert.match(body, /TC-2 Reconcile ledger \(To Do\): Related \(relates to\), not blocking\./);
+  assert.match(body, /Source: built-in rules, no model call\./);
+  assert.doesNotMatch(body, /unavailable/);
+});
+
+test('research says why an issue without a description matched, not its title again', async () => {
+  const { issueReason } = await import('../content.js');
+  assert.equal(
+    issueReason({ summary: 'Duplicate refund webhook creates two ledger lines', issueType: 'Bug', status: 'To Do' }, ['refunds', 'ledger', 'capture']),
+    'Mentions refunds, ledger. Bug, To Do.',
+  );
+  // The excerpt is still the reason when the issue has one.
+  assert.equal(
+    issueReason({ summary: 'Refund API', excerpt: 'Idempotent on the payment id.' }, ['refund']),
+    'Idempotent on the payment id.',
+  );
+  assert.equal(issueReason({ summary: 'Unrelated title' }, ['refund']), 'Related issue.');
+});

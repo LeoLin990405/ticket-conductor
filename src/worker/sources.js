@@ -155,6 +155,18 @@ function searchWords(run, step, max = SEARCH_WORD_COUNT) {
 }
 
 /**
+ * The subject words the default research search uses, for a reader that
+ * wants to say why an issue matched. Same ranking as the JQL builder.
+ *
+ * @param {import('../store/types.js').Run} run
+ * @param {{title?: string}} step
+ * @returns {string[]}
+ */
+export function researchSubjectWords(run, step) {
+  return searchWords(run, step);
+}
+
+/**
  * Text clauses that need two subject words each: `"a b" OR "a c" OR "b c"`.
  *
  * Jira and Confluence text search match every term of a quoted string, in

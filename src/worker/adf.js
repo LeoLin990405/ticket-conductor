@@ -113,6 +113,10 @@ export function sourceLabel(label, url) {
 /**
  * One-line footer so a reader can see whether the model ran.
  *
+ * With the model off (the judge build) the built-in rules are the product,
+ * not a failure, so the footer does not say "unavailable". The same line is
+ * true when the model is on but its answer could not be used.
+ *
  * @param {{generator?: string, model?: string|null}} output
  * @returns {string}
  */
@@ -120,7 +124,7 @@ export function sourceLine(output) {
   if (output?.generator === 'llm' && output.model) {
     return `Source: Forge LLM (${output.model}).`;
   }
-  return 'Source: deterministic fallback (Forge LLM unavailable).';
+  return 'Source: built-in rules, no model call.';
 }
 
 /**

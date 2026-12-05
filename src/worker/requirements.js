@@ -124,6 +124,8 @@ function contentWords(text) {
       .replace(/[^\p{L}\p{N}\s.-]/gu, ' ')
       .split(/[\s]+/)
       .map((word) => word.replace(/^[.-]+|[.-]+$/g, ''))
+      // "refund.succeeded" also counts as "refund" and "succeeded".
+      .flatMap((word) => (word.includes('.') ? [word, ...word.split('.')] : [word]))
       .filter((word) => word.length > 2 && !STOP.has(word)),
   );
 }
@@ -196,6 +198,14 @@ function candidates(text) {
       if (FIRST_PERSON.test(sentence) && !DEONTIC_WORDS.test(sentence)) continue;
       const strong = STRONG_RULE_WORDS.test(sentence);
       let tier = 0;
+      // "This Epic owns the refund API, the ledger line, and the webhook
+      // handler" states scope. It shares many words with any step, so it
+      // used to beat a real rule into a three-line spec. It stays a
+      // requirement only if it also says what must happen.
+      if (CLOSING.test(sentence) && !DEONTIC_WORDS.test(sentence)) {
+        out.push({ text: sentence, tier: 0 });
+        continue;
+      }
       if (strong) tier = 3;
       else if (bullet || underRuleHeading) tier = 2;
       else if (WEAK_RULE_WORDS.test(sentence)) tier = 1;
