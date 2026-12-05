@@ -91,3 +91,26 @@ test('the scoped client filters searches and refuses another project\'s key', as
   const unscoped = scopedJira(jira, undefined);
   assert.deepEqual(await unscoped.searchIssues('anything'), [], 'no project key: nothing comes back');
 });
+
+test('the scoped client wraps the frozen production client without throwing', async () => {
+  // `defaultJiraClient` in src/run/dependencies.js is Object.freeze'd. The
+  // first live dispatch after #110 failed every step with "Cannot assign to
+  // read only property 'searchIssues'". This client has the same shape.
+  const frozen = Object.freeze({
+    searchIssues: async () => [{ key: 'PAY-2' }, { key: 'OPS-9' }],
+    getIssueLinks: async (key) => [{ key: `${key}-link` }],
+    getIssueText: async (key) => ({ key }),
+    createIssue: async () => ({ key: 'PAY-3' }),
+  });
+  const scoped = scopedJira(frozen, 'PAY');
+  assert.deepEqual((await scoped.searchIssues('x')).map((issue) => issue.key), ['PAY-2']);
+  assert.deepEqual(await scoped.getIssueText('PAY-1'), { key: 'PAY-1' });
+  await assert.rejects(() => scoped.getIssueLinks('OPS-1'), { code: 'OUT_OF_PROJECT' });
+  assert.deepEqual(await scoped.createIssue(), { key: 'PAY-3' });
+});
+
+test('the worker wraps the real default Jira client', async () => {
+  const { defaultJiraClient } = await import('../../run/dependencies.js');
+  assert.ok(Object.isFrozen(defaultJiraClient));
+  assert.doesNotThrow(() => scopedJira(defaultJiraClient, 'PAY'));
+});
