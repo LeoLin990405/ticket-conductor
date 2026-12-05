@@ -133,3 +133,20 @@ test('concernOf reads the kind of rule from its words', () => {
   assert.equal(concernOf('A user can only export invoices from accounts they can see.')?.concern, 'access');
   assert.equal(concernOf('The main flow works end to end with valid input'), null);
 });
+
+test('a chat request stored as the goal is not a rule when the Epic description is known', () => {
+  // Live run 5da72441 (2026-12-05): the agent stored the chat request as the
+  // goal. With no rule sentence in it, every sentence came back as a rule and
+  // took a slot from the Epic's own webhook and ledger rules.
+  const chatGoal = 'Plan a run for PAY-1 with exactly two independent steps: 1) review delivery risks for refunds (risk-review), 2) write the refund test plan (test-plan).';
+  for (const [name, title] of [['risk-review', 'Review delivery risks for refunds'], ['test-plan', 'Write the refund test plan']]) {
+    const notes = notesFor(name, { goal: chatGoal, description: SEED_PAY1_DESCRIPTION, title });
+    assert.ok(notes.every((note) => !/Plan a run|exactly two|risk-review\)|test-plan\)/.test(note)), notes.join('\n'));
+    assert.ok(notes.some((note) => /idempotent on the payment id/.test(note)), notes.join('\n'));
+    assert.ok(notes.some((note) => /refund\.succeeded|ledger line/.test(note)), notes.join('\n'));
+  }
+  // Without a description the goal is all there is, so its sentences still
+  // stand in for rules.
+  const alone = notesFor('risk-review', { goal: 'Ship refunds for captured payments.' });
+  assert.ok(alone.some((note) => /Ship refunds for captured payments/.test(note)), alone.join('\n'));
+});

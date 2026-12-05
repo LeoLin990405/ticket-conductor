@@ -82,3 +82,10 @@ test('a scope sentence does not push a real rule out of a three-line spec', () =
   // A "This feature must..." sentence still says what must happen.
   assert.ok(goalRequirements('This feature must load in two seconds. Reports are blue.').includes('This feature must load in two seconds.'));
 });
+
+test('rulesOnly returns nothing for text with no rule sentence', () => {
+  const chat = 'Plan a run for PAY-1 with exactly two independent steps: 1) review delivery risks, 2) write the test plan.';
+  assert.deepEqual(goalRequirements(chat, 8, { rulesOnly: true }), []);
+  assert.ok(goalRequirements(chat).length > 0);
+  assert.deepEqual(goalRequirements('A refund is idempotent on the payment id.', 8, { rulesOnly: true }), ['A refund is idempotent on the payment id.']);
+});

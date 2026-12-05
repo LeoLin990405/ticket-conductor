@@ -329,3 +329,22 @@ test('the panel source renders every state helper and keeps the agent name whole
   assert.ok(source.indexOf('forkCopy ? (') < tabs);
   assert.ok(source.indexOf('notice ? (') < tabs);
 });
+
+test('the progress line counts planned steps and names the summary apart', () => {
+  // Live run 5da72441: "3 of 3 steps done" sat above "2 of 8 steps".
+  assert.equal(
+    runProgressCopy([
+      { status: 'done', workerType: 'risk-review' },
+      { status: 'done', workerType: 'test-plan' },
+      { status: 'done', workerType: 'summarize' },
+    ], 'done'),
+    '2 of 2 planned steps done · summary done',
+  );
+  assert.equal(
+    runProgressCopy([
+      { status: 'running', workerType: 'research' },
+      { status: 'waiting', workerType: 'summarize' },
+    ], 'running'),
+    '0 of 1 planned step done · 1 running · summary waits for the steps',
+  );
+});
