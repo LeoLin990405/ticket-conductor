@@ -104,6 +104,12 @@ Decision 2026-12-04, made for the owner on request: the model stays off for the 
 
 ## Status log
 
+- **Production 2.5.0, deployed 2026-12-04 (night)** — Main 8e1464f, after #117 and #118 were squash-merged with CI green, on the owner's "Merge and deploy".
+  - **Included since 2.4.0.** #116 (no invented goals in the router and handoff prompts, docs), #117 (the frozen Jira client fix: 2.4.0 failed every step), #118 (child issues in team-managed projects, research leaves out issues the app reported, access rules kept in the spec, cancel rule in the router prompt, docs).
+  - **Checks.** `npm test` 472 pass, `npm run test:headroom` 35 pass (two scenarios warn at 90.1% of their write caps), `forge lint` clean. `manifest.yml` is unchanged since 2.2.0, so no new scope and no new consent. All 16 production indexes ACTIVE. Variables unchanged: `CONDUCTOR_LLM=off`, `CONDUCTOR_APP_ENV=production`.
+  - **Not run live on production.** Production still has no installation. The fixes ran live on development 5.34.0 only (TMG-1, the 19:00:43 watchdog retry). The production check waits for a fresh site, which the owner signs up.
+  - **Runs on Atlassian.** Still not eligible, for the same `dev-dispatch` webtrigger reason as 2.4.0. Nothing changed here.
+
 - **Owner items done on request, 2026-12-04 (night)** — Development 5.31.0 to 5.34.0 from branch `fix/team-managed-children`, `CONDUCTOR_LLM` off.
   - **Production bug, fixed in #117.** The first dispatch after #110 failed every step: `scopedJira` assigned a method on `Object.create(defaultJiraClient)`, and that client is frozen ("Cannot assign to read only property 'searchIssues'", run `6bcdf8c6` on TMG-1, 18:37:25 UTC). Production 2.4.0 has the same code and needs a redeploy before any judge installs. Unit tests had used a mutable fake. The crashed step stayed `running`; the watchdog retried it at 19:00:43 (`scanned=1 retried=1`) on the fixed build and the run finished.
   - **Team-managed project.** New project TMG (team-managed, owner approved). Every `createIssue` failed with 400 "Specify a valid issue type": the subtask type there is `Subtask`, and a subtask cannot sit under an Epic. Fixed on the branch: on a 400 about issuetype the applier posts once more with the project's `Task`. Research also leaves out issues the app reported, since those children are Tasks. Live: TMG-2 and TMG-3 are Tasks under TMG-1, research found no related issues (it did not list its sibling), draft-spec quoted the Epic's rules, wave and memory comments posted.
