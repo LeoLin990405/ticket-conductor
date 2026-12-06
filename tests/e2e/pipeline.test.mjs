@@ -179,7 +179,9 @@ testSerial('happy path: a seeded plan drains to done with one child issue per st
 
     const finished = await world.store.getRun(run.runId);
     assert.equal(finished.status, 'done');
-    assert.match(String(finished.summary), /completed 6 step\(s\)/);
+    assert.match(String(finished.summary), /completed 6 steps\./);
+    // PAY-1 with the model off: the Epic summary names work, not skills or counters.
+    assert.doesNotMatch(String(finished.summary), /\(s\)|risk-review:|test-plan:|\b1 acceptance criteria\b/);
 
     const storedSteps = await world.store.listSteps(run.runId);
     assert.equal(storedSteps.length, planned.length + 1);

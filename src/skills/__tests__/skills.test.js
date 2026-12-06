@@ -199,7 +199,7 @@ test('risk-review runs from the markdown file with no worker function', async ()
   const [step] = await harness.store.listSteps(run.runId);
   assert.equal(step.skill, 'risk-review');
   // One line from the Epic goal, then the three general checks.
-  assert.match(step.output.summary, /4 check/);
+  assert.match(step.output.summary, /^4 risks to check\. First: /);
   assert.equal(step.output.notes, undefined);
   const comment = harness.enqueuedEffects.find((effect) => effect.kind === 'comment');
   assert.match(comment.payload.bodyText, /Risk if missed: /);
@@ -285,7 +285,7 @@ test('the model hook can fill a checklist skill, and null keeps the checklist', 
   const [again] = await harness2.processAll();
   assert.equal(again.status, 'done');
   const [step2] = await harness2.store.listSteps(run2.runId);
-  assert.match(step2.output.summary, /4 check/);
+  assert.match(step2.output.summary, /^4 test cases\. First: /);
 });
 
 test('recall-memory returns skillIndex beside the budgeted memories', async () => {

@@ -40,6 +40,17 @@ const DERIVED_PREFIX = Object.freeze({
 });
 
 /**
+ * What the summary line calls one checklist line, singular then plural.
+ * The summary is the step's line in the Epic run summary and in the wave
+ * report, so it names the work ("4 risks to check"), not the skill and a
+ * counter ("risk-review: 4 check(s)").
+ */
+const SUMMARY_NOUN = Object.freeze({
+  'risk-review': ['risk to check', 'risks to check'],
+  'test-plan': ['test case', 'test cases'],
+});
+
+/**
  * Words that point a skill at the goal lines it cares about. A step titled
  * "Identify delivery risks" shares no word with "Reports load within 5
  * seconds", so without these every checklist quoted the same first three
@@ -301,9 +312,13 @@ export function runChecklist({ skill, brief, step, run, epicText }) {
     return !concern || !covered.has(concern);
   });
   const notes = [...derived, ...general].map((note) => shorten(note, 300));
+  const [one, many] = SUMMARY_NOUN[skill.name] || ['check', 'checks'];
+  // The count already says what kind of line it is, so the first line
+  // drops its "Case:" or "Risk if missed:" label.
+  const first = notes[0]?.startsWith(`${prefix}: `) ? notes[0].slice(prefix.length + 2) : notes[0];
   const summary = notes.length === 0
-    ? `${skill.name}: no checklist items in the skill file.`
-    : `${skill.name}: ${notes.length} check(s). ${shorten(notes[0], 240)}`;
+    ? `No checklist items in the ${skill.name} skill file.`
+    : `${notes.length} ${notes.length === 1 ? one : many}. First: ${shorten(first, 240)}`;
   return {
     summary,
     result: summary,

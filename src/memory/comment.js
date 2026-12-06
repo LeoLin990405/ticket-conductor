@@ -39,6 +39,20 @@ function textNode(text) {
 }
 
 /**
+ * One remembered item as a reader sees it: "Decision: Key refunds on the
+ * payment id." The ADF list has no heading, so the word says what the line
+ * is. It replaced "[decision] ...", which read as a tag, not a sentence.
+ *
+ * @param {{text: string, type?: string}} decision
+ * @returns {string}
+ */
+function decisionLine(decision) {
+  const type = typeof decision.type === 'string' ? decision.type.trim() : '';
+  if (!type) return decision.text;
+  return `${type.charAt(0).toUpperCase()}${type.slice(1)}: ${decision.text}`;
+}
+
+/**
  * Build the Epic comment body for a finished run.
  *
  * @param {{summary?: string, decisions?: Array<{text: string, type?: string}>}} input
@@ -54,10 +68,9 @@ export function buildMemoryComment(input = {}) {
     textLines.push('', summary);
   }
   if (decisions.length > 0) {
-    textLines.push('', 'Decisions:');
+    textLines.push('', 'Remembered:');
     for (const decision of decisions) {
-      const label = decision.type ? `[${decision.type}] ` : '';
-      textLines.push(`- ${label}${decision.text}`);
+      textLines.push(`- ${decisionLine(decision)}`);
     }
   }
 
@@ -83,13 +96,7 @@ export function buildMemoryComment(input = {}) {
         content: [
           {
             type: 'paragraph',
-            content: [
-              textNode(
-                decision.type
-                  ? `[${decision.type}] ${decision.text}`
-                  : decision.text,
-              ),
-            ],
+            content: [textNode(decisionLine(decision))],
           },
         ],
       })),
