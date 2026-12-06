@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { STEP_DEADLINE_MS } from '../../run/dependencies.js';
+import { plannedRequestKey } from '../../blast/preview.js';
 import { createMemoryStore, resetStore, setStore } from '../../store/index.js';
 import { issueKeyFrom, loadRun, loadRunsForIssue } from '../panelData.js';
 
@@ -66,6 +67,52 @@ test('loadRunsForIssue and loadRun return the epic run, steps, and effects', asy
     );
     assert.equal(typeof detail.blast.rows[0].cells[0].content, 'string');
     assert.deepEqual(await loadRunsForIssue(''), { issueKey: '', runs: [] });
+  } finally {
+    resetStore();
+  }
+});
+
+test('loadRun counts made and left from the effects it already read', async () => {
+  const store = createMemoryStore({ now: () => 1_700_000_000_000 });
+  setStore(store);
+  try {
+    const run = await store.createRun({
+      epicKey: 'PAY-1',
+      projectKey: 'PAY',
+      goal: 'Ship refunds',
+      createdBy: 'acct',
+    });
+    const [step] = await store.createSteps(run.runId, [
+      { title: 'Research', workerType: 'research' },
+    ]);
+    await store.updateRun(run.runId, { status: 'running' });
+    await store.putEffectIfAbsent({
+      requestKey: plannedRequestKey({
+        runId: run.runId,
+        stepId: step.stepId,
+        kind: 'createIssue',
+        discriminator: 'child-issue',
+      }),
+      runId: run.runId,
+      stepId: step.stepId,
+      kind: 'createIssue',
+      payload: { summary: 'Research' },
+      status: 'applied',
+    });
+
+    const reads = [];
+    const listEffects = store.listEffectsByRun.bind(store);
+    store.listEffectsByRun = (...args) => {
+      reads.push(args[0]);
+      return listEffects(...args);
+    };
+    const detail = await loadRun(run.runId);
+    assert.equal(
+      detail.blast.summary,
+      'This run has made 1 child issue so far; 2 comments (1 only if the run finishes) are still to come. The lead also posts one progress comment on the Epic for each wave.',
+    );
+    // One effects read, the one the panel already made.
+    assert.deepEqual(reads, [run.runId]);
   } finally {
     resetStore();
   }

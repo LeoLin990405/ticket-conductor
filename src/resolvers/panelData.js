@@ -111,12 +111,14 @@ export async function loadRun(runId) {
   const appliedRequestKeys = effects
     .filter((effect) => effect.status === 'applied')
     .map((effect) => effect.requestKey);
+  // After dispatch the summary counts what is made and what is left from
+  // these same effect rows.
   const blast = panelModel(previewBlastRadius({
     run,
     steps,
     planCard,
     appliedRequestKeys,
-  }));
+  }), { runStatus: run.status, effects });
   // Same steps this load already fetched. The panel badge only formats
   // these numbers. It does not query KVS again, and nothing is written
   // back onto the run.

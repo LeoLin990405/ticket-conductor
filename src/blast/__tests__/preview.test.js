@@ -377,6 +377,106 @@ test('the panel model translates kinds, templates, and certainty into plain word
   assert.match(full.gateNote, /maximum of 8 steps/);
 });
 
+/**
+ * Effect rows as `listEffectsByRun` returns them for a run where steps 0
+ * and 1 are done, step 2 has its child but not its comment yet, and the
+ * lead posted one wave report. Done steps drop out of the card rows, so
+ * the made count has to come from these rows, not from ticked rows.
+ *
+ * @param {{memoryComment?: 'applied'|'pending', stepTwoComment?: 'applied'|'pending'}} [options]
+ */
+function midRunEffects(options = {}) {
+  const key = (stepId, kind, discriminator) => plannedRequestKey({
+    runId: RUN.runId, stepId, kind, discriminator,
+  });
+  const rows = [
+    { requestKey: key('step-0', 'createIssue', 'child-issue'), kind: 'createIssue', status: 'applied' },
+    { requestKey: key('step-1', 'createIssue', 'child-issue'), kind: 'createIssue', status: 'applied' },
+    { requestKey: key('step-2', 'createIssue', 'child-issue'), kind: 'createIssue', status: 'applied' },
+    { requestKey: key('step-0', 'comment', 'research-comment'), kind: 'comment', status: 'applied' },
+    { requestKey: key('step-1', 'comment', 'research-comment'), kind: 'comment', status: 'applied' },
+    { requestKey: 'wave-report-1', kind: 'comment', status: 'applied' },
+  ];
+  if (options.stepTwoComment) {
+    rows.push({ requestKey: key('step-2', 'comment', 'research-comment'), kind: 'comment', status: options.stepTwoComment });
+  }
+  if (options.memoryComment) {
+    rows.push({ requestKey: key(null, 'comment', 'memory:epic-comment'), kind: 'comment', status: options.memoryComment });
+  }
+  return rows;
+}
+
+/**
+ * The card `loadRun` builds from the same steps and effects.
+ *
+ * @param {string[]} doneStepIds
+ * @param {Array<{requestKey: string, status: string}>} effects
+ */
+function cardAfterDispatch(doneStepIds, effects) {
+  const rows = steps(3).map((step) => (
+    doneStepIds.includes(step.stepId) ? { ...step, status: 'done' } : { ...step, status: 'running' }
+  ));
+  return previewBlastRadius({
+    run: RUN,
+    steps: rows,
+    appliedRequestKeys: effects.filter((effect) => effect.status === 'applied').map((effect) => effect.requestKey),
+  });
+}
+
+const PREVIEW_SUMMARY = 'This run will make 3 new child issues, 4 comments (1 only if the run finishes), no status changes, and no field edits. The lead also posts one progress comment on the Epic for each wave.';
+
+test('the blast summary keeps the preview words until a write lands', () => {
+  const card = previewBlastRadius({ run: RUN, steps: steps(3) });
+  // Before dispatch: the 2026-12-03 live run and blast-preview read this.
+  assert.equal(panelModel(card).summary, PREVIEW_SUMMARY);
+  assert.equal(panelModel(card, { runStatus: 'planning', effects: [] }).summary, PREVIEW_SUMMARY);
+  // Dispatched, effects queued, nothing applied yet: still a forecast.
+  const queued = midRunEffects().map((effect) => ({ ...effect, status: 'pending' }));
+  assert.equal(panelModel(card, { runStatus: 'running', effects: queued }).summary, PREVIEW_SUMMARY);
+});
+
+test('mid-run the blast summary says what is made so far and what is still to come', () => {
+  const effects = midRunEffects({ stepTwoComment: 'pending' });
+  const card = cardAfterDispatch(['step-0', 'step-1'], effects);
+  // The card rows alone cover only step 2 and the run-level comment. They
+  // would read "1 new child issue", which looks like a total.
+  assert.equal(card.counts.issues, 1);
+  const model = panelModel(card, { runStatus: 'running', effects });
+  assert.equal(
+    model.summary,
+    'This run has made 3 child issues and 3 comments so far; 2 comments (1 only if the run finishes) are still to come. The lead also posts one progress comment on the Epic for each wave.',
+  );
+  // The step-2 child row is ticked, so it is not counted as still to come.
+  const create = model.rows.find((row) => row.cells[0].content === 'Create issue');
+  assert.equal(create.cells[3].content, 'Already done');
+
+  const oneLeft = midRunEffects({ stepTwoComment: 'applied' });
+  assert.equal(
+    panelModel(cardAfterDispatch(['step-0', 'step-1'], oneLeft), { runStatus: 'awaiting-review', effects: oneLeft }).summary,
+    'This run has made 3 child issues and 4 comments so far; 1 comment is still to come if the run finishes. The lead also posts one progress comment on the Epic for each wave.',
+  );
+});
+
+test('on a finished run the blast summary is in the past tense', () => {
+  const all = midRunEffects({ stepTwoComment: 'applied', memoryComment: 'applied' });
+  const done = panelModel(cardAfterDispatch(['step-0', 'step-1', 'step-2'], all), { runStatus: 'done', effects: all });
+  assert.equal(done.summary, 'This run made 3 child issues and 5 comments.');
+
+  // The run is done but the memory comment is still queued.
+  const memoryQueued = midRunEffects({ stepTwoComment: 'applied', memoryComment: 'pending' });
+  assert.equal(
+    panelModel(cardAfterDispatch(['step-0', 'step-1', 'step-2'], memoryQueued), { runStatus: 'done', effects: memoryQueued }).summary,
+    'This run made 3 child issues and 4 comments; 1 comment is still to come.',
+  );
+
+  // Step 2 failed before its comment, and the memory comment never ran.
+  const stopped = midRunEffects();
+  assert.equal(
+    panelModel(cardAfterDispatch(['step-0', 'step-1'], stopped), { runStatus: 'failed', effects: stopped }).summary,
+    'This run made 3 child issues and 3 comments before it stopped. 2 planned changes were not made.',
+  );
+});
+
 test('undo closes a created child after its comment is recorded removed', () => {
   const plan = planCompensations([
     {

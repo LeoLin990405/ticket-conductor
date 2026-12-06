@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import {
   blockedRunCopy,
   citationDisplay,
+  emptyMemoryCopy,
   emptyRunCopy,
   forkedRunCopy,
   formatWhen,
@@ -71,7 +72,23 @@ test('the empty-state words match the Rovo agent in manifest.yml', () => {
   const source = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8');
   assert.match(source, /'Replay run'/);
   assert.match(source, /'Fork run'/);
-  assert.match(source, /Record decision card/);
+  assert.match(emptyMemoryCopy(), /Record decision card/);
+  assert.match(source, /<Text>\{emptyMemoryCopy\(\)\}<\/Text>/);
+});
+
+test('memory tab, nothing saved: says why with the model off and how to add one', () => {
+  const copy = emptyMemoryCopy();
+  // With the model off a finished run stores no memory row (only recorded
+  // decisions become rows), so a judge sees this on every run. Two short
+  // sentences: why it is empty, then the Rovo action that fills it.
+  assert.equal(
+    copy,
+    'Nothing saved yet. Without an AI model a run saves no decisions by itself; to keep one for the next plan, ask Ticket Conductor in Rovo to record a decision and confirm the Record decision card.',
+  );
+  assert.doesNotMatch(copy, JUDGE_JARGON);
+  assert.ok(copy.split(/(?<=\.)\s+/).length <= 2, 'one or two sentences');
+  const manifest = readFileSync(new URL('../../../manifest.yml', import.meta.url), 'utf8');
+  assert.match(manifest, /- key: record-decision\n\s+name: Record decision\n/);
 });
 
 test('planning run: a banner says it is saved, not started, and how to start it', () => {

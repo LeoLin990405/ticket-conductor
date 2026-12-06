@@ -967,6 +967,20 @@ export function memoryLine(memory) {
 }
 
 /**
+ * Memory tab, "Saved by this run", when nothing is saved. Only decisions
+ * become memory rows, and with the model off no step reports one, so a
+ * judge's finished run shows this every time (live check, 2026-12-04).
+ * The second sentence names the `record-decision` action by its card
+ * title in `manifest.yml`. The words stay true with the model on, where a
+ * run that decided nothing also lands here.
+ *
+ * @returns {string}
+ */
+export function emptyMemoryCopy() {
+  return 'Nothing saved yet. Without an AI model a run saves no decisions by itself; to keep one for the next plan, ask Ticket Conductor in Rovo to record a decision and confirm the Record decision card.';
+}
+
+/**
  * @type {Readonly<Record<string, string>>}
  */
 const LESSON_STATUS_LABELS = Object.freeze({
