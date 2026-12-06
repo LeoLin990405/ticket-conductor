@@ -104,6 +104,18 @@ Decision 2026-12-04, made for the owner on request: the model stays off for the 
 
 ## Status log
 
+- **Three parallel in-freeze PRs, merged and checked live, 2026-12-06** — #128 (blast card says what is made and what is left after dispatch; Memory empty state explains the model-off case), #129 (README, README.zh-CN, DEVPOST and VIDEO match the model-off build), #130 (`startRun` writes a held step's brief and `waiting` status in one update). Each was built in its own session and worktree; none touched the same file. Merged together on main 0a194d5: `npm test` 537 pass, headroom 35 pass with no warning (approval-trigger writes 88.2%, down from 89.7%), development 5.38.0.
+  - **Blast card, live.** Finished run `5da72441` on PAY-1: "This run made 2 child issues and 4 comments." (was "This run will make …"). Finished run `e6f4381c` on PAY-2: "This run made 6 child issues and 7 comments."
+  - **Memory tab, live.** PAY-2 (no saved decision): "Nothing saved yet. Without an AI model a run saves no decisions by itself; to keep one for the next plan, ask Ticket Conductor in Rovo to record a decision and confirm the Record decision card." PAY-1 lists its recorded decision instead, as before.
+  - **New run `5c9ad233` on PAY-2** from the blue Ticket Conductor chat, five steps plus the inserted approval gate (PAY-64 to PAY-69).
+    - With the gate open, the panel read "0 of 6 steps done · 6 waiting for earlier steps", and the blast card read "This run has made 6 child issues so far; 6 comments (1 only if the run finishes) are still to come."
+    - The watchdog scanned 0 rows and retried 0 while the gate waited (#130 keeps `waiting`).
+    - Moving PAY-69 to Done released the five steps. The lead asked (research found PAY-46, "needs a decision"), and "conductor continue" on PAY-2 finished the run: "6 of 6 planned steps done · summary done", "This run made 6 child issues and 7 comments.", no error in the logs.
+  - **Finding, not fixed: playbook taken as the goal.** A bare "Plan and run this Epic." on PAY-2 produced a plan-split card whose goal was PAY-1's recorded decision with "[Conductor playbook name] idempotent-refund", not PAY-2's reconciliation goal. The card was cancelled before any write. A second request with the goal spelled out produced a one-step card with no action name, also cancelled. The third request, with the five steps named, planned from PAY-2's description. Candidate prompt fix (prompts are allowed by the freeze).
+  - **Finding, minor copy.** In the steps table the waiting gate's hint reads "starts right away" while it waits for a person; the banner above it says to move the gate's child to Done.
+  - **Usage after the run** (console, up to 1 hour behind): KVS reads 0.0186 GB, writes 0.0028 GB, functions 296.7 GB-s, LLM 0, $0.
+  - **Left on the site.** PAY-64 to PAY-69 and run `5c9ad233` join the 12-13 cleanup. Production is still 2.7.0 without #128 to #130.
+
 - **Production 2.7.0, deployed 2026-12-05** — Main b85a635, after #122 to #126 were squash-merged with CI green, on the owner's "Deploy production".
   - **Included since 2.6.0.** #121 (docs), #122 (no output copy in the `step.succeeded` event), #123 (risk-review and test-plan output), #124 (action replies say why), #125 (panel copy and states), #126 (a chat request stored as the goal is not a rule; panel counts agree).
   - **Checks.** `npm test` 530 pass before the deploy. `manifest.yml` changed only in three action descriptions (#124); scopes, keys and modules are the same, so no new consent. All 16 production indexes ACTIVE. Variables unchanged: `CONDUCTOR_LLM=off`, `CONDUCTOR_APP_ENV=production`.
