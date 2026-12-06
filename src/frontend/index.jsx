@@ -49,7 +49,7 @@ import ForgeReconciler, {
 import { invoke, router, view } from '@forge/bridge';
 
 import { scrubTo } from '../recorder/timeline.js';
-import { graphRowCopy, hasSeveralWaves, layoutDependencyGraph } from './graph.js';
+import { graphRowCopy, hasSeveralWaves, layoutDependencyGraph, planRowContext } from './graph.js';
 import { initialPollState, nextPollDelayMs, pollSnapshot, reducePollState } from './poll.js';
 import {
   awaitingReviewCopy,
@@ -491,12 +491,14 @@ function StepTable({ run, onRetry, retrying }) {
 
 /**
  * The plan as an indented list. Each row is one step, with its status
- * lozenge and what it waits for. A step that waits on another is indented
- * one level deeper. Row text comes from `graphRowCopy`.
+ * lozenge and a short hint for its current state. A step that waits on
+ * another is indented one level deeper. Row text comes from
+ * `graphRowCopy`; the run row and events are the ones `getRun` already
+ * returned (`planRowContext`).
  *
- * @param {{steps?: Array<object>, planCard?: string, runStatus?: string}} props
+ * @param {{steps?: Array<object>, planCard?: string, runStatus?: string, run?: object, events?: Array<object>}} props
  */
-function PlanView({ steps, planCard, runStatus }) {
+function PlanView({ steps, planCard, runStatus, run, events }) {
   const list = Array.isArray(steps) ? steps : [];
   const nodes = layoutDependencyGraph(list);
   const hasSummarize = list.some((step) => step.workerType === 'summarize');
@@ -504,6 +506,7 @@ function PlanView({ steps, planCard, runStatus }) {
     return null;
   }
   const showWave = hasSeveralWaves(nodes);
+  const rowContext = planRowContext(nodes, { ...(run || {}), status: runStatus || '' }, events);
   // The layout drops error, attempt, and the lesson citation. The why is
   // computed from the original step so a status change cannot reorder rows.
   const byKey = new Map(list.map((step) => [step.stepId || String(step.idx), step]));
@@ -515,7 +518,7 @@ function PlanView({ steps, planCard, runStatus }) {
     >
       {nodes.map((node) => {
         const source = byKey.get(node.stepId || String(node.idx));
-        const row = graphRowCopy(node, showWave);
+        const row = graphRowCopy(node, showWave, rowContext);
         return (
           <Inline key={node.stepId || String(node.idx)} space="space.100" alignBlock="center" shouldWrap>
             <Text>{row.label}</Text>
@@ -1051,7 +1054,7 @@ function App() {
         <TabPanel>
           <Stack space="space.300">
             {previewFirst ? <BlastRadius blast={detail?.blast} /> : null}
-            {detail ? <PlanView steps={detail.steps} planCard={detail.planCard} runStatus={runStatus} /> : null}
+            {detail ? <PlanView steps={detail.steps} planCard={detail.planCard} runStatus={runStatus} run={detail.run} events={detail.events} /> : null}
             <Section title="Steps">
               {detail ? <StepTable run={detail} onRetry={retry} retrying={retrying} /> : <Spinner />}
             </Section>

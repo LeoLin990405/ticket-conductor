@@ -542,8 +542,8 @@ const PLANNING_WHY = 'Starts after you confirm the Dispatch run card in Rovo.';
  *    (schema repair, refused tool, tool budget, watchdog, Jira write,
  *    unknown worker).
  * 2. Waiting approval gate: the same sentence `awaitingReviewCopy` uses.
- * 3. Watchdog retry still in flight: `queued` or `running` with
- *    `attempt` greater than 0. The attempt column shows the same number.
+ * 3. Retry still in flight: `queued` or `running` with `attempt`
+ *    greater than 0. The attempt column shows the same number.
  * 4. Lesson or memory citation stored on `step.input`, without its id.
  * 5. A `queued` step of a `planning` run: what starts it.
  *
@@ -570,8 +570,11 @@ export function stepWhy(step, runStatus) {
     && (record.status === 'running' || record.status === 'queued')
   ) {
     // The watchdog and the Retry step button both raise `attempt`, and the
-    // row does not say which one did, so the sentence names neither.
-    return `Running again (retry ${attempt}).`;
+    // row does not say which one did, so the sentence names neither. A
+    // queued retry has not started yet, so it does not say "running".
+    return record.status === 'running'
+      ? `Running again (retry ${attempt}).`
+      : `Queued to run again (retry ${attempt}).`;
   }
   const lesson = lessonWhy(record);
   if (lesson) return lesson;
