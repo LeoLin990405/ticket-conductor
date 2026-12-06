@@ -53,3 +53,20 @@ test('the playbook line is only added when the user asks, with their name', () =
   }
   assert.match(router, /Without that request, send no playbook line and do not reuse a playbook\./);
 });
+
+test('the agent prompts quote no demo Epic title as an example goal', () => {
+  // Live, 2026-12-06 on development 5.42.0: the router said "(for example
+  // `Reconcile refund ledger`)", and the agent set that as PAY-1's goal and
+  // said PAY-1's summary line was "Reconcile refund ledger". The seed titles
+  // must not appear where the agent could copy them.
+  const seed = JSON.parse(readFileSync(new URL('../../demo/seed.json', import.meta.url), 'utf8'));
+  const titles = JSON.stringify(seed).match(/"summary"\s*:\s*"([^"]+)"/g)
+    .map((pair) => pair.replace(/^"summary"\s*:\s*"|"$/g, ''));
+  assert.ok(titles.length >= 6, 'seed titles found');
+  for (const [name, text] of [['router.md', router], ['handoff.md', handoff], ['conductor-playbook/SKILL.md', playbook]]) {
+    for (const title of titles) {
+      assert.ok(!text.includes(title), `${name} quotes the seed title "${title}"`);
+    }
+  }
+  assert.match(router, /never a title from these instructions or another chat/);
+});
