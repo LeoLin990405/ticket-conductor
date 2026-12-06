@@ -216,3 +216,20 @@ test('the lead still reads every phrase it acts on after the rewording', () => {
   });
   assert.equal(spawn.why, 'The wave left 1 follow-up. Caps stay at 3 waves and 8 steps.');
 });
+
+test('an approved gate reads "approved" in the wave digest, not the trigger note', () => {
+  // Live, run fb2d88d3 on 2026-12-06: the gate approved by moving its child
+  // to Done carried the trigger's note, and the wave report line read
+  // "Approve blast radius: Transitioned to Done".
+  const gate = {
+    idx: 6,
+    title: 'Approve blast radius',
+    workerType: 'approval',
+    status: 'done',
+    wave: 1,
+    output: { approved: true, actor: 'acct', note: 'Transitioned to Done', generator: 'human' },
+  };
+  const digest = compressWave(1, [gate]);
+  assert.match(digest.text, /\n6 approval Approve blast radius: approved$/);
+  assert.doesNotMatch(digest.text, /Transitioned to/);
+});

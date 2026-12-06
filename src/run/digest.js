@@ -241,8 +241,10 @@ export function stepGist(step, max, fallback = 'completed') {
 function digestLine(step, summaryBudget) {
   const output = asRecord(step?.output);
   let summary = typeof step?.output === 'string' ? step.output : stepGist(step, 600, '');
-  // An approved gate has no summary. It read "completed" in the wave report.
-  if (!summary && step?.workerType === 'approval' && output.approved === true) {
+  // An approved gate reads "approved", the same word as the run summary.
+  // It has no summary of its own: the gist fell back to "completed", or to
+  // the trigger's note ("Transitioned to Done", live on 2026-12-06).
+  if (step?.workerType === 'approval' && output.approved === true) {
     summary = 'approved';
   }
   if (Array.isArray(output.followUps) && output.followUps.length > 0) {
