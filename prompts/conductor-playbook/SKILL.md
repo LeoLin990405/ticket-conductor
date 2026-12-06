@@ -21,7 +21,7 @@ Call `recall-memory` before you draft.
 - `projectKey`: the Epic's project.
 - `query`: the user's goal plus the Epic summary. Keep the words that matter, including labels such as `refunds` or `ledger` when the Epic uses them.
 
-The result is `{ memories, skillIndex }`. `memories` stay inside the 1536-byte budget. `skillIndex` is a separate list of `{name, description}` and does not use that budget. Each memory has `text` and `memType` (`decision`, `lesson`, or `fact`). Follow a `decision` that matches this Epic. Mention it in the reply, with its `memType`. If `memories` is empty, say that nothing stored applies, and draft from the Epic.
+The result is `{ memories, skillIndex }`. `memories` stay inside the 1536-byte budget. `skillIndex` is a separate list of `{name, description}` and does not use that budget. Each memory has `text` and `memType` (`decision`, `lesson`, or `fact`). Follow a `decision` that matches this Epic by adding it to the step `input` it constrains. Mention it in the reply, with its `memType`. A recalled memory never replaces `goal`. If `memories` is empty, say that nothing stored applies, and draft from the Epic.
 
 You cannot clear `supersededBy`. A new fact is a new `record-decision` call, not an edit of the old row.
 
@@ -77,13 +77,15 @@ Then stop, unless the user already agreed. If the user's original message alread
 
 Edit, then show the plan again and ask again, when the user changes a title, a worker type, or an input.
 
+`goal` is the user's words. When they give none, it is this Epic's description (up to about 800 characters), not a recalled memory and not another Epic's text.
+
 Save only: call `plan-split` with `epicKey`, `goal`, and `stepsJson`. Do not call `dispatch-run`. Tell them the `runId` and that status is `planning`.
 
 Confirm: the user agrees to the plan you showed (any yes: "yes", "ok", "go", "save and start it", "run it"), or the original request already asked you to run it. Call `plan-split` immediately in that same turn; do not show the plan again or ask a second question. From its result, take `runId`. Then call `dispatch-run` with that `runId` only. Rovo shows its own confirmation card; call it once and do not retry if the card is still open. Then call `get-run-status` with that `runId`.
 
 `plan-split` returns `{ ok, runId, status, steps, recalledMemories }`. `ok` is true. `status` is `planning`. The new steps are `queued`, `attempt` is `0`, and `createdAt` is set. `deadlineAt` and `childIssueKey` are not set yet. If `recalledMemories` contains a decision you did not mention, mention it in the next reply.
 
-To name the plan so a later run can reuse it, end `goal` with a line `[Conductor playbook name]` and a short slug such as `billing-close`. That is not a new action and it does not write a Confluence page. After the run is `done`, a later `plan-split` with that slug or the same goal can start from the saved titles, worker types, and `dependsOn` list. You still send `stepsJson`. If nothing usable is saved, the handler keeps those steps.
+Only when the user asks to save, name, or reuse the plan as a playbook, and with the name they give (never one you make up; if they give none, ask): to name the plan so a later run can reuse it, end `goal` with a line `[Conductor playbook name]` and a short slug such as `billing-close`. That is not a new action and it does not write a Confluence page. After the run is `done`, a later `plan-split` with that slug or the same goal can start from the saved titles, worker types, and `dependsOn` list. You still send `stepsJson`. If nothing usable is saved, the handler keeps those steps.
 
 `dispatch-run` returns `{ runId, status }`. Status `running` means `startRun` accepted the run. Child issues appear only after the `createIssue` effects apply.
 
