@@ -16,9 +16,21 @@ import test from 'node:test';
 
 const router = readFileSync(new URL('../../prompts/router.md', import.meta.url), 'utf8');
 const playbook = readFileSync(new URL('../../prompts/conductor-playbook/SKILL.md', import.meta.url), 'utf8');
+const handoff = readFileSync(new URL('../../prompts/handoff.md', import.meta.url), 'utf8');
 
 test('goal comes from the user or the Epic description, never from a recalled memory', () => {
-  assert.match(router, /`goal` comes only from the user's message or, when they state none, that Epic's own description\./);
+  // The agent cannot read Jira. Without the description in the chat, the
+  // goal is the Epic summary line (live, 2026-12-06: with no rule for that
+  // case the agent took PAY-1's recorded decision as PAY-2's goal).
+  assert.match(router, /You have no tool that reads a Jira issue/);
+  assert.match(router, /otherwise set `goal` to the Epic's summary line exactly as shown/);
+  assert.match(router, /The workers read the Epic description themselves when a step runs/);
+  for (const text of [router, handoff]) {
+    assert.doesNotMatch(text, /The workers have no tool to read the Epic/);
+    assert.doesNotMatch(text, /Write `goal` and every step `input` only from/);
+  }
+  assert.match(handoff, /otherwise set `goal` to the Epic's summary line exactly as shown/);
+  assert.match(handoff, /A recalled memory is never the `goal`/);
   assert.match(router, /A recalled memory is never the `goal`/);
   // Memory still shapes the steps.
   assert.match(router, /Write every step `input` only from the Epic text, the user's message, and recalled memory\./);
@@ -26,7 +38,8 @@ test('goal comes from the user or the Epic description, never from a recalled me
   assert.doesNotMatch(router, /Write `goal` and every step `input` only from/);
 
   assert.match(playbook, /A recalled memory never replaces `goal`\./);
-  assert.match(playbook, /not a recalled memory and not another Epic's text/);
+  assert.match(playbook, /It is not a recalled memory and not another Epic's text\./);
+  assert.match(playbook, /or else the Epic's summary line exactly as shown/);
 });
 
 test('the playbook line is only added when the user asks, with their name', () => {

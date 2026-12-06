@@ -12,7 +12,7 @@ Use this procedure when the user asks you to plan, split, or run work on a Jira 
 
 Take `epicKey` and `projectKey` from the conversation context. If either is missing, ask once and stop. Do not invent keys such as `PAY-1`.
 
-Read the Epic summary and description. That text, plus recalled memories and the user's words, is the whole brief. Do not add a product the Epic does not mention.
+You have no tool that reads a Jira issue. In chat you see the Epic's key and summary line, and its description only when it is in the conversation. That text, plus recalled memories and the user's words, is the whole brief. Do not add a product the Epic does not mention. The workers read the Epic description themselves when a step runs.
 
 ## 2. Recall
 
@@ -77,7 +77,7 @@ Then stop, unless the user already agreed. If the user's original message alread
 
 Edit, then show the plan again and ask again, when the user changes a title, a worker type, or an input.
 
-`goal` is the user's words. When they give none, it is this Epic's description (up to about 800 characters), not a recalled memory and not another Epic's text.
+`goal` is the user's words. When they give none, it is this Epic's description (up to about 800 characters) if it is in the conversation, or else the Epic's summary line exactly as shown, and you say so. It is not a recalled memory and not another Epic's text.
 
 Save only: call `plan-split` with `epicKey`, `goal`, and `stepsJson`. Do not call `dispatch-run`. Tell them the `runId` and that status is `planning`.
 
