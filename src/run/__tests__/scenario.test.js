@@ -74,7 +74,7 @@ test('scenario: a four-step run reaches done and produces the Epic summary', asy
 
   const finalRun = await harness.store.getRun(run.runId);
   assert.equal(finalRun.status, 'done');
-  assert.match(String(finalRun.summary), /completed 4 step\(s\)/);
+  assert.match(String(finalRun.summary), /completed 4 steps\./);
 
   const steps = await harness.store.listSteps(run.runId);
   assert.equal(steps.length, 5, 'four planned steps plus the automatic summary');

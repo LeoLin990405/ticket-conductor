@@ -546,7 +546,7 @@ test('summarize merges model lessons into decisions and does not add a second ef
     },
   );
 
-  assert.match(result.output.summary, /completed 1 step\(s\)/);
+  assert.match(result.output.summary, /completed 1 step\./);
   assert.match(result.output.summary, /idempotent/);
   assert.deepEqual(result.output.decisions, [
     { text: 'Use the existing refund table.', type: 'decision' },

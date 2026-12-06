@@ -87,6 +87,19 @@ function clip(value, max) {
 }
 
 /**
+ * A count and its noun, in the form a reader expects: "1 step", "3 steps".
+ * Epic comments read badly with "step(s)" or "1 acceptance criteria".
+ *
+ * @param {number} count
+ * @param {string} one Singular noun.
+ * @param {string} [many] Plural noun. Defaults to `one` plus "s".
+ * @returns {string}
+ */
+export function countOf(count, one, many = `${one}s`) {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/**
  * Wave number stored on the step. Rows written before WP14 have no `wave`
  * and count as wave 1, which is the plan-split wave.
  *
@@ -209,10 +222,10 @@ export function stepGist(step, max, fallback = 'completed') {
     : [];
   let gist = texts[0] || '';
   if (!gist && criteria.length > 0) {
-    gist = `${criteria.length} acceptance criteria. First: ${criteria[0]}`;
+    gist = `${countOf(criteria.length, 'acceptance criterion', 'acceptance criteria')}. First: ${criteria[0]}`;
   }
   if (!gist && Array.isArray(output.issues)) {
-    gist = `${output.issues.length} related issue(s)`;
+    gist = countOf(output.issues.length, 'related issue');
   }
   return clip(gist || fallback, max) || fallback;
 }
@@ -228,6 +241,10 @@ export function stepGist(step, max, fallback = 'completed') {
 function digestLine(step, summaryBudget) {
   const output = asRecord(step?.output);
   let summary = typeof step?.output === 'string' ? step.output : stepGist(step, 600, '');
+  // An approved gate has no summary. It read "completed" in the wave report.
+  if (!summary && step?.workerType === 'approval' && output.approved === true) {
+    summary = 'approved';
+  }
   if (Array.isArray(output.followUps) && output.followUps.length > 0) {
     const titles = output.followUps
       .map((item) => clip(item?.title, 80))
@@ -257,7 +274,7 @@ export function compressWave(wave, steps) {
   const rows = (Array.isArray(steps) ? steps : [])
     .filter((step) => step && step.workerType !== 'summarize' && waveOf(step) === wave)
     .sort((left, right) => (left.idx ?? 0) - (right.idx ?? 0));
-  const header = `Wave ${wave} (${rows.length} step(s))`;
+  const header = `Wave ${wave} (${countOf(rows.length, 'step')})`;
   let summaryBudget = 220;
   /**
    * @returns {string}

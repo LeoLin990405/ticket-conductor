@@ -47,7 +47,7 @@ import {
   routingHintSentence,
 } from './routingHint.js';
 import { MEMORY_TYPES } from '../store/index.js';
-import { stepGist } from '../run/digest.js';
+import { countOf, stepGist } from '../run/digest.js';
 
 /**
  * @param {unknown} value
@@ -312,12 +312,12 @@ export async function composeResearch(step, ctx) {
   const findings = fallbackFindings(gathered.issues, gathered.pages, researchSubjectWords(ctx.run, step));
   let summary = gathered.issues.length === 0
     ? `No related issues found for "${step.title}".`
-    : `Found ${gathered.issues.length} related issue(s): ${gathered.issues
+    : `Found ${countOf(gathered.issues.length, 'related issue')}: ${gathered.issues
         .slice(0, 5)
         .map((issue) => `${issue.key} ${issue.summary}`.trim())
         .join('; ')}.`;
   if (gathered.pages.length > 0) {
-    summary += ` ${gathered.pages.length} Confluence page(s): ${gathered.pages
+    summary += ` ${countOf(gathered.pages.length, 'Confluence page')}: ${gathered.pages
       .slice(0, 5)
       .map((page) => page.title)
       .filter(Boolean)
@@ -737,7 +737,7 @@ export async function composeDeps(step, ctx) {
   const blocking = blockers.filter((link) => linkRole(link) === 'blocker');
   const summary = links.length === 0
     ? `No linked issues on ${issueKey}.`
-    : `${links.length} linked issue(s) on ${issueKey}; ${blockers.length} not done, ${blocking.length} blocking.`;
+    : `${countOf(links.length, 'linked issue')} on ${issueKey}; ${blockers.length} not done, ${blocking.length} blocking.`;
   // Blockers first, then work that waits on this issue, then the rest.
   const order = { blocker: 0, downstream: 1, related: 2 };
   const fallbackRisks = blockers
@@ -799,10 +799,24 @@ export async function composeDeps(step, ctx) {
 }
 
 /**
+ * Same test as `isApprovalGate` in run/approval.js. That module pulls in
+ * the blast preview and lessons, which this worker module does not need.
+ *
+ * @param {{workerType?: string}} step
+ * @returns {boolean}
+ */
+function isApprovalGate(step) {
+  return step?.workerType === 'approval';
+}
+
+/**
  * @param {import('../store/types.js').Step} step
  * @returns {string}
  */
 function summarizeStepOutput(step) {
+  // An approval gate has no worker output. Its line said "completed", and
+  // the lead line counted it as work.
+  if (isApprovalGate(step)) return `- ${step.title}: approved.`;
   return `- ${step.title}: ${stepGist(step, 180)}`;
 }
 
@@ -932,9 +946,12 @@ export async function composeSummary(step, ctx) {
   // "Hey Support Team," must not name the run "Hey Support Team,".
   const epic = await loadEpic(ctx);
   const headline = clip(epic?.summary || '', 160) || goalHeadline(ctx.run.goal, 160);
+  // Gates are listed, not counted: "completed 6 steps" for five pieces of
+  // work and one approval overstated what the run did.
+  const workCount = completed.filter((candidate) => !isApprovalGate(candidate)).length;
   const lead = completed.length === 0
     ? `Run "${headline}" finished with no completed steps.`
-    : `Run "${headline}" completed ${completed.length} step(s).`;
+    : `Run "${headline}" completed ${countOf(workCount, 'step')}.`;
   const fallbackSummary = completed.length === 0
     ? lead
     : [lead, ...completed.map(summarizeStepOutput)].join('\n');
@@ -973,7 +990,7 @@ export async function composeSummary(step, ctx) {
       const decisions = mergeMemory(collected, extra);
       output = {
         ...output,
-        // The lead line keeps "completed N step(s)" in run.summary. The
+        // The lead line keeps "completed N steps" in run.summary. The
         // model text follows it. Step bullets stay so the Epic comment still
         // names the work.
         summary: [lead, '', modelSummary, '', ...completed.map(summarizeStepOutput)].join('\n'),

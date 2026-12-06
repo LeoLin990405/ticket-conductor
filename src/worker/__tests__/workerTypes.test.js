@@ -220,7 +220,7 @@ test('summarize aggregates completed outputs, keeps decisions, and comments on t
     }),
   );
 
-  assert.match(result.output.summary, /completed 2 step\(s\)/);
+  assert.match(result.output.summary, /completed 2 steps\./);
   assert.match(result.output.summary, /Found two related issues\./);
   assert.equal(result.output.decisions.length, 2);
   assert.deepEqual(result.output.decisions[1], {
@@ -344,7 +344,7 @@ test('check-deps puts a real blocker first and calls a related link not blocking
   // `blockers` keeps its stored meaning: every link that is not done.
   assert.deepEqual(result.output.blockers.map((link) => link.key), ['TC-2', 'TC-3', 'TC-4']);
   assert.deepEqual(result.output.risks.map((risk) => risk.key), ['TC-4', 'TC-3', 'TC-2']);
-  assert.match(result.output.summary, /4 linked issue\(s\) on TC-1; 3 not done, 1 blocking\./);
+  assert.match(result.output.summary, /4 linked issues on TC-1; 3 not done, 1 blocking\./);
   const body = result.effects[0].payload.bodyText;
   assert.match(body, /TC-4 Payment capture API \(In Progress\): Blocks TC-1 \(is blocked by\)\. Finish it first\./);
   assert.match(body, /TC-3 Mobile refund screen \(To Do\): Waits on TC-1 \(blocks\)\./);

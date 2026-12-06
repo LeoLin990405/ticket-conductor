@@ -232,8 +232,8 @@ test('the run summary is titled with the Epic title, and step lines do not repea
     { stepId: 'z', runId: 'r', idx: 3, title: 'Summarize', workerType: 'summarize', status: 'running' },
     ctx,
   );
-  assert.match(result.output.summary, /^Run "Invoice export is too slow" completed 2 step\(s\)\./);
-  assert.match(result.output.summary, /- Draft Spec: Export: 1 acceptance criteria\. First: Monthly export under 10 seconds/);
+  assert.match(result.output.summary, /^Run "Invoice export is too slow" completed 2 steps\./);
+  assert.match(result.output.summary, /- Draft Spec: Export: 1 acceptance criterion\. First: Monthly export under 10 seconds/);
   assert.match(result.output.summary, /- Check deps: No linked issues on INV-9\./);
   assert.doesNotMatch(result.output.summary, /Draft Spec: Export: Draft Spec/);
 
@@ -248,7 +248,7 @@ test('the run summary is titled with the Epic title, and step lines do not repea
 
 test('stepGist keeps a real summary and falls back for an empty output', () => {
   assert.equal(stepGist({ title: 'Research', output: { summary: 'Found 2 issues.' } }, 100), 'Found 2 issues.');
-  assert.equal(stepGist({ title: 'Research', output: { issues: [1, 2] } }, 100), '2 related issue(s)');
+  assert.equal(stepGist({ title: 'Research', output: { issues: [1, 2] } }, 100), '2 related issues');
   assert.equal(stepGist({ title: 'X', output: {} }, 100), 'completed');
   assert.equal(stepGist({ title: 'X', output: { summary: 'X' } }, 100, ''), '');
   assert.deepEqual(relevantRequirements([], 'x', 2), []);

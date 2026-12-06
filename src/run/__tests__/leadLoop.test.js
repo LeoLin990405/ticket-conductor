@@ -84,7 +84,8 @@ test('a finished wave with no follow-up stops, writes a digest, and reports on t
   assert.equal(waveComments[0].payload.issueKey, 'TC-1');
   assert.ok(waveComments[0].payload.bodyText.startsWith(WAVE_REPORT_HEADER));
   assert.match(waveComments[0].payload.bodyText, /Report back, you decide/);
-  assert.match(waveComments[0].payload.bodyText, /Decision: stop/);
+  assert.match(waveComments[0].payload.bodyText, /Wave 1 finished \(1 step\)\.\nThe wave covered the goal and left no follow-up, so the run stops\./);
+  assert.doesNotMatch(waveComments[0].payload.bodyText, /Decision:|Effort is|step\(s\)/);
   assert.equal(waveComments[0].payload.bodyAdf.type, 'doc');
   assert.equal(waveComments[0].payload.bodyAdf.version, 1);
 

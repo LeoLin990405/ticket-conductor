@@ -435,12 +435,12 @@ test('buildMemoryComment starts with the header and includes typed decisions', (
 
   assert.ok(comment.bodyText.startsWith('[Conductor memory]'));
   assert.match(comment.bodyText, /Done\./);
-  assert.match(comment.bodyText, /\[lesson\] Use locks\./);
+  assert.match(comment.bodyText, /Remembered:\n- Lesson: Use locks\./);
   assert.equal(comment.bodyAdf.type, 'doc');
   assert.equal(comment.bodyAdf.content[0].content[0].text, '[Conductor memory]');
   assert.equal(
     comment.bodyAdf.content[2].content[0].content[0].content[0].text,
-    '[lesson] Use locks.',
+    'Lesson: Use locks.',
   );
 });
 

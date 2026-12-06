@@ -45,6 +45,7 @@ import {
   MAX_STEPS,
   MAX_WAVES,
   compressWave,
+  countOf,
   currentWave,
   effortScale,
   spawnBudget,
@@ -196,6 +197,26 @@ export function issueNaming(issues, pattern, projectKey) {
 }
 
 /**
+ * The clause that holds a matched phrase, so the report can say what the
+ * wave flagged. "Research refunds needs a decision" did not tell the reader
+ * which decision. A research summary lists issues after "Found N related
+ * issues:", so the part after the last colon is kept when it still matches.
+ *
+ * @param {string} text
+ * @param {RegExp} pattern Not global, so `test` keeps no state.
+ * @returns {string}
+ */
+function matchedClause(text, pattern) {
+  for (const part of text.split(/\n|;\s+|(?<=\.)\s+/)) {
+    if (!pattern.test(part)) continue;
+    const colon = part.lastIndexOf(': ');
+    const tail = colon >= 0 ? part.slice(colon + 2) : part;
+    return clip(pattern.test(tail) ? tail : part, 100).replace(/[.\s]+$/, '');
+  }
+  return '';
+}
+
+/**
  * Structured signals plus a few phrases. The phrases are matched on the
  * short summary, not on the full issue list, so a long spec cannot invent
  * a follow-up by accident. `followUps` and `askHuman` are fields our own
@@ -216,12 +237,13 @@ export function collectSignals(steps, projectKey) {
     const text = [output.summary, output.result]
       .filter((part) => typeof part === 'string')
       .join('\n');
-    if (
-      output.askHuman === true
-      || /needs approval|ask a human|needs a decision/i.test(text)
-    ) {
+    const askPhrase = /needs approval|ask a human|needs a decision/i;
+    if (output.askHuman === true || askPhrase.test(text)) {
       ask = true;
-      reasons.push(`${step.title || 'A step'} needs a decision`);
+      const clause = output.askHuman === true ? '' : matchedClause(text, askPhrase);
+      reasons.push(clause
+        ? `${step.title || 'A step'} flagged "${clause}"`
+        : `${step.title || 'A step'} needs a decision`);
     }
     followUps.push(...normalizeSuggestions(output.followUps));
     if (/unknown dependency/i.test(text)) {
@@ -271,11 +293,12 @@ export function deterministicDecision(input) {
     existingSteps: input.existingSteps,
     nextWave: wave + 1,
   });
-  const effort = effortScale(input.goal);
+  // No "Effort is large." here. The effort scale only sizes how many steps
+  // the lead may add; the reader of the wave report cannot act on it.
   if (signals.ask) {
     return {
       action: 'ask',
-      why: `The wave asked for a decision (${signals.why}). Effort is ${effort}.`,
+      why: `The wave needs your decision: ${signals.why}.`,
       suggestions: signals.followUps.slice(0, 3),
       wave,
       generator: 'fallback',
@@ -286,7 +309,7 @@ export function deterministicDecision(input) {
     const suggestions = signals.followUps.slice(0, budget);
     return {
       action: 'spawn',
-      why: `Effort is ${effort}. The wave left ${suggestions.length} follow-up(s). Caps stay at ${MAX_WAVES} waves and ${MAX_STEPS} steps.`,
+      why: `The wave left ${countOf(suggestions.length, 'follow-up')}. Caps stay at ${MAX_WAVES} waves and ${MAX_STEPS} steps.`,
       suggestions,
       wave,
       generator: 'fallback',
@@ -305,7 +328,7 @@ export function deterministicDecision(input) {
   }
   return {
     action: 'stop',
-    why: `Effort is ${effort}. The wave covered the goal and did not leave a follow-up, so the run stops.`,
+    why: 'The wave covered the goal and left no follow-up, so the run stops.',
     suggestions: [],
     wave,
     generator: 'fallback',
@@ -649,6 +672,23 @@ async function spawnResolved(dependencies, run, existingSteps, predecessors, sug
 }
 
 /**
+ * Digest lines as a person reads them. The stored digest starts each line
+ * with the 0-based step index and the worker type ("0 research Research
+ * refunds: ..."), which the lead's model uses. The Epic comment drops both,
+ * and the "Wave 1 (3 steps)" header the status line already says.
+ *
+ * @param {string} text
+ * @returns {string[]}
+ */
+function readerLines(text) {
+  return String(text || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line, index) => line && !(index === 0 && /^Wave \d+ \(/.test(line)))
+    .map((line) => line.replace(/^(?:\d+|\?) [a-z0-9-]+ (?=\S)/, ''));
+}
+
+/**
  * @param {object} decision
  * @param {{wave: number, text: string}} digest
  * @param {number} stepCount
@@ -657,17 +697,19 @@ async function spawnResolved(dependencies, run, existingSteps, predecessors, sug
 export function buildWaveReport(decision, digest, stepCount) {
   const action = decision.action;
   const why = decision.why || '';
+  const found = readerLines(digest.text);
+  // No "Decision: ask" line. The lines under "You decide" already say what
+  // happens next in words: paused, starting the next wave, or stopping.
+  const status = `Wave ${digest.wave} finished (${countOf(stepCount, 'step')}).`;
   const lines = [
     WAVE_REPORT_HEADER,
     'Report back, you decide.',
     '',
-    `Wave ${digest.wave} finished. ${stepCount} step(s) in this wave.`,
+    status,
+    why,
     '',
     'What the wave found',
-    digest.text,
-    '',
-    `Decision: ${action}`,
-    `Why: ${why}`,
+    ...found.map((line) => `- ${line}`),
     '',
     'You decide',
   ];
@@ -693,16 +735,11 @@ export function buildWaveReport(decision, digest, stepCount) {
   const blocks = [
     heading(3, WAVE_REPORT_HEADER),
     paragraph([textNode('Report back, you decide.')]),
-    paragraph([textNode(`Wave ${digest.wave} finished. Decision: ${action}.`)]),
+    paragraph([textNode(status)]),
     paragraph([textNode(why)]),
   ];
-  const found = String(digest.text || '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .slice(0, 8);
   if (found.length > 0) {
-    blocks.push(bulletList(found.map((line) => [textNode(line)])));
+    blocks.push(bulletList(found.slice(0, 8).map((line) => [textNode(line)])));
   }
   const tail = lines.slice(lines.indexOf('You decide') + 1).filter(Boolean);
   if (tail.length > 0) {
@@ -724,7 +761,10 @@ async function postWaveReport(dependencies, run, decision, digest, waveSteps) {
   if (!anchor || typeof dependencies.enqueueEffect !== 'function') {
     return;
   }
-  const report = buildWaveReport(decision, digest, waveSteps.length);
+  // Gates are listed in the digest but not counted as work, the same as
+  // the run summary.
+  const workCount = waveSteps.filter((step) => !isApprovalGate(step)).length;
+  const report = buildWaveReport(decision, digest, workCount);
   try {
     await dependencies.enqueueEffect({
       runId: run.runId,
