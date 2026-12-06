@@ -34,7 +34,7 @@ One chat. A card before the writes. A lesson that changes the next plan. A named
 
 ## How to record
 
-Record on the development site in the M5 window, after [demo/seed.md](../demo/seed.md). This page is the shot list for that later recording. It is not a claim that the cut has been filmed. This page does not change Forge variables. Record with CONDUCTOR_LLM off, the same build judges install. Every comment on camera is written by the built-in rules and ends "Source: built-in rules, no model call." (the risk-review and test-plan checklists end "Source: skill risk-review (checklist, no model call)." and the same line for test-plan). No shot depends on a model call. Cut from a running panel to the finished panel. The step deadline is 12 minutes and the watchdog interval is five minutes. Do not film either wait. Do not film the poll climbing from 2 seconds to 30 seconds. `nextPollDelayMs` refreshes a `running` or `awaiting-review` panel on its own. Cut on the next status change. Hover a lozenge for the short why, and move on.
+Record on the development site in the M5 window, after [demo/seed.md](../demo/seed.md), following [docs/RECORDING.md](RECORDING.md). This page is the shot list for that later recording. It is not a claim that the cut has been filmed. This page does not change Forge variables. Record with CONDUCTOR_LLM off, the same build judges install. Every comment on camera is written by the built-in rules and ends "Source: built-in rules, no model call." (the risk-review and test-plan checklists end "Source: skill risk-review (checklist, no model call)." and the same line for test-plan). No shot depends on a model call. Cut from a running panel to the finished panel. The step deadline is 12 minutes and the watchdog interval is five minutes. Do not film either wait. Do not film the poll climbing from 2 seconds to 30 seconds. `nextPollDelayMs` refreshes a `running` or `awaiting-review` panel on its own. Cut on the next status change. Hover a lozenge for the short why, and move on.
 
 Rovo's own confirm card is what a person accepts. `dispatchRun` does not read a confirm field. `plan-split` is CREATE and `dispatch-run` is UPDATE, so the product shows that card.
 
@@ -45,6 +45,16 @@ The budget and the ETA are the Rovo reply from `get-run-status` and the header b
 The chaos shot is a second run. The development fault gate is the one `isFaultInjectionEnabled` opens for a development app. Do not film the webtrigger secret or the variable value. `devDispatchWebtrigger` with an injectFault body returns the gate result and does not plan.
 
 This cut does not film the lead loop. `maybeReviewWave` and `gateLeadDrafts` use the same gate rule on a spawned wave. They are not a shot here.
+
+## Recording runbook
+
+The step-by-step for the filming days (2026-12-14 and 2026-12-15) is [docs/RECORDING.md](RECORDING.md). It has, per shot below, the exact line to type in the blue Ticket Conductor chat, the panel and comment text to expect as main builds it, and the steps outside the chat (the webtrigger calls for undo and the chaos proof, the stuck-step variable, the development deploys). It starts with a model-off pre-flight and a list of open decisions, and it gives a shoot order that differs from the cut order below. The 12-13 cleanup that comes first is in [demo/seed.md](../demo/seed.md).
+
+Open decisions that change shots on this page, as of 2026-12-06:
+
+- The Epic for the empty panel. Runs stay in the app's storage after Jira issues are deleted, so PAY-1 and PAY-2 will always list runs.
+- The chaos proof. The armed faults live in process memory, and the proof has not run on the site. If the counters stay at zero, the chaos shot and its narration sentence need replacing.
+- Undo and the chaos proof need CONDUCTOR_APP_ENV and the fault flag set on development and a development deploy, done by the owner.
 
 ## Shot list
 
@@ -152,7 +162,7 @@ Film the board and the Jira changes list: children Done and labelled, their comm
 
 A second run, one research step, matching scenario `chaos-proof`. With the development fault gate open, three `dev-dispatch` calls to `devDispatchWebtrigger` in `src/dev/devDispatch.js` arm the three `FAULT_TYPES` in `src/chaos/faults.js`: `kill-worker` on that step, `duplicate-effect` on the child-issue request key, and `jira-429` on the research-comment request key. `injectFault` stores the schedule in process memory. `isFaultInjectionEnabled` is the gate. A production or staging app env stays closed.
 
-`recordFaultInjected` counts each fault that fires. The heal is `recordKillHealed` when `watchdogHandler` retries the killed step, `recordDuplicateHealed` when the applier drops the extra delivery, and `recordJiraWrite` when the retry after the 429 applies. `bumpChaosCounter` writes `budget.chaos` on the existing budget value. `readChaosCounters` returns zeros when that key is absent. `hasChaosActivity` is why the header stays quiet until a counter moves. The line from `chaosSummary` in `src/frontend/status.js` is `3 injected, 3 healed, 0 duplicate writes`. One child. One comment. `chaos.duplicateWrites` stays 0.
+`recordFaultInjected` counts each fault that fires. The heal is `recordKillHealed` when `watchdogHandler` retries the killed step, `recordDuplicateHealed` when the applier drops the extra delivery, and `recordJiraWrite` when the retry after the 429 applies. `bumpChaosCounter` writes `budget.chaos` on the existing budget value. `readChaosCounters` returns zeros when that key is absent. `hasChaosActivity` is why the header stays quiet until a counter moves. The line from `chaosSummary` in `src/frontend/status.js` is "Fault drill: 3 faults injected, 3 recovered automatically, 0 duplicate Jira writes." One child. One comment. `chaos.duplicateWrites` stays 0.
 
 Cut across the deadline. The first drain leaves the step running. The watchdog pass after the deadline is the kill's heal.
 

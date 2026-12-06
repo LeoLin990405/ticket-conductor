@@ -1,0 +1,405 @@
+# Recording runbook — M5 demo video, model off
+
+This is the page the owner follows to film [docs/VIDEO.md](VIDEO.md) on 2026-12-14 and 2026-12-15, after the 12-13 cleanup in [demo/seed.md](../demo/seed.md#7-cleanup-list-for-12-13). VIDEO.md keeps the narration, the shot list, and the seconds. This page says what to type, what to do outside the chat, and what text to expect on screen.
+
+Where the text comes from. Panel and comment strings below are quoted from main at 563e0a8 (`src/frontend/status.js`, `src/blast/preview.js` `panelModel`, `src/worker/adf.js` `sourceLine`, `src/skills/runSubAgent.js`, `src/run/leadLoop.js`). The blast-card sentences were produced by running `previewBlastRadius` and `panelModel` offline on the plans below; they were not filmed. Two areas were being changed in parallel when this page was written: the panel step hints (`src/frontend/`) and the Epic comment wording (`src/memory/`, `src/worker/`, `src/run/leadLoop.js`, `src/skills/procedures.js`). On 12-13, re-read those strings on main before you trust them here.
+
+Markers used below:
+
+- **Variable**: depends on the run's data (issue keys, counts, times, what research found). Do not expect it word for word.
+- **Unverified**: never seen live on the development site. Have the fallback ready.
+
+## Open decisions before 12-14
+
+These block a shot or change it. They are the owner's call. Nothing on this page decides them.
+
+1. **The panel on PAY-1 can no longer be empty.** `loadRunsForIssue` lists runs by the Epic key from the app's storage (`listRunsByEpic`, up to 20). Deleting Jira issues does not remove runs, and the app has no delete path for them. PAY-1 has about a dozen runs and PAY-2 has two, so the "Empty panel" shot cannot be filmed on either. Options:
+   - (a) Create one new Epic for the whole recording, with the `epic-refunds` summary and description from [demo/seed.json](../demo/seed.json), and record every PAY-1 shot on it. Its key replaces PAY-1 in every chat line below. Whether to move PAY-3 to PAY-6 under it (so research and check-deps find them) is part of the same decision.
+   - (b) Film the empty panel on an Epic of a fresh site where the app was never run, and the rest on PAY-1. The cut then changes site once.
+   - (c) Drop the empty-panel picture and open on the Rovo chat. That changes the shot list and the narration ("The Run panel is empty"), so VIDEO.md would need an edit and a new seconds total.
+   Recommendation: (a). It is one issue, it is reversible, and every later shot starts from a clean "Runs on this Epic" list.
+2. **The chaos proof has never run live.** `injectFault` keeps the armed faults in process memory (`src/chaos/faults.js`: "A cold start forgets it"). The fault is armed by the `dev-dispatch` webtrigger, and it fires inside the step worker and the effect applier, which are different Forge functions. Whether the worker ever sees a fault armed by the webtrigger is **unknown**. If the counters stay at zero, the shot cannot be filmed as written. Fallback: film the stuck-step self-heal instead (procedure D) and change the narration line about three injected faults. That is a VIDEO.md edit and needs the owner's word.
+3. **Undo and the chaos proof need two development variables that were not set on 2026-12-04.** The undo body refuses unless CONDUCTOR_APP_ENV is `development` (`devDispatchWebtrigger`). The fault gate needs CONDUCTOR_APP_ENV `development` and CONDUCTOR_FAULT_INJECTION `development` (`isFaultInjectionEnabled`). The status log entry "2026-12-05 to 2026-12-10 items, run 2026-12-04" in [docs/milestones.md](milestones.md) says `forge variables list` then showed only CONDUCTOR_LLM=off on development; nothing later says they were set. Variables apply only after a deploy, so procedure A ends with a development deploy by the owner.
+4. **The narration says "use the starter Plan and run this Epic".** A bare starter makes the goal the Epic's summary line and runs right away (see Chat rules). The lines below name the steps instead. Either type the starter text and keep typing the rest of the line into the same box (whether a click on the chip sends at once is **unknown**), or change that narration sentence later.
+5. **The live-test issues PAY-21 and PAY-46 change the runs.** PAY-21 ("unknown dependency", under PAY-1) makes the lead spawn a wave-2 step. PAY-46 ("needs a decision", under PAY-2) can make the lead pause for review if research lists it. No shot in VIDEO.md needs either, so the cleanup list marks both for removal. If they stay, expect an extra step or a pause (see the gate shots).
+6. **The assignee hint may name you.** The seed issues have no assignee, so `routingHintSentence` falls back to the reporter, usually the person who created the issues. Decide before 12-14 whether your display name may be on camera.
+
+## Pre-flight, every recording day and after every development deploy
+
+Run these in your own terminal. Nothing here prints a secret.
+
+```bash
+forge install list
+```
+
+Expect one row for one-atlas-wbha.atlassian.net, product Jira, environment development. That is the install you are filming. Production has no installation; do not install it for the video.
+
+```bash
+forge variables list -e development
+```
+
+Check each row:
+
+- [ ] CONDUCTOR_LLM is listed with value `off` (`0` and `fallback` also mean off, `src/worker/llm.js`). **If the row is missing, the model is on.** An unset CONDUCTOR_LLM means the model runs. Stop and fix it before you film.
+- [ ] CONDUCTOR_DEMO_STUCK_STEP is absent, unless today is procedure D. While it is set, step 0 of every new run hangs once.
+- [ ] CONDUCTOR_FAULT_INJECTION is absent on 12-14. On 12-15 it is `development` only while you film the chaos shot.
+- [ ] CONDUCTOR_APP_ENV is `development` on 12-15 (undo and chaos). It must never read `development` in production.
+- [ ] DEV_WEBTRIGGER_SECRET is listed as an encrypted variable with no value shown. Whether `forge variables list` lists an encrypted variable at all is **unknown**; if it is not there and the undo call answers 403, set it again (procedure A).
+
+`forge variables list` shows what is configured, not what the deployed build reads. A variable changed after the last deploy is not live yet. So also check the first run of the day on screen:
+
+- [ ] Every child comment ends "Source: built-in rules, no model call." (`sourceLine`). The risk-review and test-plan checklists end "Source: skill risk-review (checklist, no model call)." and "Source: skill test-plan (checklist, no model call)."
+- [ ] The budget badge reads "0 of 28 AI calls" (`budgetBadgeCopy`).
+- [ ] If any comment reads "Source: Forge LLM (" followed by a model name, the model ran. Discard the take, fix the variable, deploy development, and start again.
+
+After each recording day, write down the Forge console usage (KVS reads and writes, functions, LLM credits). M5's exit entry asks for it.
+
+## Chat rules
+
+Learned on 2026-12-06 (status log, "Router goal fix, checked live").
+
+- **Which chat.** Use the blue "Ticket Conductor" chat: Ask Rovo, then the agent picker, then Ticket Conductor (the Jira installation's agent). Do not use the issue's Agents menu. That starts an autonomous agent session that plans by itself and waits for review.
+- **Open a new chat each recording day.** Older chats on PAY-1 still hold unconfirmed Plan split cards. Never confirm one of them.
+- **The agent cannot read the Epic.** It sees the key and the summary line only. A bare "Plan and run this Epic." makes the goal the summary line. So every planning line below states the goal and the Epic key.
+- **Name the steps.** "Plan a run for PAY-1 with N steps: 1) … (research), 2) …" gives a predictable plan. Say which step waits for which. Step 1 in the chat is step 0 on the panel; the panel and Fork run use the panel numbers.
+- **Save first when the card is the shot.** The agent dispatches straight away when the message asks to run. "Save the plan. Do not start it yet." keeps the run in planning, so the blast card can be filmed before any Jira write. "Start the run." then dispatches.
+- **Confirm the Rovo cards on camera.** `plan-split` shows a Plan split card and `dispatch-run` shows a Dispatch run card. If you press Cancel, the agent answers in text and does not offer the card again in that turn.
+- **Five or more child issues insert an approval gate** (`BLAST_THRESHOLD` is 5, one point per child). The gate is approved by moving its child issue to Done. There is no Approve button.
+- **A paused run is answered on the Epic.** If the run lozenge reads "Needs your input", comment `conductor continue` or `conductor stop` on the Epic.
+- **Use one goal for every refunds plan.** Lessons match on shared words with the goal, and the lesson shots depend on that. The goal below is new wording on purpose: a saved playbook seeds a plan whose goal matches its own exactly, and the goals of the playbooks saved on PAY before 12-06 are not recorded.
+
+The goal used in every PAY-1 line below:
+
+```text
+Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line.
+```
+
+If option (a) above is chosen, replace PAY-1 with the new Epic's key in every line.
+
+## Shoot order
+
+The cut order is the shot list in VIDEO.md. Filming happens in a different order, because an accepted lesson changes every later plan on the project and a set fault variable changes every run.
+
+Shot numbers are the rows of the VIDEO.md shot list, in cut order, and match the headings under "Per shot".
+
+**12-14** (plan, blast card, dispatch, gate, status). Pre-flight first.
+
+- Shot 1, empty panel.
+- Shot 2, blast card: line L1. The run is R1.
+- Shot 3, dispatch: line L2. Write down R1's run id from the Rovo reply. Let R1 finish.
+- Shot 4, lesson before: line L3 (the failing run), then L1 again (saved, not started).
+- Shot 5, approval gate on the graph: line L4. The run is R2.
+- Shot 6, gate stays waiting: line L2.
+- Shot 7, budget and ETA: line L5.
+- Shot 8, approve by moving the gate's child to Done.
+- Shot 16, assignee hint: film from R1 or R2 once a research step is done.
+
+**12-15** (the rest). The evening before or that morning, procedure A (variables, development deploy), then pre-flight.
+
+- Shot 9, replay on R1.
+- Shot 10, fork on R1.
+- Shot 11, compensating undo on R1 (procedure B).
+- Shot 14, chaos counters: line L6, procedure C, line L2. The run is R3.
+- Shot 15, named playbook: line L7 (run R4 to done), then line L8.
+- Shot 12, accept the lesson.
+- Shot 13, lesson after: line L1 again (saved, not started).
+- Shot 17, end card, in the editor.
+- Procedure E: clear the fault variable, deploy development, pre-flight again.
+
+Accepting the lesson is near the end on purpose. Once it is accepted, every PAY plan whose goal shares its words starts with check-deps, including the chaos and playbook plans. On 2026-12-04 the lesson was rejected after the shot so later plans were unchanged; doing the same after shot 13 is the owner's choice. A rejected lesson stays in the Lessons tab.
+
+## Chat lines
+
+Type each line as one message.
+
+**L1**, three steps, saved:
+
+```text
+Plan a run for PAY-1 with 3 steps. Goal: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line. Steps: 1) Find refund work already on this Epic (research), input: project = PAY AND labels = refunds ORDER BY created ASC. 2) Draft the refund API (draft-spec), input: POST /refunds. The idempotency key is the payment id. Step 2 waits for step 1. 3) Check the payment capture dependency (check-deps), input: Refunds require a captured payment. Name the blocking issue in PAY. Step 3 starts with the run. Save the plan. Do not start it yet.
+```
+
+**L2**, dispatch the saved plan:
+
+```text
+Start the run.
+```
+
+**L3**, one step that fails, saved and started:
+
+```text
+Plan a run for PAY-1 with 1 step. Goal: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line. Step: 1) Search refunds with a broken query (research), input exactly: project = PAY AND demofield = 1. Save the plan and start it.
+```
+
+**L4**, the six seed steps, saved:
+
+```text
+Plan a run for PAY-1 with 6 steps. Goal: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line. No step waits for another. Steps: 1) Find refund work already on this Epic (research), input: project = PAY AND labels = refunds ORDER BY created ASC. 2) Draft the refund API (draft-spec), input: POST /refunds. The idempotency key is the payment id. A partial refund cannot exceed the captured amount. 3) Check the payment capture dependency (check-deps), input: Refunds require a captured payment. Name the blocking issue in PAY. 4) Draft the ledger rule (draft-spec), input: One ledger line per successful refund. A duplicate request returns the original line. 5) Check the duplicate webhook bug (check-deps), input: refund.succeeded delivered twice must keep the original ledger line. 6) List decisions to remember (research), input: Idempotency on the payment id, partial refunds, webhook delivery, and the capture dependency. Save the plan. Do not start it yet.
+```
+
+**L5**, status (the starter chip of the same name works too):
+
+```text
+Show the status of this run
+```
+
+**L6**, one research step for the chaos run, saved:
+
+```text
+Plan a run for PAY-1 with 1 step. Goal: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line. Step: 1) Find refund work already on this Epic (research), input: project = PAY AND labels = refunds ORDER BY created ASC. Save the plan. Do not start it yet.
+```
+
+**L7**, a named playbook run, saved and started:
+
+```text
+Plan a run for PAY-1 with 2 steps and save it as a playbook named refund-checks. Goal: Check the refund API against the capture dependency. Steps: 1) Draft the refund API (draft-spec), input: POST /refunds. The idempotency key is the payment id. 2) Check the payment capture dependency (check-deps), input: Refunds require a captured payment. Name the blocking issue in PAY. Step 2 waits for step 1. Save the plan and start it.
+```
+
+**L8**, reuse the playbook, saved:
+
+```text
+Plan a run for PAY-1 from the playbook refund-checks. Save the plan. Do not start it yet.
+```
+
+`refund-checks` is a new name. Playbooks saved on PAY before 12-06 (`refund-shipping` in the 12-05 to 12-10 entry) are not reused unless named.
+
+## Per shot
+
+### 1. Empty panel (12 s)
+
+- **Chat.** None. Open Ask Rovo and the agent picker so the starter "Plan and run this Epic" is visible.
+- **Off chat.** Decision 1 first. Open the Epic with no run.
+- **Expect.** `emptyRunCopy`: header "Nothing planned for this Epic yet". Description: "To start, open the Agents menu on this issue (or Rovo chat), pick Ticket Conductor, and choose "Plan and run this Epic". It shows a plan first. Confirm the Plan split card to save it and the Dispatch run card to start it. Nothing is created in Jira before Dispatch run. Then press Refresh to follow the steps here." (May change with the panel step hints work.)
+
+### 2. Blast card, under the threshold (22 s)
+
+- **Chat.** L1. Confirm the Plan split card.
+- **Off chat.** Press Refresh on the panel. A planning run does not poll.
+- **Expect, banner.** `runStageCopy`, title "Plan saved, not started", body "3 steps saved. Nothing has been created in Jira yet. Check the preview below, then confirm the Dispatch run card in Rovo (or ask Ticket Conductor to start the run). This panel does not refresh by itself until the run starts, so press Refresh after you confirm."
+- **Expect, card.** `panelModel`, title "Blast radius: what this run changes in Jira", information colour, no gate note. Summary: "This run will make 3 new child issues, 4 comments (1 only if the run finishes), no status changes, and no field edits. The lead also posts one progress comment on the Epic for each wave." Rows (Change, Where, Content, When): "Create issue | Sub-task "Find refund work already on this Epic" under PAY-1 | One child issue for this step | Will happen", then "Add comment | Child issue of step 0 | Research findings | Will happen", the same pair for steps 1 and 2 ("Draft spec", "Dependency check"), and last "Add comment | PAY-1 (the Epic) | Run summary and what was saved to memory | Only if the run finishes".
+- **Expect, steps.** Each row's lozenge reads "Not started" and its hover reads "Starts after you confirm the Dispatch run card in Rovo."
+- **Variable.** The Rovo reply wording. If the agent recalled decision `c2748d4e` (the 2026-12-04 recorded decision), it quotes it and adds it to a step input; the step titles and dependencies stay as typed.
+
+### 3. Dispatch (16 s)
+
+- **Chat.** L2. Confirm the Dispatch run card. Write down the run id from the reply (R1); procedure B needs it.
+- **Expect.** Run lozenge "Running", then "Done". Progress line (`runProgressCopy`) while it runs, for example "1 of 3 steps done · 2 running" (**variable**). When finished: "3 of 3 planned steps done · summary done". Banner "Run finished": "3 child issues were made: PAY-a, PAY-b, and PAY-c. Each step wrote its result as a comment on its own child issue. Open them from the Steps table. Ticket Conductor also added 2 comments to this Epic with the run report." (keys **variable**; the Epic count is the wave report plus the memory comment, so 2 if the lead stops after wave 1). Card summary after the run: "This run made 3 child issues and 5 comments."
+- **Expect, comments.** Each child comment ends "Source: built-in rules, no model call." The Epic gets one `[Conductor wave]` comment (the lead's report, `buildWaveReport`, which starts "Report back, you decide." and has "Wave 1 finished. Decision: stop.") and one `[Conductor memory]` comment. Epic comment wording may change with the parallel comment work.
+- **Variable.** If research or check-deps names a phrase the lead reacts to ("unknown dependency", "linked bug(s)", "needs a decision"), the lead spawns or asks. With PAY-21 and PAY-46 removed, the seed has none of them.
+
+### 4. Lesson, before (22 s)
+
+- **Chat.** L3. Confirm both cards. Then, once the Lessons tab shows the lesson, L1 again and confirm only the Plan split card.
+- **Expect, failing run.** The research step fails on the bad field (Jira HTTP 400). Banner `blockedRunCopy`, title "This run is blocked", body "0. Search refunds with a broken query is blocked. It stopped before it could finish. Its child issue is PAY-n. Retry step runs it again from the start. Jira changes it already made are not made a second time." (key **variable**; the middle sentence is "It failed and has no automatic retries left." when the step status is failed rather than blocked).
+- **Expect, Lessons tab.** A new row with the lozenge "Proposed" and the line "0 votes · confidence 0.55 · applies to this project · valid since 2026-12-14" (`lessonMetaLine`; the date is the day you film). The lesson text names the step, the goal, and the Jira error (**variable**).
+- **Expect, second three-step plan.** Same three rows in the same order, no check-deps added, no "Lessons that changed this plan" section. Card text as in shot 2.
+- **Unverified.** L3 has not been re-run since #113 stopped memories being appended to research JQL. The 2026-12-04 failure turned out to be caused by that bug, not by the bad field. If the step finishes instead of failing, there is no lesson. Try a different nonexistent field once; if it still finishes, stop and tell the developer.
+- **Check.** If the new lesson shows "Rejected" instead of "Proposed", it was merged into an older lesson with the same cause (same step title and same error, `recordFailureLesson`). Change the step title in L3 and run it again.
+
+### 5. Approval gate on the graph (22 s)
+
+- **Chat.** L4. Confirm the Plan split card. The lesson from shot 4 must still be Proposed.
+- **Expect, Rovo.** The plan reply lists seven steps, the last one "Approve blast radius" (wording **variable**). Six children score 6, which meets `BLAST_THRESHOLD`, so `applyBlastGate` appended the gate before the steps were stored.
+- **Expect, panel graph.** Seven rows: the six steps, then step 6 "Approve blast radius" (worker type approval) that starts with the run. Steps 0 to 5 each run after step 6.
+- **Expect, card.** Recomputed from the stored steps, so the gate is already in the plan: information colour, no gate note. Summary: "This run will make 7 new child issues, 7 comments (1 only if the run finishes), no status changes, and no field edits. The lead also posts one progress comment on the Epic for each wave." The gate row: "Create issue | Sub-task "Approve blast radius" under PAY-1 | Approval issue: a person moves it to Done to approve | Will happen".
+- **Variable.** If the agent adds dependencies you did not type, the path is longer than in shot 7. Cancel is too late once the Plan split card is confirmed; plan again with L4.
+
+### 6. Gate stays waiting (14 s)
+
+- **Chat.** L2. Confirm the Dispatch run card. This is R2.
+- **Expect, banner.** `awaitingReviewCopy`, title "Waiting for your approval", body "Move PAY-g to Done to approve "Approve blast radius". Work that depends on it stays paused until you do." (key **variable**).
+- **Expect, progress.** "0 of 7 steps done · 7 waiting for earlier steps".
+- **Expect, card.** "This run has made 7 child issues so far; 7 comments (1 only if the run finishes) are still to come. The lead also posts one progress comment on the Epic for each wave."
+- **Expect, hover.** The gate's lozenge "Waiting"; its hover (`stepWhy`) is the same sentence as the banner. On 2026-12-06 the steps table hint for the gate read "starts right away"; the panel step hints work may change that line before you film.
+
+### 7. Budget and critical-path ETA (18 s)
+
+- **Chat.** L5, while the gate is still waiting.
+- **Expect, badge.** `budgetBadgeCopy`, label "Within budget", body "0 of 8 planned steps · 0 of 28 AI calls · 0 min of 96 min used · About 24 min left (longest chain: steps 6 → 0)." Offline value for the plan above. The used steps, the minutes used, and the second step on the chain are **variable** (any of 0 to 5 ties).
+- **Variable.** The Rovo reply is the agent's own wording of the `get-run-status` result. Expect the status running, steps waiting on step 6, the budget caps (8 steps, 28 model calls, 96 minutes), the critical path, and the time left.
+
+### 8. Approve by transitioning the child (20 s)
+
+- **Chat.** None.
+- **Off chat.** Open the gate's child (PAY-g) from the Steps table. Move it to Done.
+- **Expect.** The gate row turns "Done" and the other rows leave "Waiting". When the run finishes the progress line reads "7 of 7 planned steps done · summary done" (the gate counts as a planned step; the five-step run on 2026-12-06 read "6 of 6 planned steps done · summary done"). Card after the run: "This run made 7 child issues and 8 comments." (offline expectation; the 12-06 five-step run read "This run made 6 child issues and 7 comments."). Counts are **variable** if the lead spawns or asks.
+- **If the run pauses.** Run lozenge "Needs your input", banner title "Report back, you decide", body ending "To answer, comment "conductor continue" or "conductor stop" on this Epic, or move the Epic to In Progress (continue) or Done (stop)." Comment `conductor continue` on PAY-1 (off camera) and cut to the finished panel.
+
+### 9. Replay (20 s)
+
+- **Off chat.** On the Timeline tab, pick R1 under "Runs on this Epic" (each button reads like "2026-12-14 15:02 UTC · Done", `runChoiceLabel`). Scrub the flight recorder, then press Replay run.
+- **Expect.** "Replay result" box, `replaySummaryCopy`: "Run against Jira as it is today, every step would produce the same result. N Jira changes from this run already happened and would be skipped. Replay wrote nothing." N and the first sentence are **variable**: if research would now find other issues, the first sentence reads "Run against Jira as it is today, step 0 would produce a different result." If a lesson was accepted after R1, a second line names it. Replay is a dry run; no Jira change appears.
+
+### 10. Fork (16 s)
+
+- **Off chat.** Still on R1. Type `0` in "Step number from the plan" and press Fork run.
+- **Expect.** The panel loads the new run with the banner "This run is a fork", body "It was copied from an earlier run on this Epic, starting from step 0. The steps that depend on step 0 run again, and so does step 0 if it was given new input. Copied steps keep their results and their child issues, and their Jira changes are not made again. The earlier run is unchanged. To open it, use "Runs on this Epic" on the Timeline tab." With L1's dependencies only step 1 runs again: one new child (key **variable**).
+
+### 11. Compensating undo (20 s)
+
+- **Off chat.** Procedure B on R1, dry run first, then the real call. Caption the shot "Development site only".
+- **Expect.** On the board: R1's children Done with the label `conductor-rolled-back` (`CLOSE_STATUS_NAME`, `ROLLBACK_LABEL`), their step comments gone. The Epic status is unchanged, because no step in R1 moved it. The issues stay. The fork's copied steps point at the same children, so they show as closed too.
+
+### 12. Accept the lesson (10 s)
+
+- **Off chat.** Lessons tab, Accept on the lesson from shot 4. Film on 12-15 after shots 14 and 15 (chaos and playbook), which plan on the same project.
+- **Expect.** Lozenge "Accepted", "1 vote".
+
+### 13. Lesson, after (22 s)
+
+- **Chat.** L1. Confirm the Plan split card only.
+- **Expect, plan.** Four rows. Step 0 is a new check-deps step whose title starts "Check dependencies:" followed by the lesson's cause (**variable**). The three typed steps move to 1, 2 and 3 and wait for step 0.
+- **Expect, card.** "This run will make 4 new child issues, 6 comments (1 only if the run finishes), no status changes, and no field edits. The lead also posts one progress comment on the Epic for each wave." The extra certain row is "Add comment | PAY-1 (the Epic) | Which past lessons changed this plan | Will happen".
+- **Expect, Epic.** One comment that starts with `[Conductor plan]`.
+- **Expect, Memory tab.** "Lessons that changed this plan" with a line that starts "Past lesson (this project):". The Run tab plan repeats it under "Past lessons changed this plan".
+
+### 14. Chaos counters (20 s)
+
+- **Chat.** L6 (confirm Plan split only), then procedure C off camera, then L2. This is R3. Caption "Development site only".
+- **Expect, card before dispatch.** "This run will make 1 new child issue, 2 comments (1 only if the run finishes), no status changes, and no field edits. The lead also posts one progress comment on the Epic for each wave."
+- **Expect, header line.** `chaosSummary`: "Fault drill: 3 faults injected, 3 recovered automatically, 0 duplicate Jira writes." It appears only once a counter has moved. The kill heals when the watchdog retries the step, 12 to about 27 minutes after it started. Cut across that wait.
+- **Unverified.** See decision 2. Check the counters off camera with the status body in procedure C before you wait.
+
+### 15. Named playbook (12 s)
+
+- **Chat.** L7 and confirm both cards; wait for R4 to reach Done. Then L8 and confirm the Plan split card.
+- **Expect.** The second plan's graph is the two steps of R4, the second waiting for the first. The panel heading shows the goal without the `[Conductor playbook name]` line. No Confluence page.
+- **Variable.** If the agent asks for a playbook name, answer `refund-checks`. If the second plan shows the steps the agent made up instead of R4's, the name did not match; ask again with the exact name.
+
+### 16. Assignee hint (10 s)
+
+- **Off chat.** Open a research child of R1 or R2 after its step is done, then the Run tab header of the same run.
+- **Expect.** One sentence, `routingHintSentence`: "Likely owner: NAME (assignee on N related issues)." or, when nobody is assigned, "Likely prior contributor: NAME (reporter on N related issues)." (**variable**; see decision 6). The research reasons read like "Mentions refund. Story, To Do." The comment ends "Source: built-in rules, no model call." Do not assign anyone. If the search names nobody, skip the spoken hint.
+
+### 17. End card (8 s)
+
+Made in the editor. No live step.
+
+## Off-chat procedures (owner only)
+
+The webtrigger secret and the webtrigger URL stay with the owner. Do not type either on camera, paste either into a chat with an agent, or commit either. Nothing below prints the secret.
+
+### A. Variables and the webtrigger URL (evening of 12-14 or morning of 12-15)
+
+```bash
+forge variables set -e development CONDUCTOR_APP_ENV development
+```
+
+```bash
+forge variables set -e development CONDUCTOR_FAULT_INJECTION development
+```
+
+If DEV_WEBTRIGGER_SECRET is missing, set it again with the documented form in [docs/reference.md](reference.md) (`forge variables set -e development --encrypt …`). Never set any of these three outside development.
+
+Variables apply only after a deploy:
+
+```bash
+forge deploy -e development
+```
+
+Then run the pre-flight again. CONDUCTOR_LLM must still read `off`.
+
+The webtrigger URL. `forge webtrigger list -e development` shows an existing one; otherwise:
+
+```bash
+forge webtrigger create -e development -s one-atlas-wbha.atlassian.net -p jira -f dev-dispatch
+```
+
+In the terminal you call from, read both values without echoing them:
+
+```bash
+read -rs DEV_WEBTRIGGER_SECRET && export DEV_WEBTRIGGER_SECRET
+```
+
+```bash
+read -rs WEBTRIGGER_URL && export WEBTRIGGER_URL
+```
+
+Every call below has the same shape. Only the body changes:
+
+```bash
+curl -sS -X POST -H "Content-Type: application/json" -H "x-dev-secret: $DEV_WEBTRIGGER_SECRET" --data @body.json "$WEBTRIGGER_URL"
+```
+
+Replies that mean something is not set up: 403 `{"error":"forbidden"}` (secret missing or different), `{"ok":false,"reason":"disabled"}` from undo (CONDUCTOR_APP_ENV is not `development` in the deployed build), `{"armed":false,"reason":"disabled"}` from a fault (the fault gate is closed).
+
+### B. Undo R1 (shot 11)
+
+This closes R1's children and deletes their step comments on the live site. That is the shot, and it needs your go-ahead on the day.
+
+Dry run first. Body:
+
+```json
+{"undoRun": {"runId": "R1-RUN-ID"}}
+```
+
+Expect `"ok": true`, `"dryRun": true`, and a `compensations` list of closeIssue and recordRemovedComment items. Nothing is queued. Then the real call:
+
+```json
+{"undoRun": {"runId": "R1-RUN-ID", "dryRun": false}}
+```
+
+Expect `"queued"` equal to the number of compensations. A second real call queues nothing new. Wait for the effect queue to apply them (refresh the board), then film.
+
+### C. Arm the chaos faults (shot 14)
+
+After L6 is saved and before L2. Three calls, one body each:
+
+```json
+{"injectFault": {"type": "kill-worker"}}
+```
+
+```json
+{"injectFault": {"type": "duplicate-effect"}}
+```
+
+```json
+{"injectFault": {"type": "jira-429"}}
+```
+
+Each should answer `{"armed": true, "id": "fault-…", "type": "…"}`. With no stepId or requestKey field in the body, each fault fires on the first matching step or write, so start R3 straight away and start nothing else meanwhile. Check the counters without filming:
+
+```json
+{"runId": "R3-RUN-ID", "statusOnly": true}
+```
+
+`run.budget.chaos` should move above zero within a few minutes. If it stays at zero after the step has started, the fault did not reach the worker: decision 2's fallback.
+
+### D. Stuck step (optional; fallback for decision 2)
+
+No row in VIDEO.md films this today. It is the watchdog self-heal seen live on 2026-12-04.
+
+```bash
+forge variables set -e development CONDUCTOR_DEMO_STUCK_STEP 1
+```
+
+```bash
+forge deploy -e development
+```
+
+`1` hangs step 0 once (`DEMO_STUCK_ENV_VAR`, `src/watchdog/demo.js`); a number of 2 or more picks that step. While it is set, every new run hangs once, so film nothing else. Start a one-step run (L6, then L2). The watchdog scans only on the :00, :15, :30 and :45 tick while a run is active, so the retry comes 12 to about 27 minutes after the step starts (21 minutes on 2026-12-04). Expect the step back on attempt 1 and Done, the hover "Running again (retry 1)." while it reruns, and a Retry and a Self-heal marker in the flight recorder. Then clear it:
+
+```bash
+forge variables unset -e development CONDUCTOR_DEMO_STUCK_STEP
+```
+
+```bash
+forge deploy -e development
+```
+
+### E. After filming on 12-15
+
+```bash
+forge variables unset -e development CONDUCTOR_FAULT_INJECTION
+```
+
+```bash
+forge deploy -e development
+```
+
+Then the pre-flight. Expect CONDUCTOR_LLM `off`, no CONDUCTOR_FAULT_INJECTION, no CONDUCTOR_DEMO_STUCK_STEP. Keeping CONDUCTOR_APP_ENV `development` on development only enables the undo body and, together with the fault flag, the fault gate; it does nothing else in the code. Production is not touched by any step on this page.
+
+## What this page does not cover
+
+- The runs R1 to R4, the forked run, and their children are new live data. They are not in the 12-13 list, which was written before filming.
+- The narration, the shot list, and the seconds live in VIDEO.md and were not changed by this page.
+- No step here was rehearsed on the site when it was written. The expected text is from the code and from offline runs of it.
