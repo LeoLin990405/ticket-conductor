@@ -163,7 +163,7 @@ test('failed or retried step: what failed, and what Retry step does', () => {
   );
 
   // A step that is running again after a retry does not claim who retried it.
-  assert.equal(stepWhy({ status: 'queued', attempt: 1 }), 'Running again (retry 1).');
+  assert.equal(stepWhy({ status: 'queued', attempt: 1 }), 'Queued to run again (retry 1).');
   assert.doesNotMatch(stepWhy({ status: 'running', attempt: 1 }), /automatically|stalled/);
 
   // After Retry step, the note points at Refresh: a stopped run does not poll.
