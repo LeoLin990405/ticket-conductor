@@ -61,6 +61,7 @@ import {
   displayGoal,
   effectMetricsSummary,
   effectRowCopy,
+  emptyMemoryCopy,
   emptyRunCopy,
   eventAppearance,
   forkedRunCopy,
@@ -267,7 +268,7 @@ function MemoryView({ applied, planCard, memories }) {
         title="Saved by this run"
         intro="Decisions and facts this run or this Epic left for the next plan."
       >
-        {saved.length === 0 ? <Text>Nothing saved yet. To keep a decision for the next plan, ask Ticket Conductor to remember it ("Remember this decision for the project") and confirm the Record decision card.</Text> : (
+        {saved.length === 0 ? <Text>{emptyMemoryCopy()}</Text> : (
           <Stack space="space.050">
             {saved.map((memory) => <Text key={memory.memId}>{memoryLine(memory)}</Text>)}
           </Stack>

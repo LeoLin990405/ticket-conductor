@@ -1432,6 +1432,102 @@ function countPhrase(count, one, many) {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+/** Run statuses after which nothing else is dispatched (`stateMachine.js`). */
+const FINISHED_RUN_STATUSES = Object.freeze(['done', 'blocked', 'failed']);
+
+/** @constant {ReadonlyArray<[string, string, string]>} */
+const PROGRESS_NOUNS = Object.freeze([
+  ['createIssue', 'child issue', 'child issues'],
+  ['comment', 'comment', 'comments'],
+  ['transition', 'status change', 'status changes'],
+  ['setFields', 'field edit', 'field edits'],
+]);
+
+/**
+ * "8 child issues, 9 comments, and 1 status change". Kinds with a zero
+ * count are left out. Undo kinds are not counted.
+ *
+ * @param {Record<string, number>} byKind
+ * @returns {{text: string, total: number}}
+ */
+function progressList(byKind) {
+  const parts = [];
+  let total = 0;
+  for (const [kind, one, many] of PROGRESS_NOUNS) {
+    const count = byKind[kind] ?? 0;
+    if (count > 0) {
+      parts.push(`${count} ${count === 1 ? one : many}`);
+      total += count;
+    }
+  }
+  let text = parts.join(', ');
+  if (parts.length === 2) text = `${parts[0]} and ${parts[1]}`;
+  if (parts.length > 2) text = `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`;
+  return { text, total };
+}
+
+/**
+ * Summary once at least one write has landed, or `null` to keep the
+ * preview wording. "Made" counts the applied effect rows by kind, so it
+ * includes the writes of done steps and the lead's wave reports, which
+ * the card does not list. "Still to come" counts the card rows not ticked
+ * `alreadyApplied`. On a finished run a row whose effect is still pending
+ * or retrying is still to come; any other unticked row was not made.
+ *
+ * @param {any} card
+ * @param {{runStatus?: string, effects?: Array<{kind?: string, status?: string, requestKey?: string}>}} progress
+ * @param {string} waveNote
+ * @returns {string|null}
+ */
+function progressSummary(card, progress, waveNote) {
+  const effects = Array.isArray(progress?.effects) ? progress.effects : [];
+  /** @type {Record<string, number>} */
+  const madeByKind = {};
+  const queued = new Set();
+  for (const effect of effects) {
+    if (effect?.status === 'applied') {
+      const kind = typeof effect.kind === 'string' ? effect.kind : '';
+      madeByKind[kind] = (madeByKind[kind] ?? 0) + 1;
+    } else if (effect?.status === 'pending' || effect?.status === 'retrying') {
+      queued.add(effect.requestKey);
+    }
+  }
+  const made = progressList(madeByKind);
+  if (made.total === 0) return null;
+
+  const finished = FINISHED_RUN_STATUSES.includes(progress?.runStatus ?? '');
+  /** @type {Record<string, number>} */
+  const leftByKind = {};
+  let leftIfDone = 0;
+  let notMade = 0;
+  for (const write of card?.writes ?? []) {
+    if (write?.alreadyApplied) continue;
+    if (finished && !queued.has(write.requestKey)) {
+      notMade += 1;
+      continue;
+    }
+    leftByKind[write.kind] = (leftByKind[write.kind] ?? 0) + 1;
+    if (write.certainty === 'if-done' && !finished) leftIfDone += 1;
+  }
+  const left = progressList(leftByKind);
+  const verb = left.total === 1 ? 'is' : 'are';
+
+  if (finished) {
+    const stopped = progress.runStatus === 'done' ? '' : ' before it stopped';
+    const coming = left.total > 0 ? `; ${left.text} ${verb} still to come` : '';
+    const skipped = notMade > 0
+      ? ` ${notMade} planned ${notMade === 1 ? 'change was' : 'changes were'} not made.`
+      : '';
+    return `This run made ${made.text}${stopped}${coming}.${skipped}`;
+  }
+  if (left.total === 0) return `This run has made ${made.text} so far.${waveNote}`;
+  if (leftIfDone === left.total) {
+    return `This run has made ${made.text} so far; ${left.text} ${verb} still to come if the run finishes.${waveNote}`;
+  }
+  const onlyIfDone = leftIfDone ? ` (${leftIfDone} only if the run finishes)` : '';
+  return `This run has made ${made.text} so far; ${left.text}${onlyIfDone} ${verb} still to come.${waveNote}`;
+}
+
 /**
  * Strings the Run panel can put in UI Kit `Text` and `DynamicTable` cells.
  * This file does not import `@forge/react`. M2 wraps each cell in `<Text>`,
@@ -1440,10 +1536,18 @@ function countPhrase(count, one, many) {
  *
  * The panel is the only caller (`loadRun` in `src/resolvers/panelData.js`).
  *
+ * `progress` is what the same load already has: the run status and the
+ * run's effect rows. Before any write lands the
+ * summary keeps the preview wording. Once writes have landed it says what
+ * is made and what is left, because the card's counts then cover only the
+ * steps that are not done (a done step drops out of the rows), and a live
+ * run on 2026-12-04 read "6 new child issues" while 8 already existed.
+ *
  * @param {object} card
+ * @param {{runStatus?: string, effects?: Array<{kind?: string, status?: string, requestKey?: string}>}} [progress]
  * @returns {{title: string, appearance: 'information'|'warning', summary: string, gateNote: string, head: object, rows: object[]}}
  */
-export function panelModel(card) {
+export function panelModel(card, progress = {}) {
   const counts = card?.counts ?? {};
   const comments = counts.comments ?? 0;
   const ifDone = counts.ifDone
@@ -1456,7 +1560,8 @@ export function panelModel(card) {
   const waveNote = (card?.omitted || []).some((item) => item?.template === 'wave-report')
     ? ' The lead also posts one progress comment on the Epic for each wave.'
     : '';
-  const summary = `This run will make ${countPhrase(counts.issues ?? 0, 'new child issue', 'new child issues')}, ${countPhrase(comments, 'comment', 'comments')}${ifDone}, ${countPhrase(counts.transitions ?? 0, 'status change', 'status changes')}, and ${countPhrase(counts.fieldChanges ?? 0, 'field edit', 'field edits')}.${waveNote}`;
+  const preview = `This run will make ${countPhrase(counts.issues ?? 0, 'new child issue', 'new child issues')}, ${countPhrase(comments, 'comment', 'comments')}${ifDone}, ${countPhrase(counts.transitions ?? 0, 'status change', 'status changes')}, and ${countPhrase(counts.fieldChanges ?? 0, 'field edit', 'field edits')}.${waveNote}`;
+  const summary = progressSummary(card, progress, waveNote) ?? preview;
   const rows = (card?.writes ?? []).map((write) => ({
     key: write.requestKey,
     cells: [
