@@ -88,7 +88,7 @@ With `CONDUCTOR_LLM` off, the lead spawns a second wave only when a step summary
 
 PAY-46 was added on 2026-12-04 for the lead's ask path: a summary with "needs a decision" pauses the run in `awaiting-review` until someone comments `conductor continue`. It sits under the Reconcile Epic so runs on PAY-1 do not pause.
 
-Runs on 2026-12-04 also left children PAY-38 to PAY-57 (see the docs/milestones.md status log); they go in the same cleanup.
+Runs on 2026-12-04 also left children PAY-38 to PAY-57 (see the docs/milestones.md status log); they go in the same cleanup. Section 7 lists every leftover.
 
 Neither is in [seed.json](seed.json) on purpose: the simulation and e2e fakes read that file, and the extra issues would make every simulated run spawn or pause. Delete PAY-21 and PAY-46 in the 12-13 cleanup, or keep them only if the video needs the spawn or ask shot with the model off.
 
@@ -165,3 +165,89 @@ JSON
 Replace `PAY-RECONCILE` and `PAY-REFUNDS` with the keys from the create responses. `epic-reconcile` is the inward issue in that example only so the link exists. Direction for Relates does not change the demo.
 
 Stop when the JQL in section 3 returns the six summaries. Do not seed runs or memories.
+
+## 7. Cleanup list for 12-13
+
+Every live-test leftover on one-atlas-wbha.atlassian.net, from the status log in [docs/milestones.md](../docs/milestones.md). The "Source" column names the status log entry by its bold title. Keep PAY-1 to PAY-6 and the Relates link: they are the seed. MOBL-52, MSD-3 and MSD-4 belong to the site's own demo data and stay too.
+
+**This list is not a confirmation to delete anything.** Every deletion on the site needs the owner's explicit confirmation, given on the day, naming what is deleted (for example "delete PAY-7 to PAY-13"). Nothing on this page grants that.
+
+### What each action means
+
+| Action | Where it applies | Can it be undone? |
+|---|---|---|
+| Delete issue | Jira issues | No. Jira Cloud has no recycle bin for issues. This is a permanent delete. |
+| Archive issue | Jira issues, on Premium and Enterprise plans | Yes, an admin can restore it. Archived issues leave boards and search. Whether this site offers Archive is unknown: look for it in the issue's ••• menu. |
+| Delete project | The TMG project | Jira moves a deleted project to the trash, where it can be restored for 60 days. After that it is permanent. |
+| Delete comment | Comments on an Epic | No. Permanent. |
+| Cancel or close | Rovo cards and agent sessions | Nothing in Jira changes. A cancelled card writes nothing. |
+| None possible | Runs, lessons, memories, playbooks in the app's storage | The app has no delete path. They stay. |
+
+Archive is the reversible choice for issues where the site offers it. Deleting makes the board match this page exactly. Either way the board stops showing the leftovers.
+
+### Jira issues
+
+All of these were created by runs or by hand for live tests. Each needs a permanent delete or, where available, an archive.
+
+| Keys | Run id | Source |
+|---|---|---|
+| PAY-7 to PAY-13 | `95095bdb-7950-480f-9671-1c30f1c554d6` on PAY-1 | 2026-12-03 (live) |
+| PAY-14 to PAY-20 | `2e2edd1d` on PAY-1 | 2026-12-03 (evening), "Second live run" |
+| PAY-21 (live-test issue, not a child of a run) | none | 2026-12-04 item, done 2026-12-03; section 4a |
+| PAY-22 to PAY-29 | `67d069e4-3c1a-4fef-a0dd-9d7c9ec7fda7` on PAY-1 | 2026-12-04 item, done 2026-12-03 |
+| PAY-30 to PAY-37 | `5f37891d-a339-494b-bb5b-69ffd68e0cff` on PAY-1 | 2026-12-04 item, done 2026-12-03 |
+| PAY-38 to PAY-45 | `3a84476a-6e66-486a-9c7f-fa193c18f96b` on PAY-1 | 2026-12-05 to 2026-12-10 items, run 2026-12-04 |
+| PAY-46 (live-test issue, under PAY-2) | none | 2026-12-05 to 2026-12-10 items, run 2026-12-04; section 4a |
+| PAY-47 to PAY-52 | `e6f4381c-2c50-4443-9bad-92433b1c9762` on PAY-2 | 2026-12-05 to 2026-12-10 items, run 2026-12-04 |
+| PAY-53 | the fork of `3a84476a` (its own id was not recorded; left in awaiting-review) | 2026-12-05 to 2026-12-10 items, run 2026-12-04 |
+| PAY-54 to PAY-56 | `cb54bf7a` on PAY-1 | 2026-12-07 item and owner choices, run 2026-12-04 (afternoon) |
+| PAY-57 | `b387145a` on PAY-1 (blocked) | 2026-12-07 item and owner choices, run 2026-12-04 (afternoon) |
+| PAY-58 to PAY-61 | `5274767b` on PAY-1 | Model-off output pass, 2026-12-05 |
+| PAY-62 and PAY-63 | `5da72441` on PAY-1 | Four parallel in-freeze PRs, merged and checked live, 2026-12-05 |
+| PAY-64 to PAY-69 | `5c9ad233` on PAY-2 | Three parallel in-freeze PRs, merged and checked live, 2026-12-06 |
+| MOBL-58 to MOBL-64 | `c7253dd0` on MOBL-52 | 2026-12-04 (non-demo Epics) |
+| MSD-19 to MSD-24 | `a3652508` on MSD-4 | 2026-12-04 (non-demo Epics) |
+| MSD-25 to MSD-30 | `e4a16fd2` on MSD-4 | 2026-12-04 (non-demo Epics) |
+| Project TMG with TMG-1 to TMG-3 | `6bcdf8c6` (crashed step, retried by the watchdog, finished) and `8ebf0c05` (failed) on TMG-1 | Owner items done on request, 2026-12-04 (night) |
+
+PAY-7 to PAY-69 is 63 issues, every key in that range. PAY-21 and PAY-46 change how runs on the seed behave (a spawned wave on PAY-1, a pause for review on PAY-2), and no shot in docs/VIDEO.md needs either. Section 4a still allows keeping them if the owner wants the spawn or ask shot.
+
+The TMG project was created for one test with the owner's approval. Deleting it deletes TMG-1 to TMG-3 with it; archiving the project (Premium and Enterprise) is the reversible choice.
+
+### Comments on the Epics
+
+The child issues take their own step comments with them. The Epics keep theirs. These need a permanent delete per comment, or can stay if they are scrolled past on camera:
+
+- PAY-1: the `[Conductor wave]`, `[Conductor memory]` and `[Conductor plan]` comments from the PAY-1 runs above. Source: every PAY-1 entry above.
+- PAY-2: the same kinds from `e6f4381c` and `5c9ad233`, and the two `conductor continue` comments the owner wrote (2026-12-04 at 13:40:59 UTC, and 2026-12-06). Source: the two PAY-2 entries above.
+- MOBL-52, MSD-4 and TMG-1: the wave and memory comments from their runs. Source: the same entries as their children.
+
+Do not delete the Epics themselves or edit their descriptions. The seed text is the source the workers read.
+
+### Rovo: unconfirmed cards and Agents-menu sessions
+
+Nothing here is a Jira write, so nothing needs a permanent delete. Cancel or close them so none is confirmed by accident on camera, and record in a new chat.
+
+| What | Where | Source |
+|---|---|---|
+| Plan split card, never confirmed | PAY-1 | Owner items done on request, 2026-12-04 (night) |
+| Plan split card, never confirmed | TMG-1 | Owner items done on request, 2026-12-04 (night) |
+| Plan split cards from the adversarial tries, none confirmed: the try 3 card with an invented goal, and the two cards from the Cancel test (the entry does not say whether the try 3 card is one of those two) | PAY-1 | Rules review and adversarial tries, 2026-12-04 (evening) |
+| Agents-menu session opened at 18:03, waiting for review | PAY-1 | Rules review and adversarial tries, 2026-12-04 (evening) |
+| Agents-menu session opened by mistake at 14:17, waiting for review, nothing confirmed | PAY-1 | Model-off output pass, 2026-12-05 |
+| Agents-menu session of the first happy path (its cards were accepted; the run finished) | PAY-1 | 2026-12-03 (live) |
+
+Cards cancelled on 2026-12-06 on PAY-2 (Router goal fix, checked live, and the 12-06 in-freeze entry) wrote nothing and need nothing. Deleting a Rovo chat's history is optional and permanent; it needs the same explicit confirmation as any other delete.
+
+### App storage that cannot be cleaned
+
+The app has no action, resolver or webtrigger body that deletes these. They stay after the Jira cleanup:
+
+- Every run id in the issue table above, plus run `102fc7f4` on PAY-1 (saved, never dispatched; 2026-12-07 item and owner choices) and the forked run of `3a84476a`. "Runs on this Epic" on PAY-1 and PAY-2 keeps listing them (up to 20), so neither Epic shows the empty panel again. See the open decisions in [docs/RECORDING.md](../docs/RECORDING.md).
+- Lesson `60812948` (accepted, then rejected) and a proposed lesson from the 2026-12-04 watchdog retry. Neither changes a plan while it is not accepted.
+- Decision `c2748d4e` on PAY (recorded in the Rovo UI pass). `recall-memory` returns it, and the agent adds it to step inputs as a constraint.
+- The playbook `refund-shipping` saved on PAY. A plan reuses it only when the request names it, or when the goal matches its saved goal exactly.
+
+### Not on this site
+
+The development installs on zhongyuelin990405.atlassian.net stay by the owner's 2026-12-03 decision (2026-12-03 (night) entry). The MCP tools switch for development stays on; both OAuth grants were already removed (Owner items done on request, 2026-12-04 (night)).
