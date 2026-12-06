@@ -402,6 +402,19 @@ export async function startRun(runId, overrides) {
       });
     }
 
+    // Steps with unmet dependsOn, and every approval gate, are parked as
+    // `waiting` below. Decided once here from the rows just listed: a brief
+    // does not change a status, so the answer is the same after briefing.
+    // Done prefix steps from a fork are never parked.
+    const held = new Set(
+      steps
+        .filter((step) => step.status !== 'done')
+        .filter((step) => isApprovalGate(step) || !dependenciesSatisfied(step, steps))
+        .map((step) => step.stepId),
+    );
+    // Held steps whose `waiting` status already went out with the brief.
+    const parked = new Set();
+
     // Every sub-agent step gets a brief before its child issue is created,
     // so the issue description can show objective, tools, done-when, and
     // budget. A step that already has a brief (plan-split wrote one) is
@@ -416,6 +429,22 @@ export async function startRun(runId, overrides) {
       /** @type {Record<string, any>} */
       const patch = { brief: prepared.brief };
       if (prepared.skill) patch.skill = prepared.skill;
+      // A held step (an approval gate from plan-split has no brief) takes
+      // its `waiting` status on this same write, so the row is not written
+      // twice in a row. Same compare-and-set as the park below. If the row
+      // is no longer `queued`, the brief is written on its own, as before.
+      if (held.has(step.stepId) && step.status === 'queued') {
+        const parkedRow = await dependencies.store.updateStep(
+          step.stepId,
+          { ...patch, status: 'waiting' },
+          { expectedStatus: 'queued' },
+        );
+        if (parkedRow) {
+          parked.add(step.stepId);
+          briefed.push(parkedRow);
+          continue;
+        }
+      }
       briefed.push(await dependencies.store.updateStep(step.stepId, patch));
     }
 
@@ -451,8 +480,8 @@ export async function startRun(runId, overrides) {
       // `waiting` (the status `findStuckSteps` does not query) keeps the
       // watchdog from retrying it, including when its `dependsOn` is
       // already satisfied and a normal step would have been pushed.
-      const held = isApprovalGate(step) || !dependenciesSatisfied(step, briefed);
-      if (held) {
+      if (parked.has(step.stepId)) continue;
+      if (held.has(step.stepId)) {
         await dependencies.store.updateStep(
           step.stepId,
           { status: 'waiting' },

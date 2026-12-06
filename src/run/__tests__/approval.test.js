@@ -96,3 +96,65 @@ test('a queued approval event is parked and does not enqueue a comment', async (
   assert.equal((await harness.store.getStep(gate.stepId)).status, 'waiting');
   assert.equal(harness.enqueuedEffects.length, before);
 });
+
+test('startRun writes a held step brief and its waiting status in one update', async () => {
+  const harness = createHarness();
+  const run = await harness.createRun();
+  const steps = await harness.createSteps(run.runId, [
+    { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] },
+    { title: 'Approve the refund spec', workerType: 'approval', input: {}, dependsOn: [] },
+    { title: 'Draft the refund spec', workerType: 'draft-spec', input: 'spec', dependsOn: [1] },
+  ]);
+  /** @type {Array<{stepId: string, patch: Record<string, any>}>} */
+  const updates = [];
+  const store = {
+    ...harness.store,
+    async updateStep(stepId, patch, options) {
+      updates.push({ stepId, patch });
+      return harness.store.updateStep(stepId, patch, options);
+    },
+  };
+
+  await startRun(run.runId, { ...harness.dependencies, store });
+
+  // The fake applier's childIssueKey write is not on this wrapped store.
+  for (const held of [steps[1], steps[2]]) {
+    const writes = updates.filter((update) => update.stepId === held.stepId);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].patch.status, 'waiting');
+    assert.equal(typeof writes[0].patch.brief, 'object');
+    const row = await harness.store.getStep(held.stepId);
+    assert.equal(row.status, 'waiting');
+    assert.deepEqual(row.brief, writes[0].patch.brief);
+  }
+  // The ready sibling only gets its brief and is pushed.
+  const sibling = updates.filter((update) => update.stepId === steps[0].stepId);
+  assert.equal(sibling.length, 1);
+  assert.equal(sibling[0].patch.status, undefined);
+  assert.deepEqual(harness.stepEvents.map((event) => event.stepId), [steps[0].stepId]);
+});
+
+test('startRun still stores the brief when a held step left queued first', async () => {
+  const harness = createHarness();
+  const run = await harness.createRun();
+  const steps = await harness.createSteps(run.runId, [
+    { title: 'Approve the refund spec', workerType: 'approval', input: {}, dependsOn: [] },
+  ]);
+  const store = {
+    ...harness.store,
+    async updateStep(stepId, patch, options) {
+      if (patch.status === 'waiting' && patch.brief) {
+        // Another writer moves the row on between the list and this write.
+        await harness.store.updateStep(stepId, { status: 'running' });
+      }
+      return harness.store.updateStep(stepId, patch, options);
+    },
+  };
+
+  await startRun(run.runId, { ...harness.dependencies, store });
+
+  const row = await harness.store.getStep(steps[0].stepId);
+  assert.equal(row.status, 'running');
+  assert.equal(typeof row.brief, 'object');
+  assert.equal(harness.stepEvents.length, 0);
+});
