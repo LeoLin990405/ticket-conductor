@@ -21,8 +21,9 @@ Jira 即账本 · 确认后才创建 · Jira 副作用幂等 · Watchdog 自动�
 > [!NOTE]
 > **当前状态。** Codegeist 2026 参赛作品。两个 agent、七个 action、两个队列 consumer、Watchdog、
 > Flight Recorder 与模拟测试框架都在本仓库里。首批 live 端到端运行已于 2026-12-03 在一个 development
-> 站点上通过（见 [`docs/milestones.md`](docs/milestones.md)）。production 已部署，配置为
-> `CONDUCTOR_LLM=off`，评委可以通过分享链接安装。
+> 站点上通过（见 [`docs/milestones.md`](docs/milestones.md)）。production 2.7.0（2026-12-05 部署）
+> 以 `CONDUCTOR_LLM=off` 运行，也就是评委安装的那个构建。目前还没有任何安装，安装链接分享出来后会放在
+> Devpost 页面上。
 
 ## ✨ 特性
 
@@ -55,12 +56,30 @@ Epic 文本、Jira 搜索和固定的检查清单。
    里不会创建任何东西。
 5. 打开 Epic 上的 **Conductor run** 面板（标题下方的应用按钮）。如果计划要创建的工单很多，run 会停在
    一张名为 "Approve blast radius" 的审批子工单上。把这张工单移到 Done，run 才会继续。
-6. 大约一分钟内，每个 step 都会有一张带一条评论的子工单。Epic 上会出现一份 `[Conductor wave]` 报告
-   和一条 `[Conductor memory]` 评论。
+6. 大约一分钟内，每个 step 都会有一张带一条评论的子工单。面板会显示进度（"1 of 3 steps done · 1 running ·
+   1 waiting for earlier steps"）。计划里的 step 全部完成后，会追加一个汇总 step，这一行变成
+   "3 of 3 planned steps done · summary done"。随后面板显示 **Run finished** 横幅，列出创建的子工单。
+   Epic 上会出现一份 `[Conductor wave]` 报告和一条 `[Conductor memory]` 评论。
 7. 想看记忆如何影响之后的计划：让 Ticket Conductor 记住一条决定（"Remember this decision for
    project PAY: a refund is idempotent on the payment id"），确认 **Record decision** 卡片，再问
    这个项目对 refund 记住了什么。模型关闭时，run 结束后不会自己存决定：能延续到下一次的只有
    `record-decision` 存下的内容，以及这次 run 的可复用计划（playbook）。
+
+模型关闭时，各个 step 的评论写的是：
+
+- **Research** 列出相关工单。每条理由取自该工单的描述；没有描述时，写出标题里命中的搜索词，再加上
+  类型和状态，例如 "Mentions refund. Story, To Do."
+- **Draft spec** 从 Epic 描述里的规则（含 must 或 should 的句子，或 "Acceptance criteria" 下的列表）
+  中取最多三条作为验收标准。
+- **Check deps** 先列阻塞项，再列等待这个 Epic 的工作，最后列标为 not blocking 的相关链接。摘要以
+  "N blocking" 结尾。
+- **Risk review** 和 **Test plan** 先列 Epic 自己的规则，每条只列一次，剩下的位置用通用的交付检查补足。
+- 每条评论都写明来源。Research、draft spec、check deps 和 run 汇总以 "Source: built-in rules, no model
+  call." 结尾。Risk review 以 "Source: skill risk-review (checklist, no model call)." 结尾，test plan
+  是对应的 test-plan 版本。
+
+如果你要找的 run 不存在，或者某次调用被拒绝，回复会说明原因和下一步该做什么，例如这个 Epic 还没有保存
+过计划，需要先做计划。
 
 已知限制：undo 和 chaos 证明无法从安装后的 app 里触发（只能通过开发环境的 webtrigger）；
 app 只把数据存在 Forge 托管存储里（[`docs/PRIVACY.md`](docs/PRIVACY.md)）。
@@ -159,8 +178,9 @@ forge tunnel                                                                    
 ```
 
 > [!WARNING]
-> **Production 归项目所有者。** 所有者在 2026-12-03 批准了一次 production 部署，让评委能拿到安装
-> 链接。production 以 `CONDUCTOR_LLM=off` 和 `CONDUCTOR_APP_ENV=production` 运行，没有设置
+> **Production 归项目所有者。** 每次 production 部署都需要所有者同意；第一次是 2026-12-03，为了让评委
+> 能拿到安装链接，最近一次是 2026-12-05 的 2.7.0。production 以 `CONDUCTOR_LLM=off` 和
+> `CONDUCTOR_APP_ENV=production` 运行，没有设置
 > `DEV_WEBTRIGGER_SECRET`。agent 仍然只部署到 development，如
 > [`docs/AGENTS-PROTOCOL.md`](docs/AGENTS-PROTOCOL.md) 所述。
 
@@ -250,7 +270,7 @@ npm run lint                # forge lint；需要 FORGE_EMAIL 与 FORGE_API_TOKE
 - **CI。** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在 push 与 PR 时用 Node 22.23.4 跑三步：单元与模块测试、模拟场景、`forge lint`。
 - **lint 需要 token。** 未配置 `FORGE_API_TOKEN` 时 CI 的 lint 步骤打印说明并以 0 退出，所以绿色的 CI 并不总等于 manifest 被 lint 过。
 - **已记录的结果。** [`docs/milestones.md`](docs/milestones.md) 记录 2026-11-13 的 M3 出口检查：`npm test` 为 **384 pass、1 skipped、0 fail**。这是仓库自己的日志，不是 CI 徽章。
-- **默认不调用模型。** `CONDUCTOR_LLM=off` 时 worker 写确定性评论并在输出里记 `generator: "fallback"`；`npm test` 会 mock `chat` 与 `list`，从不调用 SDK。
+- **默认不调用模型。** `CONDUCTOR_LLM=off` 时，每条 step 评论都按内置规则生成。research、draft-spec、check-deps 和汇总评论以 "Source: built-in rules, no model call." 结尾（[`src/worker/adf.js`](src/worker/adf.js) 里的 `sourceLine`），两个检查清单则写明各自的 skill。存储的输出里记为 `generator: "fallback"`，这只是内部名称，不表示出错。`npm test` 会 mock `chat` 与 `list`，从不调用 SDK。
 
 ## 🧭 范围、限制与路线图
 
@@ -266,7 +286,7 @@ npm run lint                # forge lint；需要 FORGE_EMAIL 与 FORGE_API_TOKE
 | Agent | Forge 没有 agent-to-agent 调用，所以 worker 是队列 consumer，不会被包装成 agent |
 | `rovo:mcp` | Preview，每个 app 一个；外部客户端默认关闭，需站点管理员开启 |
 | 实测证据 | [`tests/scenarios/`](tests/scenarios) 里多个场景标注 "not yet run live"，仓库不会给出相反的说法 |
-| 分发 | production 已于 2026-12-03 部署；Jira 已开启向任何人分享（Sharing with anyone），链接在 Devpost 表单里。没有发布到 Marketplace |
+| 分发 | production 于 2026-12-03 首次部署，现为 2.7.0（2026-12-05）；Jira 已开启向任何人分享（Sharing with anyone）。还没有站点安装，安装链接也还没分享，之后会填进 Devpost 表单。没有发布到 Marketplace |
 
 路线图来自 [`docs/milestones.md`](docs/milestones.md) 与 [`docs/novelty.md`](docs/novelty.md)：
 
