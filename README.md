@@ -22,7 +22,8 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
 > **Current state.** Codegeist 2026 entry. The two agents, seven actions, two queue consumers, the
 > watchdog, the Flight Recorder, and the simulation harness are in this repository. The first live
 > end-to-end runs passed on a development site on 2026-12-03 (see [`docs/milestones.md`](docs/milestones.md)).
-> Production is deployed with `CONDUCTOR_LLM=off` so judges can install it from a sharing link.
+> Production 2.7.0 (deployed 2026-12-05) runs with `CONDUCTOR_LLM=off`, the build judges install.
+> It has no installation yet, and the installation link goes on the Devpost page when it is shared.
 
 ## ✨ Features
 
@@ -58,13 +59,33 @@ fixed checklists.
 5. Open the **Conductor run** panel on the Epic (the apps button under the title). If the plan
    creates many issues, the run waits on an approval child named "Approve blast radius". Move that
    issue to Done to let the run continue.
-6. Within about a minute each step has a child issue with one comment. The Epic gets a
+6. Within about a minute each step has a child issue with one comment. The panel counts them
+   ("1 of 3 steps done · 1 running · 1 waiting for earlier steps"). When the planned steps are
+   done, a summary step is added and the line reads "3 of 3 planned steps done · summary done".
+   The panel then shows a **Run finished** banner that names the child issues. The Epic gets a
    `[Conductor wave]` report and a `[Conductor memory]` comment.
 7. To see memory reach a later plan, ask Ticket Conductor to remember a decision ("Remember
    this decision for project PAY: a refund is idempotent on the payment id"). Confirm the
    **Record decision** card, then ask what the project remembers about refunds. With the model
    off, a finished run does not save decisions by itself: only `record-decision` and the run's
    reusable plan (playbook) carry over.
+
+What the step comments say with the model off:
+
+- **Research** lists related issues. Each reason is the issue's description, or, when it has
+  none, the search words in its title plus its type and status: "Mentions refund. Story, To Do."
+- **Draft spec** takes up to three acceptance criteria from the rules in the Epic description
+  (lines with must or should, or a list under "Acceptance criteria").
+- **Check deps** lists blockers first, then work waiting on the Epic, then related links marked
+  not blocking. Its summary ends with "N blocking".
+- **Risk review** and **Test plan** put the Epic's own rules first, list each rule once, and
+  fill the rest with general delivery checks.
+- Each comment says where it came from. Research, draft spec, check deps, and the run summary
+  end with "Source: built-in rules, no model call." Risk review ends with "Source: skill
+  risk-review (checklist, no model call).", and test plan with the same line for test-plan.
+
+If you ask for a run that is not there, or a call is refused, the reply says why and what to do
+next: for example, that no plan has been saved for this Epic yet, and to plan one first.
 
 Known limits: undo and the chaos proof cannot be started from an install (they run only from the
 development webtrigger), and the app stores data only
@@ -166,9 +187,10 @@ forge tunnel                                                                    
 ```
 
 > [!WARNING]
-> **Production is the owner's.** The owner allowed one production deploy on 2026-12-03 so judges
-> get an installation link. Production runs with `CONDUCTOR_LLM=off` and
-> `CONDUCTOR_APP_ENV=production`, and has no `DEV_WEBTRIGGER_SECRET`. Agents still deploy to
+> **Production is the owner's.** Each production deploy needs the owner's word; the first was on
+> 2026-12-03 so judges get an installation link, and the latest is 2.7.0 on 2026-12-05.
+> Production runs with `CONDUCTOR_LLM=off` and `CONDUCTOR_APP_ENV=production`, and has no
+> `DEV_WEBTRIGGER_SECRET`. Agents still deploy to
 > development only, as [`docs/AGENTS-PROTOCOL.md`](docs/AGENTS-PROTOCOL.md) says.
 
 > [!TIP]
@@ -259,7 +281,7 @@ npm run lint                # forge lint; needs FORGE_EMAIL and FORGE_API_TOKEN
 - **CI.** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on push and pull request with Node 22.23.4: unit and module tests, then the simulation scenarios, then `forge lint`.
 - **Lint needs a token.** The CI lint step exits 0 with a message when `FORGE_API_TOKEN` is not configured, so a green run does not always mean the manifest was linted.
 - **Recorded result.** [`docs/milestones.md`](docs/milestones.md) records the M3 exit `npm test` at **384 pass, 1 skipped, 0 fail** on 2026-11-13. That is the repository's own log, not a CI badge.
-- **Model off by default.** With `CONDUCTOR_LLM=off` the workers write deterministic comments and store `generator: "fallback"`; `npm test` mocks `chat` and `list` and never calls the SDK.
+- **Model off by default.** With `CONDUCTOR_LLM=off` every step comment is built from rules. The research, draft-spec, check-deps, and summary comments end with "Source: built-in rules, no model call." (`sourceLine` in [`src/worker/adf.js`](src/worker/adf.js)), and the two checklists name their skill instead. The stored output records this as `generator: "fallback"`, an internal name, not an error. `npm test` mocks `chat` and `list` and never calls the SDK.
 
 ## 🧭 Scope, limits & roadmap
 
@@ -276,7 +298,7 @@ tests actually enforce.
 | Agents | Forge has no agent-to-agent call, so workers are queue consumers and are not presented as agents |
 | `rovo:mcp` | Preview, one module per app; external clients are disabled until a site admin enables them |
 | Live evidence | Several scenarios in [`tests/scenarios/`](tests/scenarios) say "not yet run live"; the repo does not claim otherwise |
-| Distribution | Production deployed 2026-12-03; sharing with anyone is on (Jira), and the link is on the Devpost form. No Marketplace publish |
+| Distribution | Production first deployed 2026-12-03, now 2.7.0 (2026-12-05); sharing is on (Jira). No site has installed it yet, and the installation link is not shared yet; it goes on the Devpost form. No Marketplace publish |
 
 Roadmap, taken from [`docs/milestones.md`](docs/milestones.md) and [`docs/novelty.md`](docs/novelty.md):
 

@@ -14,7 +14,7 @@ The Router may call only plan-split, dispatch-run, get-run-status, recall-memory
 
 I am on the Epic Ship payment refunds, in Payments. The Run panel is empty. I open Rovo and use the starter Plan and run this Epic.
 
-I ask for three steps: research the refund issues, draft the refund API so a refund is idempotent on the payment id, and check the capture dependency. No lesson is accepted, so the stored steps are those three. The blast-radius card lists the child issues and the comments. The score stays under the threshold. I confirm the plan, then dispatch. The run moves from planning to running. One child appears per step.
+I ask for three steps: research the refund issues, draft the refund API so a refund is idempotent on the payment id, and check the capture dependency. No lesson is accepted, so the stored steps are those three. The blast-radius card lists the child issues and the comments. The score stays under the threshold. I confirm the plan, then dispatch. One child appears per step. Each comment ends: built-in rules, no model call.
 
 A research step fails. The Lessons tab shows the failure as proposed. I plan the same three steps again. The graph matches the first plan. I leave it proposed.
 
@@ -34,7 +34,7 @@ One chat. A card before the writes. A lesson that changes the next plan. A named
 
 ## How to record
 
-Record on the development site in the M5 window, after [demo/seed.md](../demo/seed.md). This page is the shot list for that later recording. It is not a claim that the cut has been filmed. This page does not change Forge variables. Leave CONDUCTOR_LLM off. The three-step plan, the six-step plan, the gate, the status reply, replay, fork, and undo are the deterministic path. Cut from a running panel to the finished panel. The step deadline is 12 minutes and the watchdog interval is five minutes. Do not film either wait. Do not film the poll climbing from 2 seconds to 30 seconds. `nextPollDelayMs` refreshes a `running` or `awaiting-review` panel on its own. Cut on the next status change. Hover a lozenge for the short why, and move on.
+Record on the development site in the M5 window, after [demo/seed.md](../demo/seed.md). This page is the shot list for that later recording. It is not a claim that the cut has been filmed. This page does not change Forge variables. Record with CONDUCTOR_LLM off, the same build judges install. Every comment on camera is written by the built-in rules and ends "Source: built-in rules, no model call." (the risk-review and test-plan checklists end "Source: skill risk-review (checklist, no model call)." and the same line for test-plan). No shot depends on a model call. Cut from a running panel to the finished panel. The step deadline is 12 minutes and the watchdog interval is five minutes. Do not film either wait. Do not film the poll climbing from 2 seconds to 30 seconds. `nextPollDelayMs` refreshes a `running` or `awaiting-review` panel on its own. Cut on the next status change. Hover a lozenge for the short why, and move on.
 
 Rovo's own confirm card is what a person accepts. `dispatchRun` does not read a confirm field. `plan-split` is CREATE and `dispatch-run` is UPDATE, so the product shows that card.
 
@@ -54,13 +54,13 @@ The Seconds column is the picture, including a short hold after the spoken line.
 |---:|---|---|---|
 | 12 | Empty panel | Issue panel `run-panel` (title Conductor run) on Epic Ship payment refunds, then Rovo on `conductor-router`. The starter "Plan and run this Epic" is visible. | `loadRunsForIssue` |
 | 22 | Blast card, under the threshold | Rovo reply, then the Run tab blast card. Three steps, no new child in the navigator. | Action `plan-split`, `planSplit`, `previewBlastRadius`, `panelModel` |
-| 16 | Dispatch | Rovo reply with the run moving to running. Run tab step table, one child per step. | Action `dispatch-run`, `dispatchRun`, `startRun` |
+| 16 | Dispatch | Rovo reply with the run moving to running. Run tab step table, one child per step, and the step count line. | Action `dispatch-run`, `dispatchRun`, `startRun`, `runProgressCopy` |
 | 22 | Lesson, before | Lessons tab, status proposed. Then a second three-step plan whose graph matches the first. Leave it proposed. | `recordFailureLesson`, then action `plan-split` through `applyMemoriesToPlan` |
 | 22 | Approval gate on the graph | Rovo plan reply and the Run tab graph. Six seed steps plus "Approve blast radius". The lesson is still proposed. | Action `plan-split`, `applyBlastGate`, `gateInsertion` |
 | 14 | Gate stays waiting | Run tab graph and step table after dispatch. Gate child exists. Dependents are waiting. Hover the gate lozenge. | Action `dispatch-run`, `startRun`, `isApprovalGate`, `stepWhy`, `layoutDependencyGraph`, `nextPollDelayMs` |
 | 18 | Budget and critical-path ETA | Rovo reply of get-run-status while the gate is waiting. | Action `get-run-status`, `getRunStatus`, `scheduleFor`, `criticalPathOf` |
 | 20 | Approve by transitioning the child | The gate's child issue. Transition it to Done. Then the Run tab: the gate is done and a dependent leaves waiting. | Trigger `child-issue-updated`, `childIssueUpdated`, `approveGate` |
-| 20 | Replay | Timeline tab flight recorder, then Replay and the replay result. | `buildTimeline`, `scrubTo`, action `replay-run`, `replayRun` |
+| 20 | Replay | "Run finished" banner, then the Timeline tab flight recorder, Replay run, and the replay result. | `runStageCopy`, `buildTimeline`, `scrubTo`, action `replay-run`, `replayRun` |
 | 16 | Fork | Timeline tab step number and Fork run. The panel loads the new run and shows the "This run is a fork" banner. | Action `fork-run`, `forkRun`, `selectForkSets` |
 | 20 | Compensating undo | Jira board and the Run tab Jira changes list, after the off-camera call. Children are Done and labelled. Comments are gone. | `planCompensations`, `enqueueCompensations` |
 | 10 | Accept the lesson | Lessons tab, Accept. | Resolver `lessonOp`, `acceptLesson` |
@@ -82,7 +82,7 @@ Ask for the first three titles in the plan steps of [demo/seed.json](../demo/see
 
 ### Dispatch
 
-Action key `dispatch-run`. `dispatchRun` calls `startRun` in `src/run/stateMachine.js`. The returned object carries the blast-radius card on this planning transition. The panel step table shows the step number, title, type, status, retries, and the child key. Retries are 0.
+Action key `dispatch-run`. `dispatchRun` calls `startRun` in `src/run/stateMachine.js`. The returned object carries the blast-radius card on this planning transition. The panel step table shows the step number, title, type, status, retries, and the child key. Retries are 0. Under the run lozenge, `runProgressCopy` prints a count such as "1 of 3 steps done · 2 running". When the three steps are done, the summary step is added and the line reads "3 of 3 planned steps done · summary done". `runStageCopy` then shows the "Run finished" banner, which names the three child issues.
 
 ### Lesson, before
 
@@ -94,7 +94,7 @@ The Accept button calls resolver `lessonOp` with op accept. That is `acceptLesso
 
 ### Lesson, after
 
-The next `plan-split` calls `applyMemoriesToPlan` before the steps are stored. The usual change is a leading check-deps whose dependsOn is empty. Later indexes shift up by one and depend on that new step. `publishPlanCard` and `recordPlanCitations` run because a lesson was applied. The Epic comment text starts with `[Conductor plan]`. The Memory tab, from `describeRunMemory` in `src/memory/index.js`, shows the lesson citation with its id under "Lessons that changed this plan". The Run tab plan repeats it under "Past lessons changed this plan".
+The next `plan-split` calls `applyMemoriesToPlan` before the steps are stored. The usual change is a leading check-deps whose dependsOn is empty. Later indexes shift up by one and depend on that new step. `publishPlanCard` and `recordPlanCitations` run because a lesson was applied. The Epic comment text starts with `[Conductor plan]`. The Memory tab, from `describeRunMemory` in `src/memory/index.js`, shows the lesson as "Past lesson (this project):" followed by its text, under "Lessons that changed this plan". The panel no longer shows the lesson id. The Run tab plan repeats it under "Past lessons changed this plan".
 
 Keep this plan at three original steps so the score stays under `BLAST_THRESHOLD`. A person-lesson ("needs a person", "needs approval", "human approval", "ask a person") is a different path: `lessonAsksForPerson` appends one approval step and does not prepend check-deps. This shot is the check-deps path.
 
@@ -128,7 +128,7 @@ There is no Approve button on the panel. The transition is the approval.
 
 ### Replay
 
-On the finished run, scrub the flight recorder. The events come from `listEventsByRun`. `loadRun` calls `buildTimeline` in `src/recorder/timeline.js`. The range calls `scrubTo`. Scrubbing writes nothing.
+On the finished run, under the "Run finished" banner, scrub the flight recorder. The events come from `listEventsByRun`. `loadRun` calls `buildTimeline` in `src/recorder/timeline.js`. The range calls `scrubTo`. Scrubbing writes nothing.
 
 On the Timeline tab, press Replay run. The same button is action key `replay-run` and resolver `replayRun` in `src/recorder/replay.js`. The result says whether any step would come out differently against today's Jira, how many Jira changes already happened and would be skipped, and that replay wrote nothing. `lessonsAt` is the lesson read at the run's createdAt and at now. A newer accepted lesson is named. The plan is not rewritten. The model is not called.
 
@@ -162,7 +162,7 @@ Film this after a run has reached `done` with a line `[Conductor playbook name]`
 
 ### Assignee hint
 
-Open the research child's comment after that step has finished, and the Run tab header on the same run. `routingHintFromIssues` counted people on the Jira search the research worker already ran. The sentence on both surfaces is `routingHintSentence`, also printed by `routingHintCopy`. An assignee reads as a likely owner. When nobody is assigned, the reporter reads as a likely prior contributor. A component name with no person leaves the comment and the panel as they were. Do not assign the child on camera. Do not open a Teamwork Graph screen. The seed issues do not name an assignee. On a site, the creator is often the reporter, so the sentence may name that person. If the search names nobody, skip the spoken hint and show the comment without that line.
+Open the research child's comment after that step has finished, and the Run tab header on the same run. Each related issue has a reason: its description, or the search words in its title plus type and status ("Mentions refund. Story, To Do."). The comment ends "Source: built-in rules, no model call." `routingHintFromIssues` counted people on the Jira search the research worker already ran. The sentence on both surfaces is `routingHintSentence`, also printed by `routingHintCopy`. An assignee reads as a likely owner. When nobody is assigned, the reporter reads as a likely prior contributor. A component name with no person leaves the comment and the panel as they were. Do not assign the child on camera. Do not open a Teamwork Graph screen. The seed issues do not name an assignee. On a site, the creator is often the reporter, so the sentence may name that person. If the search names nobody, skip the spoken hint and show the comment without that line.
 
 ### End card
 
