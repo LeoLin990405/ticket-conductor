@@ -254,7 +254,7 @@ test('blocked copy names a schema repair failure and a refused tool call', () =>
       error: { code: 'EFFECT_APPLY_FAILED', message: 'Jira POST /issue returned status 500' },
     }],
   });
-  assert.match(jira.body, /Jira write for this step failed/);
+  assert.match(jira.body, /Jira write for this step did not go through/);
 
   const unknown = blockedRunCopy({
     run: { status: 'blocked' },
@@ -422,7 +422,7 @@ test('step why reuses the banner sentences and stays short', () => {
     status: 'blocked',
     error: { code: 'EFFECT_APPLY_FAILED', message: 'Jira POST /issue returned status 500 and then a long worker log' },
   };
-  assert.equal(stepWhy(jira), 'A Jira write for this step failed.');
+  assert.equal(stepWhy(jira), 'A Jira write for this step did not go through.');
   assert.doesNotMatch(stepWhy(jira), /worker log|status 500/);
 
   const unknown = {

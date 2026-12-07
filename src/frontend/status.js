@@ -391,15 +391,35 @@ function blockedReason(step) {
     return 'It ran past its time limit on every try, so Ticket Conductor stopped retrying it.';
   }
   if (error.code === 'EFFECT_APPLY_FAILED') {
-    return 'A Jira write for this step failed.';
+    return 'A Jira write for this step did not go through.';
   }
   if (error.code === 'UNKNOWN_WORKER_TYPE') {
     return 'This step asks for a step type Ticket Conductor does not have.';
   }
   if (step.status === 'failed') {
-    return 'It failed and has no automatic retries left.';
+    return FAILED_NO_RETRIES;
   }
   return 'It stopped before it could finish.';
+}
+
+/** Default reason for a failed step. The banner folds it into its lead. */
+const FAILED_NO_RETRIES = 'It failed and has no automatic retries left.';
+
+/**
+ * Lead sentence of the blocked-run banner. A failed step reads "<name>
+ * failed." and a blocked one "<name> is blocked.", so the status is never
+ * an adjective after "is". When the reason is only the default failed
+ * sentence, it joins the lead so "failed" is said once.
+ *
+ * @param {object} step
+ * @returns {string}
+ */
+function stoppedSentence(step) {
+  const name = stepName(step);
+  const reason = blockedReason(step);
+  if (step.status !== 'failed') return `${name} is blocked. ${reason}`;
+  if (reason === FAILED_NO_RETRIES) return `${name} failed and has no automatic retries left.`;
+  return `${name} failed. ${reason}`;
 }
 
 /** Hover text stays short. The banner can be longer; the tooltip cannot. */
@@ -638,7 +658,7 @@ export function blockedRunCopy(detail) {
     : '';
   return {
     title,
-    body: `${stepName(step)} is ${step.status}. ${blockedReason(step)}${where} ${RETRY_EXPLAINER}${extra}`,
+    body: `${stoppedSentence(step)}${where} ${RETRY_EXPLAINER}${extra}`,
   };
 }
 

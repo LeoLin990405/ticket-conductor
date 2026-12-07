@@ -14,7 +14,7 @@ Project `PAY`. Epic `PAY-1`, goal **Ship payment refunds**.
 4. The run is `blocked`.
 5. Open the Epic panel, **Lessons** tab.
    - One lesson, status `proposed`, votes `0`, scope `project`.
-   - The summary says the last run blocked on missing access to billing-api while working on "Ship payment refunds".
+   - The summary reads "Last run blocked on missing access to billing-api. Step "Research billing access" (research) blocked. The goal was "Ship payment refunds"." (Changed, not yet seen live.)
    - `valid from` is set. `validTo` is open. The row is not deleted.
 
 Plan the same goal again before accepting. The plan still starts with research. `usedLessons` is empty. A proposed lesson is not a rule yet.
