@@ -206,12 +206,13 @@ All of these were created by runs or by hand for live tests. Each needs a perman
 | PAY-62 and PAY-63 | `5da72441` on PAY-1 | Four parallel in-freeze PRs, merged and checked live, 2026-12-05 |
 | PAY-64 to PAY-69 | `5c9ad233` on PAY-2 | Three parallel in-freeze PRs, merged and checked live, 2026-12-06 |
 | PAY-70 to PAY-77 | `fb2d88d3` on PAY-1 (PAY-77 is the wave-2 spawn) | Three parallel in-freeze PRs, merged and checked live, 2026-12-06 (evening) |
+| PAY-78 to PAY-85 | `8fc9d5d6` on PAY-1 (PAY-84 is the gate, PAY-85 the wave-2 spawn) | Gate line fix, merged and checked live, 2026-12-06 (night) |
 | MOBL-58 to MOBL-64 | `c7253dd0` on MOBL-52 | 2026-12-04 (non-demo Epics) |
 | MSD-19 to MSD-24 | `a3652508` on MSD-4 | 2026-12-04 (non-demo Epics) |
 | MSD-25 to MSD-30 | `e4a16fd2` on MSD-4 | 2026-12-04 (non-demo Epics) |
 | Project TMG with TMG-1 to TMG-3 | `6bcdf8c6` (crashed step, retried by the watchdog, finished) and `8ebf0c05` (failed) on TMG-1 | Owner items done on request, 2026-12-04 (night) |
 
-PAY-7 to PAY-77 is 71 issues, every key in that range. PAY-21 and PAY-46 change how runs on the seed behave (a spawned wave on PAY-1, a pause for review on PAY-2), and no shot in docs/VIDEO.md needs either. Section 4a still allows keeping them if the owner wants the spawn or ask shot.
+PAY-7 to PAY-85 is 79 issues, every key in that range. PAY-21 and PAY-46 change how runs on the seed behave (a spawned wave on PAY-1, a pause for review on PAY-2), and no shot in docs/VIDEO.md needs either. Section 4a still allows keeping them if the owner wants the spawn or ask shot.
 
 The TMG project was created for one test with the owner's approval. Deleting it deletes TMG-1 to TMG-3 with it; archiving the project (Premium and Enterprise) is the reversible choice.
 
