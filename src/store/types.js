@@ -348,6 +348,10 @@ export const MEMORY_SCOPES = Object.freeze(['project', 'epic']);
  *
  * @typedef {object} ListOptions
  * @property {number} [limit] Maximum number of records to return.
+ * @property {boolean} [fresh] listMemoriesByProject only: skip the
+ *   one-minute cache.
+ * @property {number} [since] listMemoriesByProject only: return the oldest
+ *   rows with createdAt >= since, oldest first, instead of the newest rows.
  */
 
 /**

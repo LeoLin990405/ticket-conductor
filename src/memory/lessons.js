@@ -40,6 +40,7 @@ import {
   RECALL_BUDGET_BYTES,
   accessCause,
   activeAt,
+  appliedNotesKey,
   buildAppliedText,
   buildLessonText,
   buildPlanCardComment,
@@ -1424,7 +1425,10 @@ export async function recordPlanCitations(input) {
   const ids = [];
   for (const item of items) {
     const memory = await store.addMemory({
-      projectKey: run.projectKey,
+      // Not run.projectKey: a note in the project partition takes one of
+      // the 50 newest-row slots every recall reads, and recall hides it.
+      // See appliedNotesKey.
+      projectKey: appliedNotesKey(run.projectKey),
       scope: 'project',
       memType: 'fact',
       text: buildAppliedText({
@@ -1493,11 +1497,54 @@ export async function describeRunMemory(store, run, now = Date.now()) {
     .filter((memory) => parseLesson(memory) && !memory.supersededBy)
     .map((memory) => toLessonView(memory, byId, now))
     .sort((left, right) => right.validFrom - left.validFrom);
-  const appliedMemories = memories
-    .filter((memory) => memory.runId === run.runId && isAppliedNote(memory))
+  const notes = await runAppliedNotes(store, run, memories);
+  const appliedMemories = notes
     .map((memory) => parseApplied(memory))
     .filter(Boolean);
   return finishRunMemory(run, memories, lessons, appliedMemories);
+}
+
+/**
+ * Most notes one plan writes: one per applied lesson or memory, and those
+ * share the 1536-byte recall budget, so a plan writes a handful. The rest
+ * is room for notes another plan on the same project wrote in the same
+ * moment.
+ *
+ * @constant {number}
+ */
+const APPLIED_NOTES_READ = 20;
+
+/**
+ * This run's applied notes, newest first, the order the project list used
+ * to give them in.
+ *
+ * Notes written since the notes partition exists are read forward from the
+ * run's createdAt: plan-split writes them right after it creates the run,
+ * so they are the first rows from that time on. That read is one small
+ * query (1 KiB when the run used no memory). Older notes are still in the
+ * project partition, which the caller has already read.
+ *
+ * @param {import('../store/types.js').Store} store
+ * @param {object} run
+ * @param {object[]} memories The project and global rows already read.
+ * @returns {Promise<object[]>}
+ */
+async function runAppliedNotes(store, run, memories) {
+  const legacy = memories.filter((memory) => memory.runId === run.runId && isAppliedNote(memory));
+  const since = typeof run.createdAt === 'number' && Number.isFinite(run.createdAt) ? run.createdAt : 0;
+  const stored = await store.listMemoriesByProject(appliedNotesKey(run.projectKey), {
+    since,
+    limit: APPLIED_NOTES_READ,
+  });
+  const seen = new Set(legacy.map((memory) => memory.memId));
+  const notes = legacy.concat(stored.filter((memory) => (
+    memory.runId === run.runId && isAppliedNote(memory) && !seen.has(memory.memId)
+  )));
+  // Same order as a DESC by-project read: newest first, then memId.
+  return notes.sort((left, right) => (
+    (right.createdAt ?? 0) - (left.createdAt ?? 0)
+    || String(left.memId).localeCompare(String(right.memId))
+  ));
 }
 
 /**
