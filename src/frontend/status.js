@@ -1168,57 +1168,79 @@ function listPhrase(items) {
  * Running, paused, and stopped runs have their own banners
  * (`blockedRunCopy`, `awaitingReviewCopy`), so this returns null for them.
  *
- * Planning: `plan-split` saved the plan and nothing is in Jira yet. The
- * panel does not poll a planning run (`poll.js`), so the copy says to press
- * Refresh after the Dispatch run card.
+ * Planning: `plan-split` saved the plan and no child issue exists yet.
+ * When a past lesson changed the plan, `plan-split` has already posted one
+ * comment on the Epic, and the card below counts it ("has made 1
+ * comment"); the banner says so too instead of "Nothing has been created"
+ * (dress rehearsal 2026-12-07, shot 13). The panel does not poll a
+ * planning run (`poll.js`), so the copy says to press Refresh after the
+ * Dispatch run card.
  *
- * Done: which child issues the steps made (from `step.childIssueKey`), and
+ * Done: which child issues this run made (from `step.childIssueKey`), and
  * how many comments the run left on the Epic (applied comment effects whose
  * issue is the Epic). Each step's result is a comment on its own child
- * issue. All of it comes from rows this load already returned.
+ * issue. A fork's copied steps keep the earlier run's child issues; they
+ * are named apart (`copied`, from `planRowContext`) so the banner does not
+ * count them as made. All of it comes from rows this load already returned.
  *
- * @param {{run?: {status?: string, epicKey?: string}, steps?: Array<object>, effects?: Array<object>}|null|undefined} detail
+ * @param {{run?: {status?: string, epicKey?: string}, steps?: Array<object>, effects?: Array<object>, copied?: Set<number>}|null|undefined} detail
  * @returns {{appearance: 'information'|'success', title: string, body: string}|null}
  */
 export function runStageCopy(detail) {
   const run = detail?.run;
   const steps = Array.isArray(detail?.steps) ? detail.steps : [];
   const effects = Array.isArray(detail?.effects) ? detail.effects : [];
+  const epicKey = typeof run?.epicKey === 'string' ? run.epicKey : '';
+  const appliedEpicComments = epicKey
+    ? effects.filter((effect) => effect?.kind === 'comment'
+      && effect?.status === 'applied'
+      && effectIssueKey(effect) === epicKey).length
+    : 0;
   if (run?.status === 'planning') {
     const count = steps.length;
     const planned = count > 0 ? `${count} ${plural(count, 'step')}` : 'The plan';
+    const applied = effects.filter((effect) => effect?.status === 'applied').length;
+    let written = 'Nothing has been created in Jira yet.';
+    if (applied > 0 && applied === appliedEpicComments) {
+      written = `No child issues have been created yet. The only change in Jira so far is ${applied === 1 ? 'one comment' : `${applied} comments`} on this Epic about the plan.`;
+    } else if (applied > 0) {
+      written = `No child issues have been created yet. ${applied} ${plural(applied, 'change')} ${applied === 1 ? 'was' : 'were'} already written to Jira.`;
+    }
     return {
       appearance: 'information',
       title: 'Plan saved, not started',
-      body: `${planned} saved. Nothing has been created in Jira yet. Check the preview below, then confirm the Dispatch run card in Rovo (or ask Ticket Conductor to start the run). This panel does not refresh by itself until the run starts, so press Refresh after you confirm.`,
+      body: `${planned} saved. ${written} Check the preview below, then confirm the Dispatch run card in Rovo (or ask Ticket Conductor to start the run). This panel does not refresh by itself until the run starts, so press Refresh after you confirm.`,
     };
   }
   if (run?.status === 'done') {
+    const copiedIdx = detail?.copied instanceof Set ? detail.copied : new Set();
     const keys = [];
+    const copiedKeys = [];
     for (const step of steps) {
       const key = typeof step?.childIssueKey === 'string' ? step.childIssueKey.trim() : '';
-      if (key && !keys.includes(key)) keys.push(key);
+      if (!key) continue;
+      const into = copiedIdx.has(step?.idx) ? copiedKeys : keys;
+      if (!keys.includes(key) && !copiedKeys.includes(key)) into.push(key);
     }
     // An approval issue gets no result comment: a person moved it to Done.
-    const each = steps.some((step) => step?.workerType === 'approval')
-      ? 'Each step except the approval'
-      : 'Each step';
+    const ran = steps.filter((step) => !copiedIdx.has(step?.idx));
+    const fork = copiedKeys.length > 0;
+    let each = 'Each step';
+    if (fork) each = 'Each step that ran';
+    if (ran.some((step) => step?.workerType === 'approval')) each = `${each} except the approval`;
     const made = keys.length === 0
-      ? 'No child issues were made.'
-      : `${keys.length} child ${plural(keys.length, 'issue')} ${keys.length === 1 ? 'was' : 'were'} made: ${listPhrase(keys)}. ${each} wrote its result as a comment on its own child issue. Open them from the Steps table.`;
-    const epicKey = typeof run.epicKey === 'string' ? run.epicKey : '';
-    const epicComments = epicKey
-      ? effects.filter((effect) => effect?.kind === 'comment'
-        && effect?.status === 'applied'
-        && effectIssueKey(effect) === epicKey).length
-      : 0;
-    const epicLine = epicComments > 0
-      ? ` Ticket Conductor also added ${epicComments} ${plural(epicComments, 'comment')} to this Epic with the run report.`
+      ? `No ${fork ? 'new ' : ''}child issues were made.`
+      : `${keys.length} ${fork ? 'new ' : ''}child ${plural(keys.length, 'issue')} ${keys.length === 1 ? 'was' : 'were'} made: ${listPhrase(keys)}. ${each} wrote its result as a comment on its own child issue. Open them from the Steps table.`;
+    const copiedLine = fork
+      ? ` The copied steps kept the earlier run's child ${plural(copiedKeys.length, 'issue')}: ${listPhrase(copiedKeys)}.`
+      : '';
+    const epicLine = appliedEpicComments > 0
+      ? ` Ticket Conductor also added ${appliedEpicComments} ${plural(appliedEpicComments, 'comment')} to this Epic with the run report.`
       : '';
     return {
       appearance: 'success',
       title: 'Run finished',
-      body: `${made}${epicLine}`,
+      body: `${made}${copiedLine}${epicLine}`,
     };
   }
   return null;

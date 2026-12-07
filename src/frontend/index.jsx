@@ -50,7 +50,15 @@ import { invoke, router, view } from '@forge/bridge';
 
 import { scrubTo } from '../recorder/timeline.js';
 import { graphRowCopy, hasSeveralWaves, layoutDependencyGraph, planRowContext } from './graph.js';
-import { initialPollState, nextPollDelayMs, pollSnapshot, reducePollState } from './poll.js';
+import {
+  RUN_CHOICES_MAX,
+  initialPollState,
+  nextPollDelayMs,
+  pinnedRunAfterPick,
+  pollSnapshot,
+  reducePollState,
+  runToShow,
+} from './poll.js';
 import {
   awaitingReviewCopy,
   blockedRunCopy,
@@ -355,10 +363,13 @@ function LessonsView({ lessons, projectKey, epicKey, onOp, busy }) {
         const key = lesson.lessonId;
         return (
           <Stack key={key} space="space.050">
-            <Inline space="space.100" alignBlock="center">
+            {/* The lozenge has its own line. Next to a long lesson text in
+                one Inline it shrank to "P..", "A.." and "R.." (dress
+                rehearsal 2026-12-07, shots 4 and 12). */}
+            <Inline>
               <Lozenge appearance={lessonAppearance(lesson.status)}>{lessonStatusLabel(lesson.status)}</Lozenge>
-              <Text>{lesson.summary}</Text>
             </Inline>
+            <Text>{lesson.summary}</Text>
             <Text>{lessonMetaLine(lesson)}</Text>
             <ButtonGroup>
               <Button
@@ -625,13 +636,6 @@ function JiraChanges({ effects, steps }) {
   );
 }
 
-/**
- * How many runs the "Runs on this Epic" list shows. `getRunsForIssue`
- * already returns up to 20, newest first. Picking one costs the same two
- * invokes as Refresh; listing them costs nothing extra.
- */
-const RUN_CHOICES_MAX = 6;
-
 function App() {
   const [issueKey, setIssueKey] = useState('');
   const [runs, setRuns] = useState([]);
@@ -656,6 +660,10 @@ function App() {
   // The run the panel is showing. Polls pass it so a list-order change
   // does not switch Epics out from under the person.
   const preferRunId = useRef('');
+  // The run the person picked under "Runs on this Epic", or '' to follow
+  // the newest run. Refresh passes this, not the run on screen, so a run
+  // saved in Rovo after the panel loaded shows on the next Refresh.
+  const pinnedRunId = useRef('');
   // Only the latest load may update the panel. A slow poll must not
   // overwrite Refresh, and it must not count as another error.
   const loadSeq = useRef(0);
@@ -688,9 +696,7 @@ function App() {
         }));
         return null;
       }
-      const wanted = preferred
-        ? nextRuns.find((item) => item.runId === preferred) || nextRuns[0]
-        : nextRuns[0];
+      const wanted = runToShow(nextRuns, preferred);
       const full = await invoke('getRun', { runId: wanted.runId });
       if (seq !== loadSeq.current) {
         return full;
@@ -801,8 +807,18 @@ function App() {
     setError('');
     setNotice('');
     setLoading(true);
+    const before = detail?.run?.runId || '';
     try {
-      await load(issueKey, detail?.run?.runId);
+      const pinned = pinnedRunId.current;
+      const full = await load(issueKey, pinned);
+      const shown = full?.run?.runId || '';
+      // A pinned run that is no longer listed fell back to the newest.
+      if (pinned && shown && shown !== pinned) pinnedRunId.current = '';
+      // A replay result or a trace belongs to the run it was made for.
+      if (shown && shown !== before) {
+        setReplay(null);
+        setTrace('');
+      }
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : String(loadError));
     } finally {
@@ -818,7 +834,7 @@ function App() {
       if (result && result.ok === false) {
         setError(result.error || 'The lesson could not be updated.');
       }
-      await load(issueKey);
+      await load(issueKey, pinnedRunId.current);
       return result;
     } catch (opError) {
       setError(opError instanceof Error ? opError.message : String(opError));
@@ -884,6 +900,7 @@ function App() {
     setReplay(null);
     setTrace('');
     setLoading(true);
+    pinnedRunId.current = pinnedRunAfterPick(runId, runs);
     try {
       await load(issueKey, runId);
     } catch (loadError) {
@@ -920,6 +937,8 @@ function App() {
       } else if (result?.runId) {
         setReplay(null);
         setTrace('');
+        // The fork is the newest run now, so Refresh follows the newest.
+        pinnedRunId.current = '';
         await load(issueKey, result.runId);
       }
     } catch (forkError) {
@@ -974,7 +993,14 @@ function App() {
   const reviewCopy = awaitingReviewCopy({ run, steps: panelSteps });
   const budgetCopy = run ? budgetBadgeCopy({ run, schedule: detail?.schedule }) : null;
   const routingCopy = routingHintCopy(panelSteps);
-  const stageCopy = runStageCopy({ run, steps: panelSteps, effects: detail?.effects });
+  // Same copied set as the plan rows ("copied from the earlier run"), so
+  // a fork's banner counts only the child issues this run made.
+  const stageCopy = runStageCopy({
+    run,
+    steps: panelSteps,
+    effects: detail?.effects,
+    copied: planRowContext(panelSteps, run, detail?.events).copied,
+  });
   const forkCopy = forkedRunCopy(run);
   const projectKey = run?.projectKey || runs[0].projectKey || '';
   const epicKey = run?.epicKey || issueKey;

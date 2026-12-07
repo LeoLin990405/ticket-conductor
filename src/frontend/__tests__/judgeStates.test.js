@@ -365,3 +365,71 @@ test('the progress line counts planned steps and names the summary apart', () =>
     '0 of 1 planned step done · 1 running · summary waits for the steps',
   );
 });
+
+test('a finished fork counts only the child issues it made and names the copied ones apart', async () => {
+  const { planRowContext } = await import('../graph.js');
+  // Shot 10 on 2026-12-07: fork 8e4342da of R1 from step 0. Steps 0 and 2
+  // were copied with PAY-113 and PAY-115; only step 1 ran, making PAY-125.
+  const run = { status: 'done', epicKey: 'PAY-1', forkedFromRunId: 'r1', forkedFromStepIdx: 0 };
+  const steps = [
+    { idx: 0, status: 'done', workerType: 'research', childIssueKey: 'PAY-113', dependsOn: [] },
+    { idx: 1, status: 'done', workerType: 'draft-spec', childIssueKey: 'PAY-125', dependsOn: [0] },
+    { idx: 2, status: 'done', workerType: 'check-deps', childIssueKey: 'PAY-115', dependsOn: [] },
+    { idx: 3, status: 'done', workerType: 'summarize', dependsOn: [0, 1, 2] },
+  ];
+  const events = [{ kind: 'run.forked', detail: { forkedFromRunId: 'r1', rerun: [1, 3] } }];
+  const effects = [
+    { kind: 'createIssue', status: 'applied', result: { issueKey: 'PAY-125' } },
+    { kind: 'comment', status: 'applied', payload: { issueKey: 'PAY-125' } },
+    { kind: 'comment', status: 'applied', payload: { issueKey: 'PAY-1' } },
+    { kind: 'comment', status: 'applied', payload: { issueKey: 'PAY-1' } },
+  ];
+  const { copied } = planRowContext(steps, run, events);
+  assert.deepEqual([...copied].sort(), [0, 2]);
+  const stage = runStageCopy({ run, steps, effects, copied });
+  assert.equal(
+    stage.body,
+    '1 new child issue was made: PAY-125. Each step that ran wrote its result as a comment on its own child issue. Open them from the Steps table. The copied steps kept the earlier run\'s child issues: PAY-113 and PAY-115. Ticket Conductor also added 2 comments to this Epic with the run report.',
+  );
+  // Without the copied set (no `run.forked` event loaded) it falls back to
+  // the old count, the same as the plan rows falling back to "finished".
+  assert.match(runStageCopy({ run, steps, effects }).body, /^3 child issues were made: PAY-113, PAY-125, and PAY-115\./);
+  // A run that is not a fork reads as before.
+  assert.match(runStageCopy({ run: { status: 'done', epicKey: 'PAY-1' }, steps, effects, copied: new Set() }).body, /^3 child issues were made:/);
+});
+
+test('a saved plan whose lesson comment is on the Epic does not say nothing was created', () => {
+  // Shot 13 on 2026-12-07 (run b275baf4): the card said "This run has made
+  // 1 comment so far" and the header "Jira changes: 1 written", while the
+  // banner said "Nothing has been created in Jira yet". The comment is the
+  // `[Conductor plan]` one plan split posts when a past lesson changed the
+  // plan, so the card was right and the banner was wrong.
+  const run = { status: 'planning', epicKey: 'PAY-1' };
+  const steps = [{}, {}, {}];
+  const posted = runStageCopy({
+    run,
+    steps,
+    effects: [{ kind: 'comment', status: 'applied', payload: { issueKey: 'PAY-1' } }],
+  });
+  assert.equal(posted.title, 'Plan saved, not started');
+  assert.equal(
+    posted.body,
+    '3 steps saved. No child issues have been created yet. The only change in Jira so far is one comment on this Epic about the plan. Check the preview below, then confirm the Dispatch run card in Rovo (or ask Ticket Conductor to start the run). This panel does not refresh by itself until the run starts, so press Refresh after you confirm.',
+  );
+  assert.doesNotMatch(posted.body, /Nothing has been created/);
+  // A queued comment that has not landed is not counted.
+  const queued = runStageCopy({
+    run,
+    steps,
+    effects: [{ kind: 'comment', status: 'pending', payload: { issueKey: 'PAY-1' } }],
+  });
+  assert.match(queued.body, /^3 steps saved\. Nothing has been created in Jira yet\./);
+});
+
+test('the lesson lozenge sits on its own line, not squeezed beside the lesson text', () => {
+  const source = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8');
+  // On 2026-12-07 "Proposed", "Accepted" and "Rejected" rendered as "P..",
+  // "A.." and "R.." in one Inline with the long lesson text.
+  assert.doesNotMatch(source, /<Lozenge appearance=\{lessonAppearance\(lesson\.status\)\}>[^\n]*<\/Lozenge>\s*<Text>\{lesson\.summary\}<\/Text>\s*<\/Inline>/);
+  assert.match(source, /<Inline>\s*<Lozenge appearance=\{lessonAppearance\(lesson\.status\)\}>\{lessonStatusLabel\(lesson\.status\)\}<\/Lozenge>\s*<\/Inline>\s*<Text>\{lesson\.summary\}<\/Text>/);
+});

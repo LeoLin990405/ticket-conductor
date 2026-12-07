@@ -696,3 +696,40 @@ test('the preview is wired into plan, dispatch, and the panel, and the UI bundle
     assert.equal(text.includes('src/blast'), false, file);
   }
 });
+
+test('the gate note of a stored plan comes from its approval step', () => {
+  // Two research steps behind a gate (idx 2), as `gateInsertion` stores it.
+  const stored = [
+    { stepId: 's0', idx: 0, title: 'Find refund work', workerType: 'research', status: 'queued', dependsOn: [2] },
+    { stepId: 's1', idx: 1, title: 'Check capture', workerType: 'check-deps', status: 'queued', dependsOn: [] },
+    { stepId: 's2', idx: 2, title: 'Approve blast radius', workerType: 'approval', status: 'queued', dependsOn: [] },
+    { stepId: 's3', idx: 3, title: 'Draft the API', workerType: 'draft-spec', status: 'queued', dependsOn: [0, 2] },
+  ];
+  const card = previewBlastRadius({ run: RUN, steps: stored });
+  // The bug: the card sees the gate and does not ask for one, so the old
+  // note (only under `gate.insert`) was empty on every stored plan.
+  assert.equal(card.gate.insert, false);
+  const model = panelModel(card, { runStatus: 'planning', effects: [], steps: stored });
+  assert.equal(model.appearance, 'warning');
+  // Up to three waiting steps are named with their titles.
+  assert.equal(
+    model.gateNote,
+    'Step 2 ("Approve blast radius") is the approval gate. Steps 0 ("Find refund work") and 3 ("Draft the API") wait for a person to approve it first. To approve, move its child issue to Done; that issue is created when the run starts.',
+  );
+  const one = stored.map((step) => (step.idx === 3 ? { ...step, dependsOn: [0] } : step));
+  assert.match(
+    panelModel(card, { steps: one }).gateNote,
+    / Step 0 \("Find refund work"\) waits for a person to approve it first\. /,
+  );
+  // Without steps (older callers) the card keeps its own wording.
+  assert.equal(panelModel(card).gateNote, '');
+  assert.equal(panelModel(card).appearance, 'information');
+  // A plan with no approval step and over the threshold keeps the insert note.
+  const gated = panelModel(
+    { counts: {}, writes: [], gate: { insert: true, fits: true, waitFor: [2] } },
+    { steps: steps(3) },
+  );
+  assert.match(gated.gateNote, /step 2 waits for a person to approve first/);
+  // No gate, no note.
+  assert.equal(panelModel(previewBlastRadius({ run: RUN, steps: steps(3) }), { steps: steps(3) }).gateNote, '');
+});

@@ -207,3 +207,39 @@ test('the poll fingerprint ignores order and follows visible why text', () => {
   assert.equal(pollSnapshot(null).status, null);
   assert.equal(pollSnapshot({ run: null, steps: [] }).fingerprint, '');
 });
+
+test('Refresh shows the newest run unless the person picked an older one', async () => {
+  const { RUN_CHOICES_MAX, pinnedRunAfterPick, runToShow } = await import('../poll.js');
+  assert.equal(RUN_CHOICES_MAX, 20);
+  const before = [{ runId: 'r1' }, { runId: 'r0' }];
+  // Shot 2 on 2026-12-07: the panel loaded r1, then Rovo saved r2. Refresh
+  // used to pass the run on screen (r1) and kept it.
+  const after = [{ runId: 'r2' }, { runId: 'r1' }, { runId: 'r0' }];
+  // First load: nothing picked, the newest run.
+  assert.equal(runToShow(before, '').runId, 'r1');
+  // Refresh with nothing picked follows the newest run.
+  assert.equal(runToShow(after, '').runId, 'r2');
+  // An older run picked under "Runs on this Epic" stays on Refresh.
+  const pinned = pinnedRunAfterPick('r0', before);
+  assert.equal(pinned, 'r0');
+  assert.equal(runToShow(after, pinned).runId, 'r0');
+  // Picking the newest run means "follow the newest".
+  assert.equal(pinnedRunAfterPick('r1', before), '');
+  assert.equal(runToShow(after, pinnedRunAfterPick('r1', before)).runId, 'r2');
+  // A pinned run that is no longer listed falls back to the newest.
+  assert.equal(runToShow(after, 'gone').runId, 'r2');
+  assert.equal(runToShow([], 'r0'), undefined);
+  assert.equal(pinnedRunAfterPick('', after), '');
+});
+
+test('the panel wires Refresh to the picked run, not the run on screen', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8');
+  const refresh = source.slice(source.indexOf('async function refresh()'), source.indexOf('async function operateLesson('));
+  assert.match(refresh, /load\(issueKey, pinned\)/);
+  assert.doesNotMatch(refresh, /load\(issueKey, detail\?\.run\?\.runId\)/);
+  const showRun = source.slice(source.indexOf('async function showRun('), source.indexOf('async function onFork('));
+  assert.match(showRun, /pinnedRunId\.current = pinnedRunAfterPick\(runId, runs\)/);
+  assert.match(source, /runs\.slice\(0, RUN_CHOICES_MAX\)/);
+  assert.doesNotMatch(source, /const RUN_CHOICES_MAX = 6/);
+});
