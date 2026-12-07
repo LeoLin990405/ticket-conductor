@@ -637,7 +637,14 @@ export async function gatherResearch(step, ctx) {
   const jql = resolveResearchJql(step, ctx);
   const cql = resolveResearchCql(step, ctx);
   const limit = clampLimit(input.limit);
-  const issues = await loadIssues(ctx, jql, limit);
+  // The Epic is the run's own subject, not work related to it. The default
+  // JQL already says `key != EPIC`, but a plan's own JQL often does not:
+  // "labels = refunds" matched PAY-1 itself, and the research comment
+  // listed "PAY-1 Ship payment refunds" as a related issue (live, PAY-1,
+  // development 5.45.0). Dropping it here keeps it out of the summary, the
+  // findings and the model prompt alike.
+  const epicKey = typeof ctx?.run?.epicKey === 'string' ? ctx.run.epicKey : '';
+  const issues = (await loadIssues(ctx, jql, limit)).filter((issue) => !epicKey || issue.key !== epicKey);
   const { pages, confluence } = await loadPages(ctx, cql, limit);
   return { jql, cql, limit, issues, pages, confluence };
 }

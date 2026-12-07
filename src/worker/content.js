@@ -48,7 +48,7 @@ import {
 } from './routingHint.js';
 import { MEMORY_TYPES } from '../store/index.js';
 import { countOf, stepGist } from '../run/digest.js';
-import { stripInstruction } from '../skills/procedures.js';
+import { sameRule, stripInstruction } from '../skills/procedures.js';
 
 /**
  * @param {unknown} value
@@ -524,6 +524,49 @@ function unionCriteria(planCriteria, modelCriteria) {
 }
 
 /**
+ * Acceptance criteria for one draft-spec step, without a model.
+ *
+ * The step's own rule sentences come first: "A partial refund cannot
+ * exceed the captured amount" for the refund API, "One ledger line per
+ * successful refund" for the ledger rule. Then the Epic's rules, the one
+ * closest to this step first. A line that says what a chosen line already
+ * says (`sameRule`) is skipped.
+ *
+ * Before, both PAY-1 specs listed the Epic's rules in the Epic's order,
+ * so both opened with "Refunds are idempotent on the payment id…" and the
+ * run summary showed the same "First:" line twice (live, development
+ * 5.45.0). Each spec now opens with its own step.
+ *
+ * @param {string} ownText The step's input text, or '' when the plan gave none.
+ * @param {string[]} epicRules Rule sentences of the Epic, in the Epic's order.
+ * @param {string} stepText Step title and description, to rank the Epic rules.
+ * @param {number} max
+ * @returns {string[]}
+ */
+export function stepCriteria(ownText, epicRules, stepText, max = 3) {
+  // `rulesOnly`: a step input with no rule in it ("POST /refunds.") adds
+  // nothing here. Its words still rank the Epic rules below.
+  const own = ownText ? goalRequirements(ownText, max, { rulesOnly: true }) : [];
+  // relevantRequirements sorts by score before it cuts to k and then puts
+  // the cut back in goal order, so growing k walks the list best first.
+  /** @type {string[]} */
+  const ranked = [];
+  for (let k = 1; k <= epicRules.length; k += 1) {
+    for (const sentence of relevantRequirements(epicRules, stepText, k)) {
+      if (!ranked.includes(sentence)) ranked.push(sentence);
+    }
+  }
+  /** @type {string[]} */
+  const chosen = [];
+  for (const sentence of [...own, ...ranked]) {
+    if (chosen.length >= max) break;
+    if (chosen.some((other) => other === sentence || sameRule(other, sentence))) continue;
+    chosen.push(sentence);
+  }
+  return chosen;
+}
+
+/**
  * @param {import('../store/types.js').Step} step
  * @param {any} ctx
  * @returns {Promise<{output: object, effects: Array<object>}>}
@@ -538,11 +581,14 @@ export async function composeDraft(step, ctx) {
   // Epic: Ship …" and could list that line as a criterion. The checklist
   // procedure strips it the same way.
   const goal = stripInstruction(ctx.run?.goal ?? '');
-  const description = typeof input.description === 'string' && input.description.length > 0
+  // What the plan wrote for this step, and nothing else. The fallback
+  // sentence below quotes the goal, so it is not the step's own text.
+  const ownText = typeof input.description === 'string' && input.description.length > 0
     ? input.description
     : typeof step.input === 'string' && step.input.trim().length > 0
       ? step.input.trim()
-      : `Implement "${step.title}" for the goal: ${stripPlaybookName(goal).goal}`;
+      : '';
+  const description = ownText || `Implement "${step.title}" for the goal: ${stripPlaybookName(goal).goal}`;
   const planCriteria = criteriaOf(
     input.acceptanceCriteria ?? input.acceptance ?? input.criteria,
   );
@@ -557,7 +603,8 @@ export async function composeDraft(step, ctx) {
     // cost KVS bytes on every later read of the run.
     // The Epic description joins the goal when the worker could read it:
     // the agent often passes only a paraphrase as the goal.
-    : relevantRequirements(
+    : stepCriteria(
+      ownText,
       goalRequirements(requirementText(goal, epic?.description)),
       `${step.title} ${description}`,
       3,
@@ -710,6 +757,123 @@ function linkRisk(link, role, issueKey) {
   return `Related${phrase}, not blocking.`;
 }
 
+/** An issue key written in plan text: "PAY-21". */
+const ISSUE_KEY_IN_TEXT = /\b[A-Z][A-Z0-9_]+-\d+\b/g;
+
+/**
+ * Words of a check-deps step that say nothing about its subject. "Check the
+ * payment capture dependency" is about "capture", not about "check" or
+ * "dependency".
+ *
+ * @constant {ReadonlySet<string>}
+ */
+const DEPS_FILLER = new Set([
+  'check', 'checks', 'verify', 'confirm', 'find', 'list', 'review', 'name', 'look',
+  'dependency', 'dependencies', 'depend', 'depends', 'blocker', 'blockers', 'blocking',
+  'block', 'blocks', 'blocked', 'issue', 'issues', 'link', 'links', 'linked', 'ticket',
+  'bug', 'bugs', 'step', 'this', 'that', 'with', 'from', 'into', 'must', 'should',
+  'require', 'requires', 'required', 'unknown', 'whether', 'still', 'open', 'done',
+  'epic', 'there', 'what', 'which', 'have', 'been', 'when', 'then', 'they', 'them',
+  // Words about the work itself, not its subject: "Check implementation
+  // dependencies" names no subject, and "None of them mentions
+  // implementation" would be noise.
+  'implementation', 'implement', 'implemented', 'work', 'task', 'tasks', 'plan',
+  'spec', 'specs', 'release', 'delivery', 'change', 'changes', 'item', 'items',
+  'related', 'other', 'upstream', 'downstream', 'external', 'internal', 'team',
+]);
+
+/**
+ * "captured" and "capture" are one word here, and so are "refunds" and
+ * "refund". Only for comparing; the text shows the word as written.
+ *
+ * @param {string} word
+ * @returns {string}
+ */
+function depsStem(word) {
+  return word.replace(/(ing|ed|es|s|e)$/, '');
+}
+
+/**
+ * Lower-case words longer than three letters, in order, without filler.
+ *
+ * @param {unknown} text
+ * @returns {string[]}
+ */
+function depsWords(text) {
+  return (String(text || '').toLowerCase().match(/\p{L}[\p{L}\p{N}]*/gu) || [])
+    .filter((word) => word.length > 3 && !DEPS_FILLER.has(word));
+}
+
+/**
+ * The first issue key the step's own text names, inside the run's project.
+ * `input.issueKey` is read by the caller first. This covers a plan that
+ * wrote the key in the step input or title ("Check the unknown dependency
+ * in PAY-21") instead of the field.
+ *
+ * @param {import('../store/types.js').Step} step
+ * @param {string|undefined} projectKey
+ * @returns {string}
+ */
+function keyNamedByStep(step, projectKey) {
+  const input = asRecord(step.input);
+  const texts = [
+    typeof step.input === 'string' ? step.input : '',
+    typeof input.description === 'string' ? input.description : '',
+    typeof step.title === 'string' ? step.title : '',
+  ];
+  for (const text of texts) {
+    for (const key of text.match(ISSUE_KEY_IN_TEXT) || []) {
+      if (inProject(key, projectKey)) return key;
+    }
+  }
+  return '';
+}
+
+/**
+ * What this check-deps step is about, in its own words, and whether a
+ * linked issue mentions it.
+ *
+ * Two check-deps steps on one Epic read the same links. Before, both
+ * printed "1 linked issue on PAY-1; 1 not done, 0 blocking." word for word
+ * (live, PAY-1, development 5.45.0), so the second step looked like a copy.
+ * The words come from the step title, then its input. Words the run goal
+ * already uses ("payment", "refunds") are left out: every step shares
+ * them, so they do not say what this step checks.
+ *
+ * @param {import('../store/types.js').Step} step
+ * @param {unknown} goal
+ * @param {Array<{key: string, summary?: string}>} links
+ * @returns {string} One sentence, or '' when the step names no subject.
+ */
+export function depsFocus(step, goal, links) {
+  const goalStems = new Set(depsWords(stripPlaybookName(stripInstruction(String(goal || ''))).goal).map(depsStem));
+  const own = (/** @type {unknown} */ text) => depsWords(text).filter((word) => !goalStems.has(depsStem(word)));
+  const input = asRecord(step.input);
+  const inputText = typeof step.input === 'string' ? step.input : input.description;
+  const titleWords = own(step.title);
+  const allWords = [...titleWords, ...own(inputText)];
+  /** @type {string[]} */
+  const shown = [];
+  const seen = new Set();
+  for (const word of titleWords.length > 0 ? titleWords : allWords) {
+    const stem = depsStem(word);
+    if (seen.has(stem)) continue;
+    seen.add(stem);
+    shown.push(word);
+    if (shown.length >= 2) break;
+  }
+  if (shown.length === 0) return '';
+  const stems = new Set(allWords.map(depsStem));
+  for (const link of links) {
+    const hit = depsWords(link.summary).find((word) => stems.has(depsStem(word)));
+    if (hit) return `${link.key} mentions "${hit}".`;
+  }
+  const quoted = shown.map((word) => `"${word}"`).join(' or ');
+  return links.length === 0
+    ? `Nothing linked blocks ${quoted}.`
+    : `None of them mentions ${quoted}.`;
+}
+
 /**
  * @param {import('../store/types.js').Step} step
  * @param {any} ctx
@@ -726,7 +890,7 @@ export async function composeDeps(step, ctx) {
   // planned the run may not be allowed to see (worker/projectScope).
   const issueKey = inProject(input.issueKey, ctx.run?.projectKey)
     ? input.issueKey
-    : ctx.run?.epicKey || step.childIssueKey;
+    : keyNamedByStep(step, ctx.run?.projectKey) || ctx.run?.epicKey || step.childIssueKey;
   const links = normalizeLinks(await ctx.jira.getIssueLinks(issueKey));
   const killCheckpoint = beginFaultCheckpoint(ctx, 'after-evidence');
   if (killCheckpoint) await killCheckpoint;
@@ -741,9 +905,14 @@ export async function composeDeps(step, ctx) {
     (link) => !doneStatuses.has(String(link.status).toLowerCase()),
   );
   const blocking = blockers.filter((link) => linkRole(link) === 'blocker');
-  const summary = links.length === 0
+  const counted = links.length === 0
     ? `No linked issues on ${issueKey}.`
     : `${countOf(links.length, 'linked issue')} on ${issueKey}; ${blockers.length} not done, ${blocking.length} blocking.`;
+  // The count is the same for every step that checks this issue. The
+  // focus sentence is this step's own: what it checks for, and whether a
+  // link mentions it.
+  const focus = depsFocus(step, ctx.run?.goal, links);
+  const summary = focus ? `${counted} ${focus}` : counted;
   // Blockers first, then work that waits on this issue, then the rest.
   const order = { blocker: 0, downstream: 1, related: 2 };
   const fallbackRisks = blockers
@@ -950,8 +1119,13 @@ export async function composeSummary(step, ctx) {
   // The Epic's own title when the worker read it. Otherwise the first goal
   // sentence that is not a greeting: a support ticket that opens with
   // "Hey Support Team," must not name the run "Hey Support Team,".
+  // The stored goal can open with the starter's instruction. Without the
+  // Epic read, the run was named "Plan and run this Epic: Ship payment
+  // refunds" (live, PAY-1, development 5.45.0). The instruction is removed
+  // first, so the name is the Epic title the person typed after it.
   const epic = await loadEpic(ctx);
-  const headline = clip(epic?.summary || '', 160) || goalHeadline(ctx.run.goal, 160);
+  const headline = clip(epic?.summary || '', 160)
+    || goalHeadline(stripInstruction(ctx.run.goal ?? ''), 160);
   // Gates are listed, not counted: "completed 6 steps" for five pieces of
   // work and one approval overstated what the run did.
   const workCount = completed.filter((candidate) => !isApprovalGate(candidate)).length;

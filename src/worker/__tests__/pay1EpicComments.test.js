@@ -17,6 +17,11 @@
  *   - Check the payment capture dependency: 1 linked issue on PAY-1; 1 not
  *     done, 0 blocking.
  *
+ * The two step lines above changed on purpose after that run (model-off
+ * content fixes, development 5.45.0 defects): each draft-spec now opens
+ * with its own step's rule and each check-deps line names what that step
+ * checks. The new lines are pinned below and are not yet seen live.
+ *
  * Seven was six work steps and one wave-2 check-deps the lead spawned
  * because PAY-21 ("Refund capture has an unknown dependency on the
  * settlement batch") is on the live site. PAY-21 is not in the seed, so
@@ -186,8 +191,16 @@ const NOT_FOR_READERS = /\(s\)|check\(s\)|risk-review:|test-plan:|\b1 acceptance
 const LIVE_WAVE_GATE = '- Approve blast radius: approved';
 const LIVE_MEMORY = [
   'Run "Ship payment refunds" completed 7 steps.',
-  '- Draft the refund API: 3 acceptance criteria. First: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line.',
-  '- Check the payment capture dependency: 1 linked issue on PAY-1; 1 not done, 0 blocking.',
+];
+
+/**
+ * The two step lines that run 8fc9d5d6 showed, as they read now. Changed,
+ * not yet seen live: the draft-spec opens with its own rule, and the
+ * check-deps line names what the step checks.
+ */
+const CHANGED_NOT_YET_LIVE = [
+  '- Draft the refund API: 3 acceptance criteria. First: A partial refund cannot exceed the captured amount.',
+  '- Check the payment capture dependency: 1 linked issue on PAY-1; 1 not done, 0 blocking. None of them mentions "capture".',
 ];
 
 test('L4 on PAY-1: the blast radius appends one gate and every step waits for it', () => {
@@ -223,12 +236,12 @@ test('PAY-1 clean seed, model off: wave 1 stops and the memory comment counts si
     'The wave covered the goal and left no follow-up, so the run stops.',
     '',
     'What the wave found',
-    '- Find refund work already on this Epic: Found 5 related issues: PAY-1 Ship payment refunds; PAY-2 Reconcile refund ledger; PAY-3 Define the refund API; PAY-4 Write the refund…',
-    '- Draft the refund API: 3 acceptance criteria. First: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line.',
-    '- Check the payment capture dependency: 1 linked issue on PAY-1; 1 not done, 0 blocking.',
-    '- Draft the ledger rule: 3 acceptance criteria. First: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line.',
-    '- Check the duplicate webhook bug: 1 linked issue on PAY-1; 1 not done, 0 blocking.',
-    '- List decisions to remember: Found 5 related issues: PAY-6 Confirm dependency on payment capture; PAY-5 Duplicate refund webhook creates two ledger lines; PAY-4…',
+    '- Find refund work already on this Epic: Found 4 related issues: PAY-2 Reconcile refund ledger; PAY-3 Define the refund API; PAY-4 Write the refund ledger line; PAY-5 Duplicate refund webhook creates two ledger lines.',
+    '- Draft the refund API: 3 acceptance criteria. First: A partial refund cannot exceed the captured amount.',
+    '- Check the payment capture dependency: 1 linked issue on PAY-1; 1 not done, 0 blocking. None of them mentions "capture".',
+    '- Draft the ledger rule: 3 acceptance criteria. First: One ledger line per successful refund.',
+    '- Check the duplicate webhook bug: 1 linked issue on PAY-1; 1 not done, 0 blocking. None of them mentions "duplicate".',
+    '- List decisions to remember: Found 5 related issues: PAY-6 Confirm dependency on payment capture; PAY-5 Duplicate refund webhook creates two ledger lines; PAY-4 Write the refund ledger line; PAY-3 Define…',
     '- Approve blast radius: approved',
     '',
     'You decide',
@@ -243,11 +256,11 @@ test('PAY-1 clean seed, model off: wave 1 stops and the memory comment counts si
     '[Conductor memory]',
     '',
     'Run "Ship payment refunds" completed 6 steps.',
-    '- Find refund work already on this Epic: Found 5 related issues: PAY-1 Ship payment refunds; PAY-2 Reconcile refund ledger; PAY-3 Define the refund API; PAY-4 Write the refund ledger line; PAY-5 Duplicate refund…',
-    '- Draft the refund API: 3 acceptance criteria. First: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line.',
-    '- Check the payment capture dependency: 1 linked issue on PAY-1; 1 not done, 0 blocking.',
-    '- Draft the ledger rule: 3 acceptance criteria. First: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line.',
-    '- Check the duplicate webhook bug: 1 linked issue on PAY-1; 1 not done, 0 blocking.',
+    '- Find refund work already on this Epic: Found 4 related issues: PAY-2 Reconcile refund ledger; PAY-3 Define the refund API; PAY-4 Write the refund ledger line; PAY-5 Duplicate refund webhook creates two ledger lines.',
+    '- Draft the refund API: 3 acceptance criteria. First: A partial refund cannot exceed the captured amount.',
+    '- Check the payment capture dependency: 1 linked issue on PAY-1; 1 not done, 0 blocking. None of them mentions "capture".',
+    '- Draft the ledger rule: 3 acceptance criteria. First: One ledger line per successful refund.',
+    '- Check the duplicate webhook bug: 1 linked issue on PAY-1; 1 not done, 0 blocking. None of them mentions "duplicate".',
     '- List decisions to remember: Found 5 related issues: PAY-6 Confirm dependency on payment capture; PAY-5 Duplicate refund webhook creates two ledger lines; PAY-4 Write the refund ledger line; PAY-3 Define…',
     '- Approve blast radius: approved.',
   ].join('\n'));
@@ -270,12 +283,12 @@ test('PAY-1 with live PAY-21, model off: wave 1 spawns one check-deps and the me
     'The wave left 1 follow-up. Caps stay at 3 waves and 8 steps.',
     '',
     'What the wave found',
-    '- Find refund work already on this Epic: Found 5 related issues: PAY-1 Ship payment refunds; PAY-2 Reconcile refund ledger; PAY-3 Define the refund API; PAY-4 Write the refund…',
-    '- Draft the refund API: 3 acceptance criteria. First: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line.',
-    '- Check the payment capture dependency: 1 linked issue on PAY-1; 1 not done, 0 blocking.',
-    '- Draft the ledger rule: 3 acceptance criteria. First: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line.',
-    '- Check the duplicate webhook bug: 1 linked issue on PAY-1; 1 not done, 0 blocking.',
-    '- List decisions to remember: Found 6 related issues: PAY-21 Refund capture has an unknown dependency on the settlement batch; PAY-6 Confirm dependency on payment…',
+    '- Find refund work already on this Epic: Found 4 related issues: PAY-2 Reconcile refund ledger; PAY-3 Define the refund API; PAY-4 Write the refund ledger line; PAY-5 Duplicate refund webhook creates two ledger lines.',
+    '- Draft the refund API: 3 acceptance criteria. First: A partial refund cannot exceed the captured amount.',
+    '- Check the payment capture dependency: 1 linked issue on PAY-1; 1 not done, 0 blocking. None of them mentions "capture".',
+    '- Draft the ledger rule: 3 acceptance criteria. First: One ledger line per successful refund.',
+    '- Check the duplicate webhook bug: 1 linked issue on PAY-1; 1 not done, 0 blocking. None of them mentions "duplicate".',
+    '- List decisions to remember: Found 6 related issues: PAY-21 Refund capture has an unknown dependency on the settlement batch; PAY-6 Confirm dependency on payment capture; PAY-5 Duplicate refund webhook…',
     '- Approve blast radius: approved',
     '',
     'You decide',
@@ -318,11 +331,11 @@ test('PAY-1 with live PAY-21, model off: wave 1 spawns one check-deps and the me
     '[Conductor memory]',
     '',
     'Run "Ship payment refunds" completed 7 steps.',
-    '- Find refund work already on this Epic: Found 5 related issues: PAY-1 Ship payment refunds; PAY-2 Reconcile refund ledger; PAY-3 Define the refund API; PAY-4 Write the refund ledger line; PAY-5 Duplicate refund…',
-    '- Draft the refund API: 3 acceptance criteria. First: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line.',
-    '- Check the payment capture dependency: 1 linked issue on PAY-1; 1 not done, 0 blocking.',
-    '- Draft the ledger rule: 3 acceptance criteria. First: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line.',
-    '- Check the duplicate webhook bug: 1 linked issue on PAY-1; 1 not done, 0 blocking.',
+    '- Find refund work already on this Epic: Found 4 related issues: PAY-2 Reconcile refund ledger; PAY-3 Define the refund API; PAY-4 Write the refund ledger line; PAY-5 Duplicate refund webhook creates two ledger lines.',
+    '- Draft the refund API: 3 acceptance criteria. First: A partial refund cannot exceed the captured amount.',
+    '- Check the payment capture dependency: 1 linked issue on PAY-1; 1 not done, 0 blocking. None of them mentions "capture".',
+    '- Draft the ledger rule: 3 acceptance criteria. First: One ledger line per successful refund.',
+    '- Check the duplicate webhook bug: 1 linked issue on PAY-1; 1 not done, 0 blocking. None of them mentions "duplicate".',
     '- List decisions to remember: Found 6 related issues: PAY-21 Refund capture has an unknown dependency on the settlement batch; PAY-6 Confirm dependency on payment capture; PAY-5 Duplicate refund webhook…',
     '- Approve blast radius: approved.',
     '- Check the unknown dependency in PAY-21: No linked issues on PAY-21.',
@@ -330,5 +343,6 @@ test('PAY-1 with live PAY-21, model off: wave 1 spawns one check-deps and the me
   assert.doesNotMatch(comment.bodyText, NOT_FOR_READERS);
   // The offline text carries every line seen live, word for word.
   for (const line of LIVE_MEMORY) assert.ok(comment.bodyText.split('\n').includes(line), line);
+  for (const line of CHANGED_NOT_YET_LIVE) assert.ok(comment.bodyText.split('\n').includes(line), line);
   assert.equal(comment.bodyAdf.content[1].content[0].text, result.output.summary);
 });

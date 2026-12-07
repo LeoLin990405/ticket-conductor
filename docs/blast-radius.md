@@ -108,7 +108,7 @@ M2 renders `panelModel(card)` on the Run tab: first while the run is `planning`,
 
 - `appearance` is `information`, or `warning` when `gate.insert` is true.
 - The summary is `3 child issues, 4 comments (1 after the run finishes), 0 transitions, 0 field changes`.
-- `gateNote` names the step indexes that will wait, or says the plan is already at the step cap.
+- `gateNote` names each step that will wait by its index and child issue title, and says the approval issue is moved to Done to approve; or it says the plan is already at the step cap.
 
 Show the card while the run is `planning`, and keep showing the recomputed card after dispatch. `loadRun` already has the steps. Do not add a store query just for the card. `appliedRequestKeys` can be taken from the effects that load already returned.
 

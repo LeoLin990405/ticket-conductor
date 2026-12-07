@@ -271,6 +271,53 @@ function pickRules(sources, text, max) {
 }
 
 /**
+ * Which kind of Epic rule each skill opens with, most wanted first.
+ *
+ * A risk review leads with the rule that fails quietly when it is missed
+ * (a second write, half-stored data). A test plan leads with a rule a
+ * tester can push against (a limit, an access check, an error). Before,
+ * both ranked the Epic's rules by the step text, which is mostly the goal,
+ * so on PAY-1 "5 risks to check. First: …" and "5 test cases. First: …"
+ * quoted the same rule (live, development 5.45.0).
+ *
+ * @constant {Readonly<Record<string, string[]>>}
+ */
+const LEAD_CONCERNS = Object.freeze({
+  'risk-review': ['repeat', 'consistency', 'load', 'access', 'error', 'limit', 'regression'],
+  'test-plan': ['limit', 'access', 'error', 'repeat', 'load', 'consistency', 'regression'],
+});
+
+/**
+ * The Epic rule a skill's list opens with. It depends only on the Epic
+ * text and the skill, not on the step title, so the test plan can work
+ * out which rule the risk review opens with and pick another one.
+ *
+ * @param {string[][]} sources Requirement lists, most trusted first.
+ * @param {string} skillName
+ * @param {string[]} [avoid] Rules this lead must not repeat.
+ * @returns {string} '' when the skill has no lead order or no rule is left.
+ */
+export function leadRule(sources, skillName, avoid = []) {
+  const order = LEAD_CONCERNS[skillName];
+  if (!order) return '';
+  let best = '';
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (const sentence of sources.flat()) {
+    if (avoid.some((other) => other === sentence || sameRule(other, sentence))) continue;
+    const concern = concernOf(sentence)?.concern;
+    const at = concern ? order.indexOf(concern) : -1;
+    const rank = at === -1 ? order.length : at;
+    // Strictly lower: on a tie the earlier sentence (description first,
+    // then the Epic's own order) keeps the lead.
+    if (rank < bestRank) {
+      best = sentence;
+      bestRank = rank;
+    }
+  }
+  return best;
+}
+
+/**
  * @param {object} args
  * @param {import('./types.js').SkillPack} args.skill
  * @param {import('./types.js').SubAgentBrief} args.brief
@@ -300,11 +347,18 @@ export function runChecklist({ skill, brief, step, run, epicText }) {
   // Three, like draft-spec. Each line is stored in the step's comment
   // effect, so a fourth line cost KVS bytes on every later read of the run
   // without adding a different rule.
-  const rules = pickRules(
+  const picked = pickRules(
     sources,
     `${step?.title || ''} ${brief?.objective || ''} ${DERIVED_HINTS[skill.name] || ''}`,
     3,
   );
+  // The test plan steps around the rule the risk review opens with, so the
+  // two "First: …" lines in the Epic comments are not the same sentence.
+  const riskLead = skill.name === 'test-plan' ? leadRule(sources, 'risk-review') : '';
+  const lead = leadRule(sources, skill.name, riskLead ? [riskLead] : []);
+  const rules = lead
+    ? [lead, ...picked.filter((sentence) => sentence !== lead && !sameRule(sentence, lead))].slice(0, 3)
+    : picked;
   const covered = new Set(rules.map((sentence) => concernOf(sentence)?.concern).filter(Boolean));
   const prefix = DERIVED_PREFIX[skill.name] || 'Check';
   const hinted = new Set();
@@ -324,7 +378,13 @@ export function runChecklist({ skill, brief, step, run, epicText }) {
     const concern = concernOf(item)?.concern;
     return !concern || !covered.has(concern);
   });
-  const notes = [...derived, ...general].map((note) => shorten(note, 300));
+  // An Epic with one rule gives the risk review and the test plan the same
+  // sentence. The test plan then opens with its first general case (the
+  // main flow) and lists the Epic case right after it.
+  const ordered = riskLead && !lead && derived.length > 0 && general.length > 0
+    ? [general[0], ...derived, ...general.slice(1)]
+    : [...derived, ...general];
+  const notes = ordered.map((note) => shorten(note, 300));
   // The count already says what kind of line it is, so the first line
   // drops its "Case:" or "Risk if missed:" label.
   const first = notes[0]?.startsWith(`${prefix}: `) ? notes[0].slice(prefix.length + 2) : notes[0];
