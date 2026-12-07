@@ -250,6 +250,72 @@ export function clampLimit(value) {
 }
 
 /**
+ * One line `applyMemoriesToPlan` (src/memory/lessons.js) appends to a step
+ * input that is plain text: "Memory <memId> (confidence 0.75, scope
+ * project): <text>" for a recalled fact or decision, "Lesson <lessonId>
+ * (confidence 0.80, scope project): <how>" for a lesson. Object inputs get
+ * `memoryNotes` / `citations` fields instead and are not touched here.
+ *
+ * @constant {RegExp}
+ */
+const RECALL_LINE = /^\s*(Memory|Lesson)\s+\S+\s+\(confidence [^,)]*,\s*scope [^)]*\):\s*(.*)$/;
+
+/**
+ * Split the recall lines out of a step's own text.
+ *
+ * The plan stores a recalled decision as one more line of the step input.
+ * Read as the step's own words, it became the draft spec's first
+ * acceptance criterion: "Memory c2748d4e-… (confidence 0.75, scope
+ * project): A refund is idempotent …" on PAY-113, in its wave report and
+ * in the memory comment (dress rehearsal, development 5.46.0). A
+ * recalled decision may guide a step. It is not a rule this step adds,
+ * and its id and confidence are bookkeeping for the plan citation.
+ *
+ * @param {unknown} text
+ * @returns {{text: string, decisions: string[], lessons: number}}
+ *   `text`: the step's own lines; `decisions`: each recalled memory's
+ *   text, without the id, confidence and scope; `lessons`: how many lesson
+ *   lines were dropped (their citation is on the plan comment already).
+ */
+export function splitRecallLines(text) {
+  if (typeof text !== 'string' || text.length === 0) {
+    return { text: typeof text === 'string' ? text : '', decisions: [], lessons: 0 };
+  }
+  /** @type {string[]} */
+  const own = [];
+  /** @type {string[]} */
+  const decisions = [];
+  let lessons = 0;
+  for (const line of text.split('\n')) {
+    const found = RECALL_LINE.exec(line);
+    if (!found) {
+      own.push(line);
+    } else if (found[1] === 'Lesson') {
+      lessons += 1;
+    } else if (found[2].trim()) {
+      decisions.push(found[2].trim());
+    }
+  }
+  return { text: own.join('\n').trim(), decisions, lessons };
+}
+
+/**
+ * The recalled decisions on a step, from either input shape: recall lines
+ * in a text input, or the `memoryNotes` list on an object input.
+ *
+ * @param {unknown} input
+ * @returns {string[]}
+ */
+export function recalledDecisions(input) {
+  if (typeof input === 'string') {
+    return splitRecallLines(input).decisions;
+  }
+  const notes = asRecord(input).memoryNotes;
+  if (!Array.isArray(notes)) return [];
+  return notes.flatMap((note) => splitRecallLines(String(note ?? '')).decisions);
+}
+
+/**
  * The JQL the research worker will run. Plan text only.
  *
  * @param {import('../store/types.js').Step} step
@@ -262,7 +328,16 @@ export function resolveResearchJql(step, ctx) {
     if (looksLikeJql(step.input)) {
       return step.input;
     }
-    return defaultResearchJql(ctx.run, { ...step, title: step.input });
+    // A recalled memory line appended to a text input is not search words.
+    // Without one, the input is used as before.
+    const split = splitRecallLines(step.input);
+    if (split.decisions.length === 0 && split.lessons === 0) {
+      return defaultResearchJql(ctx.run, { ...step, title: step.input });
+    }
+    if (split.text && looksLikeJql(split.text)) {
+      return split.text;
+    }
+    return defaultResearchJql(ctx.run, split.text ? { ...step, title: split.text } : step);
   }
   if (typeof input.jql === 'string' && input.jql.length > 0) {
     return input.jql;

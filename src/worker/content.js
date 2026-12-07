@@ -37,7 +37,14 @@ import {
   summarizeUserPrompt,
   SYSTEM_PROMPT,
 } from './prompts.js';
-import { gatherResearch, loadUpstream, normalizeLinks, researchSubjectWords } from './sources.js';
+import {
+  gatherResearch,
+  loadUpstream,
+  normalizeLinks,
+  recalledDecisions,
+  researchSubjectWords,
+  splitRecallLines,
+} from './sources.js';
 import { inProject } from './projectScope.js';
 import { goalHeadline, goalRequirements, relevantRequirements, requirementText } from './requirements.js';
 import { stripPlaybookName } from '../memory/playbook.js';
@@ -631,11 +638,21 @@ export async function composeDraft(step, ctx) {
   const goal = stripInstruction(ctx.run?.goal ?? '');
   // What the plan wrote for this step, and nothing else. The fallback
   // sentence below quotes the goal, so it is not the step's own text.
+  // Recall lines the planner appended ("Memory <id> (confidence …, scope
+  // …): …") are not the step's own text either: a recalled decision goes
+  // to the Context section in plain words, never to the criteria.
   const ownText = typeof input.description === 'string' && input.description.length > 0
-    ? input.description
+    ? splitRecallLines(input.description).text
     : typeof step.input === 'string' && step.input.trim().length > 0
-      ? step.input.trim()
+      ? splitRecallLines(step.input).text
       : '';
+  const decisions = [
+    ...recalledDecisions(step.input),
+    ...(typeof input.description === 'string' ? splitRecallLines(input.description).decisions : []),
+  ];
+  const decisionText = [...new Set(decisions)]
+    .map((text) => `Decision recorded for this project: ${text}`)
+    .join(' ');
   const description = ownText || `Implement "${step.title}" for the goal: ${stripPlaybookName(goal).goal}`;
   const planCriteria = criteriaOf(
     input.acceptanceCriteria ?? input.acceptance ?? input.criteria,
@@ -659,7 +676,9 @@ export async function composeDraft(step, ctx) {
       goal,
     );
   const criteria = planCriteria.length > 0 ? planCriteria : goalCriteria;
-  const context = typeof input.context === 'string' ? input.context : '';
+  const context = [typeof input.context === 'string' ? input.context : '', decisionText]
+    .filter(Boolean)
+    .join('\n');
   const upstream = await loadUpstream(step, ctx);
   const killCheckpoint = beginFaultCheckpoint(ctx, 'after-evidence');
   if (killCheckpoint) await killCheckpoint;
@@ -684,7 +703,15 @@ export async function composeDraft(step, ctx) {
   const llm = await completeText(
     {
       system: SYSTEM_PROMPT,
-      user: draftUserPrompt(step, ctx.run, upstream),
+      // The model reads the same plain decision line as the spec, not the
+      // memory id and confidence it could copy into a criterion.
+      user: draftUserPrompt(
+        typeof step.input === 'string' && decisionText
+          ? { ...step, input: [ownText, decisionText].filter(Boolean).join('\n') }
+          : step,
+        ctx.run,
+        upstream,
+      ),
       maxTokens: 1400,
       // Run budget meter. Not `brief.budget`, which caps tool calls.
       meter: ctx.modelMeter,
