@@ -374,11 +374,17 @@ export async function planSplit(payload, context, overrides) {
   );
   const drafted = replan.steps.map((step) => prepareStepDraft(step, { goal: cleanGoal }));
   const stored = await createSteps(run.runId, drafted);
+  // Same rule as `recall-memory`: a planner lesson is returned only when a
+  // person accepted it, so a proposed or rejected lesson (a watchdog retry
+  // that quotes this goal, say) cannot rank above a recorded decision in
+  // the list the agent is told to mention.
   const recalledMemories = await recall({
     projectKey,
     epicKey,
     query: cleanGoal,
     k: 5,
+    budgetBytes: RECALL_BUDGET_BYTES,
+    acceptedLessonsOnly: true,
   });
   await recordPlanCitations({ store, run, plan });
   // The preview is the plan's template writes. It runs before the plan-card
