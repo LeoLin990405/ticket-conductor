@@ -519,9 +519,17 @@ export function createWatchdog(dependencies) {
       if (healed) runCache.delete(step.runId);
     }
 
-    await noteWatchdogLesson(store, step, 'watchdog-retry', {
-      message: 'watchdog retried a stuck step',
-    });
+    // A lesson says "the watchdog retried a stuck step". Write it only when
+    // a worker really claimed the step (`running`) and then missed its
+    // deadline. A `queued` row was never claimed: its queue event was lost,
+    // or it is the watchdog's own earlier re-queue. Retrying it is queue
+    // housekeeping, not something the next plan should learn from. The
+    // retry itself (attempt, deadline, push) is the same in both cases.
+    if (step.status === 'running') {
+      await noteWatchdogLesson(store, step, 'watchdog-retry', {
+        message: 'watchdog retried a stuck step',
+      });
+    }
     const stallCount = (step.stallCount ?? 0) + 1;
     try {
       await store.updateStep(step.stepId, { stallCount });
@@ -737,6 +745,25 @@ export function createWatchdog(dependencies) {
         reason: 'no-longer-stuck',
       };
     }
+    // `plan-split` stores every step `queued` while the run is still
+    // `planning`, and `findStuckSteps` returns any `queued` row older than
+    // ten minutes without looking at the run. A plan that was saved and
+    // never dispatched is waiting on a person, not on a worker: nothing
+    // was pushed, so nothing is stuck. Leave the rows exactly as they are
+    // (no attempt, no deadline, no push, no lesson, no gate park), so a
+    // later `startRun` sees the plan it saved. This is checked before the
+    // gate branch, which would otherwise write `waiting` into the plan.
+    // The run read is cached for the pass and shared with the
+    // awaiting-review check below, so it adds no KVS read per step.
+    const ownerRun = await getRunCached(step.runId);
+    if (ownerRun?.status === 'planning') {
+      return {
+        status: 'skipped',
+        stepId: step.stepId,
+        runId: step.runId,
+        reason: 'not-dispatched',
+      };
+    }
     // A gate is waiting on a person, not on the queue. Retrying it would
     // burn the three attempts and block the run. Steps that depend on the
     // gate are `waiting`, which `findStuckSteps` does not return. This
@@ -761,8 +788,7 @@ export function createWatchdog(dependencies) {
     // The lead asked a person. A queued row in that run is waiting on the
     // reply, not on the watchdog. Retrying it, or failing it after three
     // passes, would unblock work the human has not approved.
-    const pausedRun = await getRunCached(step.runId);
-    if (pausedRun?.status === 'awaiting-review') {
+    if (ownerRun?.status === 'awaiting-review') {
       return {
         status: 'skipped',
         stepId: step.stepId,

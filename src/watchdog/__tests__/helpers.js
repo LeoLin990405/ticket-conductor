@@ -103,11 +103,12 @@ export function createWatchdogDeps(store, options = {}) {
 }
 
 /**
- * Create a run and its queued steps with the WP1 memory store.
+ * Create a dispatched (`running`) run and its queued steps with the WP1
+ * memory store.
  *
  * @param {import('../../store/types.js').Store} store
  * @param {{stepCount?: number, epicKey?: string, projectKey?: string,
- *   goal?: string, createdBy?: string}} [options]
+ *   goal?: string, createdBy?: string, dispatched?: boolean}} [options]
  * @returns {Promise<{run: import('../../store/types.js').Run,
  *   steps: import('../../store/types.js').Step[]}>}
  */
@@ -125,7 +126,15 @@ export async function createRunWithSteps(store, options = {}) {
     input: { idx },
   }));
   const steps = await store.createSteps(run.runId, drafts);
-  return { run, steps };
+  // The watchdog only looks after dispatched runs. A run still in
+  // `planning` was saved and never started, so its queued rows are not
+  // stuck. Tests that want a plan that was never dispatched pass
+  // `dispatched: false`.
+  if (options.dispatched === false) {
+    return { run: await store.getRun(run.runId), steps };
+  }
+  const running = await store.updateRun(run.runId, { status: 'running' });
+  return { run: running, steps };
 }
 
 /**

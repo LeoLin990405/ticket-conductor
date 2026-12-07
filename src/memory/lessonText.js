@@ -337,15 +337,42 @@ export function outcomeClause(cause, outcome = 'blocked') {
 }
 
 /**
+ * A failure cause names the step, its status, and the raw error, for
+ * example `step "Search refunds" (research) failed: Jira JQL search failed
+ * with HTTP 400: {"errorMessages":[…]}`. That string is the lesson's merge
+ * key and stays as it is in storage. Text people read (the plan citation,
+ * the Epic `[Conductor plan]` comment, the panel's plan and memory lines)
+ * names only the step: the full reason is in the lesson itself, on the
+ * Lessons tab. Other causes ("missing access to billing-api", a watchdog
+ * `stuck step "…" (research)`, a person's own words) are returned as given.
+ *
+ * Seen live on development 5.46.0, 2026-12-07 (dress rehearsal, run
+ * b275baf4): the plan comment quoted Jira's JSON and said "failed" twice.
+ *
+ * @param {string} cause
+ * @returns {string}
+ */
+export function readableCause(cause) {
+  const text = String(cause ?? '').trim();
+  const failed = /^(step ".*" \([^()]*\)) (?:failed|blocked): /s.exec(text);
+  return failed ? failed[1] : text;
+}
+
+/**
+ * How one lesson changed the plan, for a person. `cause` may be the raw
+ * merge key; only its readable part is quoted (see {@link readableCause}).
+ *
  * @param {string} cause
  * @param {'prepend'|'annotate'|'full'|'moved'} mode
  * @param {string} [outcome]
  * @returns {string}
  */
 export function lessonHow(cause, mode, outcome = 'blocked') {
-  const clause = outcomeClause(cause, outcome);
+  const clause = outcomeClause(readableCause(cause), outcome);
   if (mode === 'moved') {
-    return `${clause}, so moved the check-deps step to the front`;
+    // The plan already had a check-deps step (L1 in docs/RECORDING.md
+    // does): it is moved, not added, and every other step waits for it.
+    return `${clause}, so moved the check-deps step to the front and made the other steps wait for it`;
   }
   if (mode === 'annotate') {
     return `${clause}, so the check-deps step cites this lesson`;
@@ -370,7 +397,79 @@ export function lessonCitation(lesson, how) {
   return `Lesson ${lesson.lessonId} (confidence ${confidence}, scope ${scope}): ${how}`;
 }
 
+/** Scope words a person reads, as on the panel. @constant */
+const SCOPE_WORDS = Object.freeze({
+  global: 'all projects',
+  project: 'this project',
+  epic: 'this Epic',
+});
+
 /**
+ * Count a noun: `1 saved memory`, `2 saved memories`.
+ *
+ * @param {number} count
+ * @param {string} one
+ * @param {string} many
+ * @returns {string}
+ */
+function counted(count, one, many) {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/**
+ * One `planCard` line as a sentence for the Epic comment.
+ *
+ * The `planCard` string keeps its machine form, because other code reads
+ * it: the panel splits it into lines and strips the `Lesson <id>` prefix
+ * (`citationDisplay`), `recordPlanCitations` stores the same citations, and
+ * the plan-split reply returns it. Only the Epic comment is rewritten here:
+ *
+ * - `Used lessons: <id>, …` becomes one opening sentence (no ids).
+ * - `Lesson <id> (confidence 0.80, scope project): <how>` becomes
+ *   `Past lesson (this project, confidence 0.80): <How>.`
+ * - `Used memories: <id>, …` becomes a count and where to read them.
+ * - Any other line is kept as written.
+ *
+ * Returns an empty string for a line the comment drops.
+ *
+ * @param {string} line
+ * @returns {string}
+ */
+function planCardSentence(line) {
+  const used = /^Used (lessons|memories):\s*(.*)$/.exec(line);
+  if (used) {
+    const count = used[2].split(',').map((id) => id.trim()).filter(Boolean).length;
+    if (count === 0) {
+      return '';
+    }
+    if (used[1] === 'lessons') {
+      return count === 1
+        ? 'A past lesson changed this plan before it was saved.'
+        : `${count} past lessons changed this plan before it was saved.`;
+    }
+    return `The plan also reused ${counted(count, 'saved memory', 'saved memories')} as ${count === 1 ? 'a step constraint' : 'step constraints'}. The Memory tab of the Ticket Conductor panel on this Epic lists ${count === 1 ? 'it' : 'them'}.`;
+  }
+  const cited = /^Lesson\s+\S+\s+\(confidence ([^,)]*),\s*scope ([^)]*)\):\s*(.*)$/s.exec(line);
+  if (cited) {
+    const scopeKey = cited[2].trim();
+    const scope = Object.prototype.hasOwnProperty.call(SCOPE_WORDS, scopeKey)
+      ? SCOPE_WORDS[scopeKey]
+      : scopeKey;
+    const how = cited[3].trim();
+    const sentence = how ? `${how[0].toUpperCase()}${how.slice(1)}` : how;
+    const ended = /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+    return `Past lesson (${scope}, confidence ${cited[1].trim()}): ${ended}`;
+  }
+  return line;
+}
+
+/**
+ * The Epic comment that says which past lessons changed a plan, for a
+ * person. The heading stays `[Conductor plan]` so the panel, the runbook,
+ * and people can find it. Lesson and memory ids are not printed; they stay
+ * on the run (`recordPlanCitations`) and in the `planCard` the plan-split
+ * reply returns. The effect's request key does not include this text.
+ *
  * @param {string} planCard Lines already joined, without the header.
  * @returns {{bodyText: string, bodyAdf: object}}
  */
@@ -378,6 +477,8 @@ export function buildPlanCardComment(planCard) {
   const lines = String(planCard)
     .split('\n')
     .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map(planCardSentence)
     .filter((line) => line.length > 0);
   const bodyText = [PLAN_CARD_HEADER, ...lines].join('\n');
   return {

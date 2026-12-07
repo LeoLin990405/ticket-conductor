@@ -515,6 +515,9 @@ test('does not retry an approval gate that was left queued or running', async ()
     { title: 'Approve blast radius', workerType: 'approval', input: {}, dependsOn: [] },
     { title: 'Draft the spec', workerType: 'draft-spec', input: {}, dependsOn: [0] },
   ]);
+  // A dispatched run. A gate in a run still in `planning` is left alone
+  // entirely (see the saved-only test below).
+  await store.updateRun(run.runId, { status: 'running' });
   await store.updateStep(waiting.stepId, { status: 'waiting' });
   await markRunningOverdue(store, gate, { now: clock.now(), attempt: 0 });
 
@@ -537,4 +540,113 @@ test('does not retry an approval gate that was left queued or running', async ()
   assert.equal((await store.getStep(waiting.stepId)).status, 'waiting');
   assert.equal((await store.getStep(waiting.stepId)).attempt, 0);
   assert.equal(stepQueue.calls.length, 0);
+});
+
+// Dress rehearsal 2026-12-07: plans saved with plan-split and never
+// dispatched got "watchdog retry on stuck step" lessons at the next
+// watchdog tick. plan-split stores every step `queued` while the run is
+// `planning`, and `findStuckSteps` returns a queued row after ten minutes
+// whatever its run is doing. The watchdog must leave such a plan alone.
+test('a saved-but-never-dispatched run gets no retry, no push and no lesson across many passes', async () => {
+  const { listLessons } = await import('../../memory/lessons.js');
+  const clock = createClock();
+  const store = createMemoryStore({ now: clock.now });
+  const { run, steps } = await createRunWithSteps(store, {
+    stepCount: 3,
+    dispatched: false,
+  });
+  // A gate saved with the plan is `queued` too until startRun parks it.
+  const [gate] = await store.createSteps(run.runId, [
+    { title: 'Approve blast radius', workerType: 'approval', input: {}, dependsOn: [] },
+  ]);
+  assert.equal(run.status, 'planning');
+
+  const { deps, stepQueue, effectQueue } = createWatchdogDeps(store, {
+    now: clock.now,
+  });
+  const watchdog = createWatchdog(deps);
+  // The scheduled trigger fires every five minutes. Twelve passes is an
+  // hour: well past the ten-minute queued rule, the 12-minute retry
+  // window and three attempts.
+  for (let pass = 0; pass < 12; pass += 1) {
+    clock.advance(5 * 60 * 1000);
+    const summary = await watchdog.run();
+    assert.deepEqual(summary.retriedSteps, [], `pass ${pass} retried`);
+    assert.deepEqual(summary.failedSteps, [], `pass ${pass} failed`);
+    assert.deepEqual(summary.errors, [], `pass ${pass} errors`);
+    for (const skipped of summary.skippedSteps) {
+      assert.equal(skipped.reason, 'not-dispatched');
+    }
+  }
+
+  assert.equal(stepQueue.calls.length, 0);
+  assert.equal(effectQueue.calls.length, 0);
+  assert.equal((await store.getRun(run.runId)).status, 'planning');
+  for (const saved of [...steps, gate]) {
+    const row = await store.getStep(saved.stepId);
+    assert.equal(row.status, 'queued');
+    assert.equal(row.attempt, 0);
+    assert.equal(row.deadlineAt, undefined);
+    assert.equal(row.stallCount, undefined);
+  }
+  const lessons = await listLessons({ projectKey: 'PAY' }, { store, now: clock.now });
+  assert.deepEqual(lessons, []);
+});
+
+test('a really stuck running step still gets a retry and one watchdog lesson', async () => {
+  const { listLessons } = await import('../../memory/lessons.js');
+  const clock = createClock();
+  const store = createMemoryStore({ now: clock.now });
+  const { run, steps } = await createRunWithSteps(store, { stepCount: 2 });
+  await markRunningOverdue(store, steps[0], { now: clock.now(), attempt: 0 });
+
+  const { deps, stepQueue } = createWatchdogDeps(store, { now: clock.now });
+  const watchdog = createWatchdog(deps);
+  const first = await watchdog.run();
+  assert.deepEqual(first.retriedSteps, [
+    { runId: run.runId, stepId: steps[0].stepId, attempt: 1 },
+  ]);
+  assert.deepEqual(stepQueue.calls, [
+    { runId: run.runId, stepId: steps[0].stepId, attempt: 1 },
+  ]);
+
+  let lessons = await listLessons({ projectKey: 'PAY' }, { store, now: clock.now });
+  assert.equal(lessons.length, 1);
+  assert.equal(lessons[0].kind, 'watchdog-retry');
+  assert.equal(lessons[0].status, 'proposed');
+  assert.equal(lessons[0].runId, run.runId);
+  assert.equal(lessons[0].cause, 'stuck step "Step 1" (research)');
+  assert.match(lessons[0].summary, /The watchdog retried it\.$/);
+
+  // The worker claims the retry and hangs again. The second lesson merges
+  // into the first: the merge key is the cause, which is unchanged.
+  clock.advance(RETRY_DEADLINE_MS + 1);
+  await markRunningOverdue(store, steps[0], { now: clock.now(), attempt: 1 });
+  const second = await watchdog.run();
+  // Step 2 was dispatched and never claimed, and it is now past the
+  // ten-minute queued rule, so it is retried too, but without a lesson.
+  assert.deepEqual(second.retriedSteps, [
+    { runId: run.runId, stepId: steps[0].stepId, attempt: 2 },
+    { runId: run.runId, stepId: steps[1].stepId, attempt: 1 },
+  ]);
+  lessons = await listLessons({ projectKey: 'PAY' }, { store, now: clock.now });
+  assert.equal(lessons.length, 1);
+});
+
+test('re-queuing a step that no worker claimed retries it without a lesson', async () => {
+  const { listLessons } = await import('../../memory/lessons.js');
+  const clock = createClock();
+  const store = createMemoryStore({ now: clock.now });
+  const { run, steps } = await createRunWithSteps(store);
+
+  // Dispatched, pushed, never claimed: the queue event was lost.
+  clock.advance(STUCK_QUEUED_MS + 1);
+  const { deps, stepQueue } = createWatchdogDeps(store, { now: clock.now });
+  const summary = await createWatchdog(deps).run();
+  assert.deepEqual(stepQueue.calls, [
+    { runId: run.runId, stepId: steps[0].stepId, attempt: 1 },
+  ]);
+  assert.equal(summary.retriedSteps.length, 1);
+  const lessons = await listLessons({ projectKey: 'PAY' }, { store, now: clock.now });
+  assert.deepEqual(lessons, []);
 });
