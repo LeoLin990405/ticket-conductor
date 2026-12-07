@@ -201,6 +201,9 @@ const LIVE_MEMORY = [
 const CHANGED_NOT_YET_LIVE = [
   '- Draft the refund API: 3 acceptance criteria. First: A partial refund cannot exceed the captured amount.',
   '- Check the payment capture dependency: 1 linked issue on PAY-1; 1 not done, 0 blocking. None of them mentions "capture".',
+  // Live on run f70cb77e (PAY-110, development 5.46.0) this line ended at
+  // "No linked issues on PAY-21.". The last sentence is new.
+  '- Check the unknown dependency in PAY-21: No linked issues on PAY-21. No dependency is recorded for it in Jira yet.',
 ];
 
 test('L4 on PAY-1: the blast radius appends one gate and every step waits for it', () => {
@@ -319,7 +322,7 @@ test('PAY-1 with live PAY-21, model off: wave 1 spawns one check-deps and the me
     'The wave covered the goal and left no follow-up, so the run stops.',
     '',
     'What the wave found',
-    '- Check the unknown dependency in PAY-21: No linked issues on PAY-21.',
+    '- Check the unknown dependency in PAY-21: No linked issues on PAY-21. No dependency is recorded for it in Jira yet.',
     '',
     'You decide',
     'The lead is stopping the run. A summary comment follows.',
@@ -338,7 +341,7 @@ test('PAY-1 with live PAY-21, model off: wave 1 spawns one check-deps and the me
     '- Check the duplicate webhook bug: 1 linked issue on PAY-1; 1 not done, 0 blocking. None of them mentions "duplicate".',
     '- List decisions to remember: Found 6 related issues: PAY-21 Refund capture has an unknown dependency on the settlement batch; PAY-6 Confirm dependency on payment capture; PAY-5 Duplicate refund webhook…',
     '- Approve blast radius: approved.',
-    '- Check the unknown dependency in PAY-21: No linked issues on PAY-21.',
+    '- Check the unknown dependency in PAY-21: No linked issues on PAY-21. No dependency is recorded for it in Jira yet.',
   ].join('\n'));
   assert.doesNotMatch(comment.bodyText, NOT_FOR_READERS);
   // The offline text carries every line seen live, word for word.

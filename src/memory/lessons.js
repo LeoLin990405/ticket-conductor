@@ -778,7 +778,7 @@ export async function recordFailureLesson(input, deps) {
   const goal = typeof run.goal === 'string' ? run.goal : '';
   const outcome = kind === 'watchdog-retry' ? 'retried' : status;
   const summary = kind === 'watchdog-retry'
-    ? `${capitalize(outcomeClause(cause, outcome))} while working on "${goal}". The watchdog retried it.`
+    ? `${capitalize(outcomeClause(cause, outcome))} while working on "${withoutFullStop(goal)}". The watchdog retried it.`
     : failureSummary({ cause, title, workerType, status, outcome, message, goal });
   return addLesson({
     projectKey: run.projectKey,
@@ -813,11 +813,23 @@ function failureSummary(parts) {
   const lead = access
     ? `${capitalize(outcomeClause(parts.cause, parts.outcome))}. ${capitalize(named)} ${parts.status}.`
     : `${capitalize(outcomeClause(named, parts.outcome))}${reason ? `: ${endSentence(reason)}` : '.'}`;
-  const goalText = stripInstruction(parts.goal).replace(/\s+/g, ' ').trim();
+  const goalText = withoutFullStop(stripInstruction(parts.goal).replace(/\s+/g, ' ').trim());
   const goal = goalText
     ? ` The goal was "${clipWords(goalText, 160)}".`
     : '';
   return `${lead}${goal}`;
+}
+
+/**
+ * A goal quoted mid-sentence loses its own closing full stop, so the
+ * sentence that quotes it does not end `."."`. A question or exclamation
+ * mark stays: it is part of what the person typed.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+function withoutFullStop(text) {
+  return String(text || '').replace(/[\s.]+$/, '');
 }
 
 /** @param {string} text @returns {string} */

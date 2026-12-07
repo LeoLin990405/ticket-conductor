@@ -187,9 +187,13 @@ export function parsePlanSteps(raw) {
     try {
       steps = JSON.parse(raw);
     } catch (error) {
-      throw new StoreValidationError(
-        `stepsJson is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      // A short fragment such as "[{" is a plan whose text was cut off
+      // before it reached the action (seen on a Rovo Plan split card,
+      // development 5.45.0). Quote it, so the reply says what arrived.
+      const text = raw.trim();
+      throw new StoreValidationError(/^[[{]/.test(text) && text.length <= 24
+        ? `stepsJson is not valid JSON: it is only "${text}", so the plan was cut off`
+        : `stepsJson is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   if (!Array.isArray(steps)) {
