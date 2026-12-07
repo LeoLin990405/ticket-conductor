@@ -107,7 +107,11 @@ test('check-deps names the linked issue that mentions the step subject', () => {
   );
   // A title with no subject of its own adds nothing.
   assert.equal(depsFocus({ title: 'Check implementation dependencies' }, RECORDING_GOAL, links), '');
-  assert.equal(depsFocus({ title: 'Check the unknown dependency in PAY-21' }, RECORDING_GOAL, []), '');
+  // No subject and no links: the last sentence says what the empty link
+  // list proves (PAY-110 on PAY-21 read only "No linked issues on PAY-21.").
+  assert.equal(depsFocus({ title: 'Check the unknown dependency in PAY-21' }, RECORDING_GOAL, []), 'No dependency is recorded for it in Jira yet.');
+  // With links and no subject, the count sentence is the whole line.
+  assert.equal(depsFocus({ title: 'Check the unknown dependency in PAY-21' }, RECORDING_GOAL, links), '');
 });
 
 test('check-deps checks an issue key the step input names, inside the project only', async () => {

@@ -537,13 +537,23 @@ function unionCriteria(planCriteria, modelCriteria) {
  * run summary showed the same "First:" line twice (live, development
  * 5.45.0). Each spec now opens with its own step.
  *
+ * The run goal is not a criterion. On PAY-103 (run f70cb77e, development
+ * 5.46.0) the goal "Refunds are idempotent on the payment id, with one
+ * ledger line and a webhook that keeps the original line." was listed as
+ * criterion 2, and the Epic's "A refund is idempotent on the payment id."
+ * as criterion 3: the same rule twice, and the goal read as a test. A
+ * line that is the whole goal is skipped. It is kept only when no other
+ * line is left, so a spec with nothing else still names what it is for.
+ * Two lines that differ only in "refund"/"refunds" count as one rule.
+ *
  * @param {string} ownText The step's input text, or '' when the plan gave none.
  * @param {string[]} epicRules Rule sentences of the Epic, in the Epic's order.
  * @param {string} stepText Step title and description, to rank the Epic rules.
  * @param {number} max
+ * @param {string} [goal] The run goal, without the agent's instruction.
  * @returns {string[]}
  */
-export function stepCriteria(ownText, epicRules, stepText, max = 3) {
+export function stepCriteria(ownText, epicRules, stepText, max = 3, goal = '') {
   // `rulesOnly`: a step input with no rule in it ("POST /refunds.") adds
   // nothing here. Its words still rank the Epic rules below.
   const own = ownText ? goalRequirements(ownText, max, { rulesOnly: true }) : [];
@@ -558,12 +568,50 @@ export function stepCriteria(ownText, epicRules, stepText, max = 3) {
   }
   /** @type {string[]} */
   const chosen = [];
+  /** @type {string[]} */
+  const goalLines = [];
   for (const sentence of [...own, ...ranked]) {
     if (chosen.length >= max) break;
-    if (chosen.some((other) => other === sentence || sameRule(other, sentence))) continue;
+    if (isWholeGoal(sentence, goal)) {
+      goalLines.push(sentence);
+      continue;
+    }
+    if (chosen.some((other) => other === sentence || sameRule(singular(other), singular(sentence)))) continue;
     chosen.push(sentence);
   }
-  return chosen;
+  return chosen.length > 0 ? chosen : goalLines.slice(0, Math.min(1, max));
+}
+
+/**
+ * True when a criterion line is the run goal itself. `goalRequirements`
+ * may cut a long sentence with "…", so a cut line matches the goal's start.
+ *
+ * @param {string} sentence
+ * @param {string} goal
+ * @returns {boolean}
+ */
+function isWholeGoal(sentence, goal) {
+  const flat = (/** @type {string} */ text) => String(text || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[\s.!?;:,]+$/, '')
+    .toLowerCase();
+  const line = flat(sentence);
+  const whole = flat(stripPlaybookName(goal).goal);
+  if (!line || !whole) return false;
+  if (line === whole) return true;
+  return line.endsWith('…') && line.length > 40 && whole.startsWith(line.slice(0, -1).trimEnd());
+}
+
+/**
+ * "Refunds are idempotent" and "A refund is idempotent" say one rule. Only
+ * for comparing; the spec shows each line as written.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+function singular(text) {
+  return String(text || '').replace(/\b(\p{L}{3,})s\b/gu, '$1');
 }
 
 /**
@@ -608,6 +656,7 @@ export async function composeDraft(step, ctx) {
       goalRequirements(requirementText(goal, epic?.description)),
       `${step.title} ${description}`,
       3,
+      goal,
     );
   const criteria = planCriteria.length > 0 ? planCriteria : goalCriteria;
   const context = typeof input.context === 'string' ? input.context : '';
@@ -840,10 +889,17 @@ function keyNamedByStep(step, projectKey) {
  * already uses ("payment", "refunds") are left out: every step shares
  * them, so they do not say what this step checks.
  *
+ * A step whose title names no subject of its own ("Check the unknown
+ * dependency in PAY-21", the lead's follow-up) still gets a last sentence
+ * when the issue has no links: that is what the step checked. Before,
+ * PAY-110 read only "No linked issues on PAY-21." (run f70cb77e,
+ * development 5.46.0).
+ *
  * @param {import('../store/types.js').Step} step
  * @param {unknown} goal
  * @param {Array<{key: string, summary?: string}>} links
- * @returns {string} One sentence, or '' when the step names no subject.
+ * @returns {string} One sentence, or '' when the step names no subject
+ *   and the issue has links (the count sentence already says it all).
  */
 export function depsFocus(step, goal, links) {
   const goalStems = new Set(depsWords(stripPlaybookName(stripInstruction(String(goal || ''))).goal).map(depsStem));
@@ -862,7 +918,14 @@ export function depsFocus(step, goal, links) {
     shown.push(word);
     if (shown.length >= 2) break;
   }
-  if (shown.length === 0) return '';
+  if (shown.length === 0) {
+    if (links.length > 0) return '';
+    // Only what an empty link list proves: Jira records no issue this one
+    // waits on, not that nothing blocks the work outside Jira. Never the
+    // words "unknown dependency": the lead (`leadLoop`) reads them in a
+    // step summary as a new finding and would spawn the same check again.
+    return 'No dependency is recorded for it in Jira yet.';
+  }
   const stems = new Set(allWords.map(depsStem));
   for (const link of links) {
     const hit = depsWords(link.summary).find((word) => stems.has(depsStem(word)));
