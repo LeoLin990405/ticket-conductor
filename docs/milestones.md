@@ -104,6 +104,19 @@ Decision 2026-12-04, made for the owner on request: the model stays off for the 
 
 ## Status log
 
+- **Model-off copy fixes, merged and checked live, 2026-12-07** — #142, #144, #146 and #143 squash-merged in that order (main 87fade0, CI green on each), and deployed to development as 5.45.0 on the owner's "Deploy dev + check". `CONDUCTOR_LLM` is still off. Production is still 2.8.0, without #135 to #146.
+  - **Run `b8ae342f` on PAY-1**, from a new Ticket Conductor chat with line L4 of docs/RECORDING.md ending "Save the plan and start it.". Six child issues and the approval gate, PAY-86 to PAY-92. After PAY-92 moved to Done (read back as Done through the Jira API), wave 1 ran, the lead spawned PAY-93 for the PAY-21 fixture, and the run finished "8 of 8 planned steps done · summary done", 0 of 28 AI calls.
+    - Approval child PAY-92: "To approve, move this issue to Done. The steps that wait for it start after that."
+    - Research child PAY-87: "Allowed tools: Jira search" and "Limits: 4 Jira lookups, 2 KB of output, 1 automatic fix".
+    - Panel before approval: "0 of 7 steps done · 1 waiting for approval · 6 waiting for earlier steps". Blast table Where column: Child issue "Find refund work already on this Epic".
+    - Panel after the run: "Each step except the approval wrote its result as a comment on its own child issue."
+    - `[Conductor wave]` and `[Conductor memory]` list "Approve blast radius: approved"; no Epic comment contains "Transitioned to Done". Memory: "Run "Ship payment refunds" completed 7 steps."
+  - **Run `96c3add3` on PAY-1**, two typed steps (risk-review and test-plan) and no gate, to reach the skill comments that L4 does not produce. PAY-94: "5 risks to check:" and "Source: built-in rules from skills/risk-review.md, no model call.". PAY-95: "5 test cases:" and "Source: built-in rules from skills/test-plan.md, no model call.". Both lists open with the same first line (the duplicate webhook rule); not changed here.
+  - **Not checked live.** Removing "Plan and run this Epic:" from the goal (#146 items 3 and 4): both runs were typed with a plain goal, so that path has only its unit tests.
+  - Comments and child issues were read through the Jira REST API; panel lines from the screen.
+  - **Usage** (console, up to 1 hour behind): KVS reads 0.0236 GB, writes 0.0032 GB, functions 387.1 GB-s, LLM 0, $0.
+  - **Left on the site.** PAY-86 to PAY-95, runs `b8ae342f` and `96c3add3` and their five PAY-1 comments join the 12-13 cleanup (demo/seed.md section 7).
+
 - **Gate line fix, merged and checked live, 2026-12-06 (night)** — #140 squash-merged as f96219f with CI green, and deployed to development as 5.44.0 on the owner's "Deploy dev + check". Production is still 2.8.0, without #135 to #140.
   - **Run `8fc9d5d6` on PAY-1**, from a new Ticket Conductor chat with line L4 of docs/RECORDING.md ending "Save the plan and start it.". The Plan split card showed the typed goal and the six typed steps; no saved playbook replaced them.
     - Six child issues and the approval gate, PAY-78 to PAY-84. The panel read "Move PAY-84 to Done to approve "Approve blast radius"", and steps 0 to 5 read "waits for step 6".
