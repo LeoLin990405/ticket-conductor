@@ -104,8 +104,18 @@ Decision 2026-12-04, made for the owner on request: the model stays off for the 
 
 ## Status log
 
+- **Gate line fix, merged and checked live, 2026-12-06 (night)** — #140 squash-merged as f96219f with CI green, and deployed to development as 5.44.0 on the owner's "Deploy dev + check". Production is still 2.8.0, without #135 to #140.
+  - **Run `8fc9d5d6` on PAY-1**, from a new Ticket Conductor chat with line L4 of docs/RECORDING.md ending "Save the plan and start it.". The Plan split card showed the typed goal and the six typed steps; no saved playbook replaced them.
+    - Six child issues and the approval gate, PAY-78 to PAY-84. The panel read "Move PAY-84 to Done to approve "Approve blast radius"", and steps 0 to 5 read "waits for step 6".
+    - After PAY-84 moved to Done (read back as Done through the Jira API), wave 1 ran, the lead spawned PAY-85 for the PAY-21 fixture, and the run finished "8 of 8 planned steps done · summary done", 0 of 28 AI calls.
+    - `[Conductor wave]`, wave 1: "Approve blast radius: approved". Before #140 this line read "Approve blast radius: Transitioned to Done".
+    - `[Conductor memory]`: "Run "Ship payment refunds" completed 7 steps." and "Approve blast radius: approved." The run is named after the Epic's title, not the typed goal: `composeSummary` prefers the Epic summary when the worker read it. That is the existing design.
+    - None of the three new Epic comments contains "Transitioned to Done". The comments were read through the Jira REST API, not from the screen.
+  - **Usage** (console, up to 1 hour behind): KVS reads 0.0218 GB, writes 0.0032 GB, functions 342.1 GB-s, LLM 0, $0.
+  - **Left on the site.** PAY-78 to PAY-85, run `8fc9d5d6` and its three PAY-1 comments join the 12-13 cleanup (demo/seed.md section 7).
+
 - **Follow-ups, 2026-12-06 (night)** — Two open items from the live checks.
-  - **Gate line in the wave report, fixed in this PR.** `stepGist` fell back to the gate's `output.note`, which the approval trigger writes as "Transitioned to Done". So the wave 1 report on run `fb2d88d3` read "Approve blast radius: Transitioned to Done" while the run summary read "approved". `digestLine` in `src/run/digest.js` now writes "approved" for every approved gate. Unit test in `src/worker/__tests__/epicComments.test.js`. Not re-run live.
+  - **Gate line in the wave report, fixed in this PR.** `stepGist` fell back to the gate's `output.note`, which the approval trigger writes as "Transitioned to Done". So the wave 1 report on run `fb2d88d3` read "Approve blast radius: Transitioned to Done" while the run summary read "approved". `digestLine` in `src/run/digest.js` now writes "approved" for every approved gate. Unit test in `src/worker/__tests__/epicComments.test.js`. Checked live on run `8fc9d5d6`, see the entry above.
   - **The one-step card, closed as Rovo rendering.** No action in `manifest.yml` takes `workerType`, `input` and `dependsOn` as inputs. The "Please review" card text is Rovo's own summary of a pending call, and its labels changed between cards the same day ("Type: Research", "Steps JSON:", "Worker type:"). So the card was most likely a `plan-split` call that Rovo summarized from its one step. It was cancelled, so no action ran and the logs have no call to confirm which. Nothing to fix in the app.
   - **Local clean-up.** Removed the four merged session worktrees under `/Users/leo/tc-wt` and `/Users/leo/tc-worktrees`, and their local branches. Each was clean apart from `node_modules`, and #122 to #125 had merged them. Archived the 13 finished parallel sessions (#103 to #137); they can be restored.
 
