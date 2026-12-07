@@ -212,3 +212,52 @@ export function nextPollDelayMs(input) {
   }
   return Math.min(POLL_MAX_MS, previous * 2);
 }
+
+/**
+ * How many runs "Runs on this Epic" lists. `getRunsForIssue` reads up to
+ * this many rows in one KVS query (`RUNS_LISTED` in
+ * `src/resolvers/panelData.js`), so listing all of them costs no extra
+ * read. The list showed 6 while the runbook said 20 (dress rehearsal
+ * 2026-12-07), and an older run dropped off after six newer ones.
+ *
+ * @constant {number}
+ */
+export const RUN_CHOICES_MAX = 20;
+
+/**
+ * The run a load shows: the preferred run when it is still listed, else
+ * the newest. `runs` is newest first, as `getRunsForIssue` returns it.
+ *
+ * @template {{runId?: string}} T
+ * @param {T[]} runs
+ * @param {string} [preferred]
+ * @returns {T|undefined}
+ */
+export function runToShow(runs, preferred) {
+  const list = Array.isArray(runs) ? runs : [];
+  if (preferred) {
+    const match = list.find((item) => item?.runId === preferred);
+    if (match) return match;
+  }
+  return list[0];
+}
+
+/**
+ * The run Refresh keeps after the person picks one under "Runs on this
+ * Epic". Picking the newest run means "follow the newest", so it pins
+ * nothing and a later Refresh moves on to a run saved after it. Any older
+ * run stays pinned until the person picks the newest again.
+ *
+ * Before this, Refresh passed the run on screen, so a run saved in Rovo
+ * after the panel loaded never showed without a page reload (dress
+ * rehearsal 2026-12-07, shots 2 and 4).
+ *
+ * @param {string} runId
+ * @param {Array<{runId?: string}>} runs Newest first.
+ * @returns {string} The run id to keep, or '' to follow the newest.
+ */
+export function pinnedRunAfterPick(runId, runs) {
+  if (!runId) return '';
+  const newest = Array.isArray(runs) && runs.length > 0 ? runs[0]?.runId : '';
+  return runId === newest ? '' : runId;
+}

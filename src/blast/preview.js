@@ -1454,6 +1454,71 @@ function countPhrase(count, one, many) {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+/**
+ * "0, 1 and 2". Same joining as the gate note has always used.
+ *
+ * @param {string[]} items
+ * @returns {string}
+ */
+function andList(items) {
+  return items.length > 1
+    ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+    : items.join('');
+}
+
+/**
+ * The gate note names the waiting steps with their titles up to this many.
+ * L4's gate holds six steps; six titles made a paragraph, so past this the
+ * note lists step numbers and the plan graph beside it has the titles.
+ */
+const GATE_NOTE_TITLES_MAX = 3;
+
+/**
+ * The gate note for a plan that already has an approval step. The panel
+ * passes the run's stored steps (`loadRun`); the card alone has no
+ * `dependsOn`, so it cannot say which steps wait. An open gate is picked
+ * before an approved one. Null when the plan has no approval step.
+ *
+ * `childIssueKey` is set once Dispatch run has created the approval issue.
+ * Before that the note says the issue comes with the run.
+ *
+ * @param {unknown} steps
+ * @returns {{open: boolean, text: string}|null}
+ */
+function existingGateNote(steps) {
+  const list = Array.isArray(steps) ? steps : [];
+  const gates = list.filter((step) => step?.workerType === 'approval' && Number.isInteger(step?.idx));
+  if (gates.length === 0) return null;
+  const gate = gates.find((step) => step.status !== 'done') ?? gates[gates.length - 1];
+  const open = gate.status !== 'done';
+  const title = typeof gate.title === 'string' && gate.title.trim() ? gate.title.trim() : 'Approve blast radius';
+  const key = typeof gate.childIssueKey === 'string' ? gate.childIssueKey.trim() : '';
+  const behind = list
+    .filter((step) => Number.isInteger(step?.idx)
+      && Array.isArray(step.dependsOn)
+      && step.dependsOn.includes(gate.idx))
+    .sort((left, right) => left.idx - right.idx);
+  const withTitles = behind.length <= GATE_NOTE_TITLES_MAX;
+  const named = andList(behind.map((step) => (
+    withTitles && typeof step.title === 'string' && step.title.trim()
+      ? `${step.idx} ("${step.title.trim()}")`
+      : String(step.idx)
+  )));
+  const one = behind.length === 1;
+  if (!open) {
+    const moved = key ? `${key} was moved to Done` : 'its child issue was moved to Done';
+    const started = behind.length > 0 ? `, so ${one ? 'step' : 'steps'} ${named} could start` : '';
+    return { open: false, text: `Step ${gate.idx} ("${title}") was approved: ${moved}${started}.` };
+  }
+  const waits = behind.length > 0
+    ? ` ${one ? 'Step' : 'Steps'} ${named} ${one ? 'waits' : 'wait'} for a person to approve it first.`
+    : '';
+  const how = key
+    ? ` To approve, move ${key} to Done.`
+    : ' To approve, move its child issue to Done; that issue is created when the run starts.';
+  return { open: true, text: `Step ${gate.idx} ("${title}") is the approval gate.${waits}${how}` };
+}
+
 /** Run statuses after which nothing else is dispatched (`stateMachine.js`). */
 const FINISHED_RUN_STATUSES = Object.freeze(['done', 'blocked', 'failed']);
 
@@ -1565,8 +1630,11 @@ function progressSummary(card, progress, waveNote) {
  * steps that are not done (a done step drops out of the rows), and a live
  * run on 2026-12-04 read "6 new child issues" while 8 already existed.
  *
+ * `progress.steps` are the run's stored steps. They carry the approval
+ * step and its `dependsOn` edges, which the gate note reads.
+ *
  * @param {object} card
- * @param {{runStatus?: string, effects?: Array<{kind?: string, status?: string, requestKey?: string}>}} [progress]
+ * @param {{runStatus?: string, effects?: Array<{kind?: string, status?: string, requestKey?: string}>, steps?: Array<object>}} [progress]
  * @returns {{title: string, appearance: 'information'|'warning', summary: string, gateNote: string, head: object, rows: object[]}}
  */
 export function panelModel(card, progress = {}) {
@@ -1610,18 +1678,28 @@ export function panelModel(card, progress = {}) {
     if (title) titleAt.set(write.stepIdx, title);
   }
   const named = waitFor.map((idx) => (titleAt.has(idx) ? `${idx} ("${titleAt.get(idx)}")` : String(idx)));
-  const waitList = named.length > 1
-    ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`
-    : named.join('');
+  const waitList = andList(named);
+  // The card is recomputed from the stored steps. `applyBlastGate` already
+  // appended the approval step at plan split, so `buildGate` sees it and
+  // `gate.insert` is false on every stored plan: the note below the
+  // `insert` branch never showed (dress rehearsal 2026-12-07, shot 5). The
+  // note for a plan that has its gate comes from the stored steps instead.
+  const stored = existingGateNote(progress?.steps);
+  const insertNote = card?.gate?.insert
+    ? (card.gate.fits
+      ? `This plan makes many changes or edits existing issues, so ${waitFor.length === 1 ? 'step' : 'steps'} ${waitList} ${waitFor.length === 1 ? 'waits' : 'wait'} for a person to approve first. To approve, move the approval issue to Done.`
+      : 'This plan makes many changes or edits existing issues, but it already has the maximum of 8 steps, so no approval step can be added. Your confirmation of the plan in Rovo is the approval.')
+    : '';
+  // An approval step in the stored plan wins over `gate.insert`. Once it is
+  // approved, the steps behind it still score, so `buildGate` would ask for
+  // a new gate and the insert note would say they still wait.
+  const gateNote = stored ? stored.text : insertNote;
+  const warn = stored ? stored.open : card?.gate?.insert === true;
   return {
     title: 'Blast radius: what this run changes in Jira',
-    appearance: card?.gate?.insert ? 'warning' : 'information',
+    appearance: warn ? 'warning' : 'information',
     summary,
-    gateNote: card?.gate?.insert
-      ? (card.gate.fits
-        ? `This plan makes many changes or edits existing issues, so ${waitFor.length === 1 ? 'step' : 'steps'} ${waitList} ${waitFor.length === 1 ? 'waits' : 'wait'} for a person to approve first. To approve, move the approval issue to Done.`
-        : 'This plan makes many changes or edits existing issues, but it already has the maximum of 8 steps, so no approval step can be added. Your confirmation of the plan in Rovo is the approval.')
-      : '',
+    gateNote,
     head: {
       cells: [
         { key: 'kind', content: 'Change' },

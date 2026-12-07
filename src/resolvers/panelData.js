@@ -52,6 +52,13 @@ export function issueKeyFrom(request) {
 }
 
 /**
+ * Runs `getRunsForIssue` reads for one Epic, newest first, in one KVS
+ * query. The panel lists all of them (`RUN_CHOICES_MAX` in
+ * `src/frontend/poll.js`).
+ */
+export const RUNS_LISTED = 20;
+
+/**
  * @param {string} issueKey
  * @param {typeof listRunsByEpic} [listRuns]
  */
@@ -59,7 +66,7 @@ export async function loadRunsForIssue(issueKey, listRuns = listRunsByEpic) {
   if (!issueKey) {
     return { issueKey: '', runs: [] };
   }
-  const runs = await listRuns(issueKey, { limit: 20 });
+  const runs = await listRuns(issueKey, { limit: RUNS_LISTED });
   return {
     issueKey,
     runs: runs.map((run) => ({
@@ -112,13 +119,13 @@ export async function loadRun(runId) {
     .filter((effect) => effect.status === 'applied')
     .map((effect) => effect.requestKey);
   // After dispatch the summary counts what is made and what is left from
-  // these same effect rows.
+  // these same effect rows. The gate note reads the same stored steps.
   const blast = panelModel(previewBlastRadius({
     run,
     steps,
     planCard,
     appliedRequestKeys,
-  }), { runStatus: run.status, effects });
+  }), { runStatus: run.status, effects, steps });
   // Same steps this load already fetched. The panel badge only formats
   // these numbers. It does not query KVS again, and nothing is written
   // back onto the run.
