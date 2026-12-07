@@ -190,7 +190,14 @@ test('PAY-2 model off: the [Conductor wave] report says what was flagged and wha
     .filter((block) => block.type === 'paragraph')
     .map((block) => block.content[0].text);
   assert.deepEqual(paragraphs, ['Report back, you decide.', 'Wave 1 finished (5 steps).', decision.why]);
-  const found = report.bodyAdf.content[4].content.map((item) => item.content[0].content[0].text);
+  // The two headings are in the ADF, each right above its list.
+  const headings = report.bodyAdf.content
+    .map((block, at) => (block.type === 'heading' ? [block.content[0].text, at] : null))
+    .filter(Boolean);
+  assert.deepEqual(headings.map(([text]) => text), ['[Conductor wave]', 'What the wave found', 'You decide']);
+  const foundAt = headings[1][1] + 1;
+  assert.equal(report.bodyAdf.content[foundAt].type, 'bulletList');
+  const found = report.bodyAdf.content[foundAt].content.map((item) => item.content[0].content[0].text);
   assert.equal(found.length, 6);
   assert.ok(found.every((line) => !NOT_FOR_READERS.test(line)), found.join('\n'));
 
