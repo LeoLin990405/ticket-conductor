@@ -21,9 +21,10 @@ Jira 即账本 · 确认后才创建 · Jira 副作用幂等 · Watchdog 自动�
 > [!NOTE]
 > **当前状态。** Codegeist 2026 参赛作品。两个 agent、七个 action、两个队列 consumer、Watchdog、
 > Flight Recorder 与模拟测试框架都在本仓库里。首批 live 端到端运行已于 2026-12-03 在一个 development
-> 站点上通过（见 [`docs/milestones.md`](docs/milestones.md)）。production 2.7.0（2026-12-05 部署）
+> 站点上通过（见 [`docs/milestones.md`](docs/milestones.md)）。production 2.8.0（2026-12-06 部署）
 > 以 `CONDUCTOR_LLM=off` 运行，也就是评委安装的那个构建。目前还没有任何安装，安装链接分享出来后会放在
-> Devpost 页面上。
+> Devpost 页面上。面板计划行的提示和两条 Epic 评论的直白措辞（见下面第 5、6 步）已在 `main` 上，
+> 并于 2026-12-06 在 development 5.44.0 上 live 检查过；production 2.8.0 还没有这些改动。
 
 ## ✨ 特性
 
@@ -36,7 +37,7 @@ Jira 即账本 · 确认后才创建 · Jira 副作用幂等 · Watchdog 自动�
 - **Flight Recorder。** 每次 run 都有一条 append-only 的 `event` 记录，支撑对今天 Jira 的 dry-run 回放，以及从某个 step fork。
 - **记忆会影响下一次计划。** run 结束后写一条 `[Conductor memory]` 评论；召回的记忆注入时受 1,536 字节预算约束。
 - **Blast radius 预览。** `previewBlastRadius` 在 dispatch 之前就列出这次计划会产生哪些 Jira 写入。
-- **有模拟测试。** 54 个 `node --test` 测试文件，包括 KVS、队列、Jira REST、Confluence CQL 与 `@forge/llm` 的内存 fake，以及逐场景的 KVS 字节预算。
+- **有模拟测试。** 69 个 `node --test` 测试文件，包括 KVS、队列、Jira REST、Confluence CQL 与 `@forge/llm` 的内存 fake，以及逐场景的 KVS 字节预算。
 
 ## 🧑‍⚖️ 试用（评委）
 
@@ -51,15 +52,23 @@ Epic 文本、Jira 搜索和固定的检查清单。
    因为那里的子任务不能直接挂在 Epic 下。想用演示数据的话，
    照 [`demo/seed.md`](demo/seed.md) 做：项目 `PAY`，Epic 为 "Ship payment refunds"。
 3. 打开这个 Epic。在工单的 **Agents** 菜单里选 **Ticket Conductor**，或者打开 Rovo 对话后在那里选它。
-   让它为这个 Epic 做计划。它会回复一份计划，并在保存前先征求你的同意。
+   让它为这个 Epic 做计划，并用你自己的话说出目标（goal）。它会回复一份计划，并在保存前先征求你的同意。
+   agent 读不了 Jira 工单，所以你不说目标时，目标取对话里出现的 Epic 描述；描述不在对话里时，取 Epic
+   的摘要行（summary），并且它会说明这一点。prompt 要求它永远不把召回的记忆当作目标，但这只是 prompt
+   规则：在 development 上的一次 live 检查里，它仍然用一条召回的决定拼出了目标。所以确认前请先看
+   **Plan split** 卡片上的目标。只有你要求保存、命名或复用 playbook 时，它才会把计划命名为 playbook。
 4. 接受 Rovo 的两次确认：**Plan split** 保存计划，**Dispatch run** 启动执行。Dispatch 之前 Jira
    里不会创建任何东西。
 5. 打开 Epic 上的 **Conductor run** 面板（标题下方的应用按钮）。如果计划要创建的工单很多，run 会停在
-   一张名为 "Approve blast radius" 的审批子工单上。把这张工单移到 Done，run 才会继续。
+   一张名为 "Approve blast radius" 的审批子工单上。它的计划行写着 "waits for a person to move PAY-84
+   to Done"，排在它后面的 step 写着 "waits for step 6"（key 和 step 编号换成你的审批 step 的）。
+   把这张工单移到 Done，run 才会继续。
 6. 大约一分钟内，每个 step 都会有一张带一条评论的子工单。面板会显示进度（"1 of 3 steps done · 1 running ·
    1 waiting for earlier steps"）。计划里的 step 全部完成后，会追加一个汇总 step，这一行变成
    "3 of 3 planned steps done · summary done"。随后面板显示 **Run finished** 横幅，列出创建的子工单。
-   Epic 上会出现一份 `[Conductor wave]` 报告和一条 `[Conductor memory]` 评论。
+   Epic 上会出现一份 `[Conductor wave]` 报告（"Wave 1 finished (3 steps)."）和一条 `[Conductor memory]`
+   评论（"Run "Ship payment refunds" completed 3 steps."，以 Epic 命名）。两者都用直白的话逐条列出
+   每个 step，例如 "5 risks to check. First: …"。审批 step 列为 "approved"，不计入 step 数。
 7. 想看记忆如何影响之后的计划：让 Ticket Conductor 记住一条决定（"Remember this decision for
    project PAY: a refund is idempotent on the payment id"），确认 **Record decision** 卡片，再问
    这个项目对 refund 记住了什么。模型关闭时，run 结束后不会自己存决定：能延续到下一次的只有
@@ -179,7 +188,7 @@ forge tunnel                                                                    
 
 > [!WARNING]
 > **Production 归项目所有者。** 每次 production 部署都需要所有者同意；第一次是 2026-12-03，为了让评委
-> 能拿到安装链接，最近一次是 2026-12-05 的 2.7.0。production 以 `CONDUCTOR_LLM=off` 和
+> 能拿到安装链接，最近一次是 2026-12-06 的 2.8.0。production 以 `CONDUCTOR_LLM=off` 和
 > `CONDUCTOR_APP_ENV=production` 运行，没有设置
 > `DEV_WEBTRIGGER_SECRET`。agent 仍然只部署到 development，如
 > [`docs/AGENTS-PROTOCOL.md`](docs/AGENTS-PROTOCOL.md) 所述。
@@ -286,7 +295,7 @@ npm run lint                # forge lint；需要 FORGE_EMAIL 与 FORGE_API_TOKE
 | Agent | Forge 没有 agent-to-agent 调用，所以 worker 是队列 consumer，不会被包装成 agent |
 | `rovo:mcp` | Preview，每个 app 一个；外部客户端默认关闭，需站点管理员开启 |
 | 实测证据 | [`tests/scenarios/`](tests/scenarios) 里多个场景标注 "not yet run live"，仓库不会给出相反的说法 |
-| 分发 | production 于 2026-12-03 首次部署，现为 2.7.0（2026-12-05）；Jira 已开启向任何人分享（Sharing with anyone）。还没有站点安装，安装链接也还没分享，之后会填进 Devpost 表单。没有发布到 Marketplace |
+| 分发 | production 于 2026-12-03 首次部署，现为 2.8.0（2026-12-06）；Jira 已开启向任何人分享（Sharing with anyone）。还没有站点安装，安装链接也还没分享，之后会填进 Devpost 表单。没有发布到 Marketplace |
 
 路线图来自 [`docs/milestones.md`](docs/milestones.md) 与 [`docs/novelty.md`](docs/novelty.md)：
 

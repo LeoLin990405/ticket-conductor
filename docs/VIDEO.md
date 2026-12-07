@@ -36,6 +36,8 @@ One chat. A card before the writes. A lesson that changes the next plan. A named
 
 Record on the development site in the M5 window, after [demo/seed.md](../demo/seed.md), following [docs/RECORDING.md](RECORDING.md). This page is the shot list for that later recording. It is not a claim that the cut has been filmed. This page does not change Forge variables. Record with CONDUCTOR_LLM off, the same build judges install. Every comment on camera is written by the built-in rules and ends "Source: built-in rules, no model call." (the risk-review and test-plan checklists end "Source: skill risk-review (checklist, no model call)." and the same line for test-plan). No shot depends on a model call. Cut from a running panel to the finished panel. The step deadline is 12 minutes and the watchdog interval is five minutes. Do not film either wait. Do not film the poll climbing from 2 seconds to 30 seconds. `nextPollDelayMs` refreshes a `running` or `awaiting-review` panel on its own. Cut on the next status change. Hover a lozenge for the short why, and move on.
 
+State the goal in every chat line, and read the goal on the Plan split card before confirming. The agent has no tool that reads a Jira issue: the prompt takes the goal from the user's words, else the Epic description if it is in the chat, else the Epic's summary line, never from a recalled memory. In one live check on development the goal still came from a recalled decision, so the card is the check. A goal that exactly matches the goal of one saved playbook starts from that playbook's steps.
+
 Rovo's own confirm card is what a person accepts. `dispatchRun` does not read a confirm field. `plan-split` is CREATE and `dispatch-run` is UPDATE, so the product shows that card.
 
 Undo has no Rovo action and no panel button. Start it off camera with the development webtrigger's undo body (`devDispatchWebtrigger`, which calls `planCompensations` and `enqueueCompensations`), then film the board and the Jira changes list. Put an on-screen caption "Development site only" on the undo shot and the chaos shot: a judge install cannot start either. Judges install the same model-off build this page records, so every other shot is what an install does.
@@ -67,7 +69,7 @@ The Seconds column is the picture, including a short hold after the spoken line.
 | 16 | Dispatch | Rovo reply with the run moving to running. Run tab step table, one child per step, and the step count line. | Action `dispatch-run`, `dispatchRun`, `startRun`, `runProgressCopy` |
 | 22 | Lesson, before | Lessons tab, status proposed. Then a second three-step plan whose graph matches the first. Leave it proposed. | `recordFailureLesson`, then action `plan-split` through `applyMemoriesToPlan` |
 | 22 | Approval gate on the graph | Rovo plan reply and the Run tab graph. Six seed steps plus "Approve blast radius". The lesson is still proposed. | Action `plan-split`, `applyBlastGate`, `gateInsertion` |
-| 14 | Gate stays waiting | Run tab graph and step table after dispatch. Gate child exists. Dependents are waiting. Hover the gate lozenge. | Action `dispatch-run`, `startRun`, `isApprovalGate`, `stepWhy`, `layoutDependencyGraph`, `nextPollDelayMs` |
+| 14 | Gate stays waiting | Run tab graph and step table after dispatch. Gate child exists. Dependents are waiting. Hover the gate lozenge. | Action `dispatch-run`, `startRun`, `isApprovalGate`, `planRowAfter`, `stepWhy`, `layoutDependencyGraph`, `nextPollDelayMs` |
 | 18 | Budget and critical-path ETA | Rovo reply of get-run-status while the gate is waiting. | Action `get-run-status`, `getRunStatus`, `scheduleFor`, `criticalPathOf` |
 | 20 | Approve by transitioning the child | The gate's child issue. Transition it to Done. Then the Run tab: the gate is done and a dependent leaves waiting. | Trigger `child-issue-updated`, `childIssueUpdated`, `approveGate` |
 | 20 | Replay | "Run finished" banner, then the Timeline tab flight recorder, Replay run, and the replay result. | `runStageCopy`, `buildTimeline`, `scrubTo`, action `replay-run`, `replayRun` |
@@ -92,7 +94,7 @@ Ask for the first three titles in the plan steps of [demo/seed.json](../demo/see
 
 ### Dispatch
 
-Action key `dispatch-run`. `dispatchRun` calls `startRun` in `src/run/stateMachine.js`. The returned object carries the blast-radius card on this planning transition. The panel step table shows the step number, title, type, status, retries, and the child key. Retries are 0. Under the run lozenge, `runProgressCopy` prints a count such as "1 of 3 steps done · 2 running". When the three steps are done, the summary step is added and the line reads "3 of 3 planned steps done · summary done". `runStageCopy` then shows the "Run finished" banner, which names the three child issues.
+Action key `dispatch-run`. `dispatchRun` calls `startRun` in `src/run/stateMachine.js`. The returned object carries the blast-radius card on this planning transition. The panel step table shows the step number, title, type, status, retries, and the child key. Retries are 0. Under the run lozenge, `runProgressCopy` prints a count such as "1 of 3 steps done · 2 running". When the three steps are done, the summary step is added and the line reads "3 of 3 planned steps done · summary done". `runStageCopy` then shows the "Run finished" banner, which names the three child issues. The Epic's `[Conductor memory]` comment from `buildMemoryComment` starts "Run "Ship payment refunds" completed 3 steps." and lists each step in one plain line.
 
 ### Lesson, before
 
@@ -112,13 +114,13 @@ Keep this plan at three original steps so the score stays under `BLAST_THRESHOLD
 
 Record this plan while the lesson is still proposed. Only an accepted lesson is injected, so these six steps stay as sent. Accepting first would prepend check-deps and this graph would be a different plan.
 
-Send all six plan steps from the seed. Six children score 6, which meets `BLAST_THRESHOLD`. `planSplit` calls `applyBlastGate` in `src/run/approval.js`, which calls `previewBlastRadius` and then `gateInsertion`. The appended step is titled "Approve blast radius", worker type approval, and its own dependsOn is empty. Each original step gains that index on dependsOn. Original indexes do not move. The Run tab graph from `layoutDependencyGraph` in `src/frontend/graph.js` shows the gate as "starts with the run" and the other rows as "after" the gate index.
+Send all six plan steps from the seed. Six children score 6, which meets `BLAST_THRESHOLD`. `planSplit` calls `applyBlastGate` in `src/run/approval.js`, which calls `previewBlastRadius` and then `gateInsertion`. The appended step is titled "Approve blast radius", worker type approval, and its own dependsOn is empty. Each original step gains that index on dependsOn. Original indexes do not move. The Run tab graph from `layoutDependencyGraph` in `src/frontend/graph.js` lists the gate first, because its dependsOn is empty, and the original steps below it, indented by depth. The run is still planning, so every row's hint from `planRowAfter` reads "starts after you confirm the Dispatch run card".
 
 `applyBudgetReplan` runs on this plan and leaves it. Seven work steps are inside `RUN_MAX_STEPS` (8). The critical path is the gate plus one downstream step, about 24 minutes, inside `RUN_WALL_CLOCK_MS`. The reason on that pass is within-budget. This merge is not the stall event `replan`.
 
 ### Gate stays waiting
 
-`startRun` creates the gate's child with the same child-issue effect as any other step, stores the gate as waiting, and does not push `step-queue`. `isApprovalGate` is that check. A step whose dependsOn lists the gate stays waiting. The watchdog does not scan waiting rows. The step table shows the gate's child key and attempt 0.
+`startRun` creates the gate's child with the same child-issue effect as any other step, stores the gate as waiting, and does not push `step-queue`. `isApprovalGate` is that check. A step whose dependsOn lists the gate stays waiting. The watchdog does not scan waiting rows. The step table shows the gate's child key and attempt 0. On the graph, `planRowAfter` gives the gate row "waits for a person to move PAY-84 to Done" with the gate's child key, and each step behind it "waits for step 6", the gate's index. Seen live on development on 2026-12-06 (runs `fb2d88d3` and `8fc9d5d6`); production 2.8.0 does not have these hints yet.
 
 Hover the gate lozenge. Tooltip shows `stepWhy`, the same gate sentence as the banner, clipped to 180 characters. Row order is `layoutDependencyGraph`: depth, then `idx`. Wave, status, and the hover text are not sort keys, so the row stays put when the lozenge changes. While this run is `running`, `nextPollDelayMs` refreshes the panel. Do not hold for the 30 second cap. `planning` does not poll.
 
@@ -132,7 +134,7 @@ The same numbers sit on `schedule` from `loadRun`. The header paints them with `
 
 ### Approve by transitioning the child
 
-Open the gate's child from the step table and transition it to Done (or Closed, Resolved, Complete, or Completed). Module `child-issue-updated` runs `childIssueUpdated` in `src/triggers/childIssueUpdated.js`. For an approval child it calls `approveGate`, which calls `reportStep`. The stored output is `gateApprovalOutput`: approved, the actor on the event, the note "Transitioned to" plus the status name, and generator human. A second delivery is duplicate and does not queue the dependent again. The Run tab then shows the gate done and a dependent leaving waiting. A non-approval child still gets a bare done.
+Open the gate's child from the step table and transition it to Done (or Closed, Resolved, Complete, or Completed). Module `child-issue-updated` runs `childIssueUpdated` in `src/triggers/childIssueUpdated.js`. For an approval child it calls `approveGate`, which calls `reportStep`. The stored output is `gateApprovalOutput`: approved, the actor on the event, the note "Transitioned to" plus the status name, and generator human. A second delivery is duplicate and does not queue the dependent again. The Run tab then shows the gate done and a dependent leaving waiting. A non-approval child still gets a bare done. The stored note keeps "Transitioned to Done", but the `[Conductor wave]` report from `buildWaveReport` and the `[Conductor memory]` run summary both list the gate as "approved" and do not count it as a step.
 
 There is no Approve button on the panel. The transition is the approval.
 
@@ -168,7 +170,7 @@ Cut across the deadline. The first drain leaves the step running. The watchdog p
 
 ### Named playbook
 
-Film this after a run has reached `done` with a line `[Conductor playbook name]` and a slug in the goal. `savePlaybookFromRun` stores that DAG as a memory fact (memType fact). The supervisor skill `conductor-playbook` is unchanged. The next `plan-split` calls `selectPlaybook` on memories it was already going to load. A hit seeds the plan, and `applyMemoriesToPlan`, `applyBlastGate`, and `applyBudgetReplan` still run. Film the second plan's graph. Do not open Confluence. A run that is still `planning`, blocked, failed, or awaiting review does not write the fact. If there is no saved fact, the graph is the caller's steps.
+Film this after a run has reached `done` with a line `[Conductor playbook name]` and a slug in the goal. The agent adds that line only when the chat asks it to save, name, or reuse the plan as a playbook, with the name given in the chat; without that request it sends no playbook line. `savePlaybookFromRun` stores that DAG as a memory fact (memType fact). The supervisor skill `conductor-playbook` is unchanged. The next `plan-split` calls `selectPlaybook` on memories it was already going to load. A hit seeds the plan, and `applyMemoriesToPlan`, `applyBlastGate`, and `applyBudgetReplan` still run. Film the second plan's graph. Do not open Confluence. A run that is still `planning`, blocked, failed, or awaiting review does not write the fact. If there is no saved fact, the graph is the caller's steps.
 
 ### Assignee hint
 
