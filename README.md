@@ -22,8 +22,11 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
 > **Current state.** Codegeist 2026 entry. The two agents, seven actions, two queue consumers, the
 > watchdog, the Flight Recorder, and the simulation harness are in this repository. The first live
 > end-to-end runs passed on a development site on 2026-12-03 (see [`docs/milestones.md`](docs/milestones.md)).
-> Production 2.7.0 (deployed 2026-12-05) runs with `CONDUCTOR_LLM=off`, the build judges install.
+> Production 2.8.0 (deployed 2026-12-06) runs with `CONDUCTOR_LLM=off`, the build judges install.
 > It has no installation yet, and the installation link goes on the Devpost page when it is shared.
+> The panel's plan-row hints and the plain wording of the two Epic comments (steps 5 and 6 below)
+> are on `main` and were checked live on development 5.44.0 on 2026-12-06. Production 2.8.0 does
+> not have them yet.
 
 ## ✨ Features
 
@@ -36,7 +39,7 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
 - **Flight recorder.** An append-only `event` entity per run backs dry-run replay against today's Jira and fork-from-step-N.
 - **Memory that reaches the next plan.** A finished run writes one `[Conductor memory]` comment; recalled memories are injected inside a 1,536-byte budget.
 - **Blast-radius preview.** `previewBlastRadius` lists the Jira writes a plan will make, before anything is dispatched.
-- **Simulation-tested.** 54 test files under `node --test`, including in-memory fakes for KVS, queues, Jira REST, Confluence CQL, and `@forge/llm`, with per-scenario KVS byte budgets.
+- **Simulation-tested.** 69 test files under `node --test`, including in-memory fakes for KVS, queues, Jira REST, Confluence CQL, and `@forge/llm`, with per-scenario KVS byte budgets.
 
 ## 🧑‍⚖️ Try it (judges)
 
@@ -53,17 +56,27 @@ fixed checklists.
    To use the demo data instead, follow [`demo/seed.md`](demo/seed.md): project `PAY`,
    Epic "Ship payment refunds".
 3. Open the Epic. In the issue's **Agents** menu pick **Ticket Conductor**, or open Rovo chat and
-   pick it there. Ask it to plan the Epic. It replies with a plan and asks before saving.
+   pick it there. Ask it to plan the Epic, and say the goal in your own words. It replies with a
+   plan and asks before saving. The agent cannot read a Jira issue, so without your words the
+   goal is the Epic description if it is in the chat, or else the Epic's summary line, and it
+   says so. The prompt tells it never to use a recalled memory as the goal, but that is a prompt
+   rule: in one live check on development it still built the goal from a recalled decision. So
+   read the goal on the **Plan split** card before you confirm. It names a plan as a playbook
+   only when you ask it to save, name, or reuse one.
 4. Accept the two Rovo confirmations: **Plan split** stores the plan, and **Dispatch run** starts
    it. Nothing is created in Jira before Dispatch.
 5. Open the **Conductor run** panel on the Epic (the apps button under the title). If the plan
-   creates many issues, the run waits on an approval child named "Approve blast radius". Move that
-   issue to Done to let the run continue.
+   creates many issues, the run waits on an approval child named "Approve blast radius". Its plan
+   row reads "waits for a person to move PAY-84 to Done", and the steps behind it read "waits for
+   step 6", with your gate's key and step number. Move that issue to Done to let the run continue.
 6. Within about a minute each step has a child issue with one comment. The panel counts them
    ("1 of 3 steps done · 1 running · 1 waiting for earlier steps"). When the planned steps are
    done, a summary step is added and the line reads "3 of 3 planned steps done · summary done".
    The panel then shows a **Run finished** banner that names the child issues. The Epic gets a
-   `[Conductor wave]` report and a `[Conductor memory]` comment.
+   `[Conductor wave]` report ("Wave 1 finished (3 steps).") and a `[Conductor memory]` comment
+   ("Run "Ship payment refunds" completed 3 steps.", named after the Epic). Both list each step in
+   plain words, such as "5 risks to check. First: …". An approval gate is listed as "approved"
+   and not counted.
 7. To see memory reach a later plan, ask Ticket Conductor to remember a decision ("Remember
    this decision for project PAY: a refund is idempotent on the payment id"). Confirm the
    **Record decision** card, then ask what the project remembers about refunds. With the model
@@ -189,7 +202,7 @@ forge tunnel                                                                    
 
 > [!WARNING]
 > **Production is the owner's.** Each production deploy needs the owner's word; the first was on
-> 2026-12-03 so judges get an installation link, and the latest is 2.7.0 on 2026-12-05.
+> 2026-12-03 so judges get an installation link, and the latest is 2.8.0 on 2026-12-06.
 > Production runs with `CONDUCTOR_LLM=off` and `CONDUCTOR_APP_ENV=production`, and has no
 > `DEV_WEBTRIGGER_SECRET`. Agents still deploy to
 > development only, as [`docs/AGENTS-PROTOCOL.md`](docs/AGENTS-PROTOCOL.md) says.
@@ -299,7 +312,7 @@ tests actually enforce.
 | Agents | Forge has no agent-to-agent call, so workers are queue consumers and are not presented as agents |
 | `rovo:mcp` | Preview, one module per app; external clients are disabled until a site admin enables them |
 | Live evidence | Several scenarios in [`tests/scenarios/`](tests/scenarios) say "not yet run live"; the repo does not claim otherwise |
-| Distribution | Production first deployed 2026-12-03, now 2.7.0 (2026-12-05); sharing is on (Jira). No site has installed it yet, and the installation link is not shared yet; it goes on the Devpost form. No Marketplace publish |
+| Distribution | Production first deployed 2026-12-03, now 2.8.0 (2026-12-06); sharing is on (Jira). No site has installed it yet, and the installation link is not shared yet; it goes on the Devpost form. No Marketplace publish |
 
 Roadmap, taken from [`docs/milestones.md`](docs/milestones.md) and [`docs/novelty.md`](docs/novelty.md):
 
