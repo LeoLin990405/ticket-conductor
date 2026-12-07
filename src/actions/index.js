@@ -67,9 +67,14 @@ import {
   noMemoryMessage,
   noRunMessage,
   planRefusalHint,
+  planSavedMessage,
   runNotFoundHint,
+  runStatusMessage,
   withHint,
 } from './replies.js';
+// The same budget sentence the panel badge shows. The module is plain
+// functions (no UI Kit), so the action reads it without the panel.
+import { budgetBadgeCopy } from '../frontend/status.js';
 import { planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
 import { applyBlastGate } from '../run/approval.js';
 import { readRunBudget } from '../run/budget.js';
@@ -467,6 +472,9 @@ export async function planSplit(payload, context, overrides) {
     // Ephemeral, like budgetReplan. The template itself stays on the
     // memory row. `applied: false` means the caller's steps were stored.
     playbook: playbookInfo,
+    // The stored step count and any approval gate the app added, in plain
+    // words, so the reply lists what was stored rather than what was sent.
+    message: planSavedMessage({ status: run.status, steps: stored }),
   };
 }
 
@@ -570,6 +578,9 @@ export async function getRunStatus(payload, context, overrides) {
   const clock = resolveScheduleNow(overrides, run);
   const budget = budgetAsOf(readRunBudget(run.budget, run.createdAt), clock, run.status);
   const schedule = scheduleFor(steps, budget, clock);
+  const publicSteps = steps.map(publicStatusStep);
+  // From the values above: no other read.
+  const badge = budgetBadgeCopy({ budget, ...schedule });
   return {
     ok: true,
     run: {
@@ -580,8 +591,14 @@ export async function getRunStatus(payload, context, overrides) {
       budgetOutlook: schedule.budgetOutlook,
       effectMetrics,
     },
-    steps: steps.map(publicStatusStep),
+    steps: publicSteps,
     blastRadius,
+    message: runStatusMessage({
+      status: run.status,
+      budgetLabel: badge.label,
+      budgetBody: badge.body,
+      steps: publicSteps,
+    }),
   };
 }
 

@@ -41,7 +41,7 @@ Success:
 }
 ```
 
-`workerType` you may send: `research`, `draft-spec`, `check-deps`. One to eight steps. `stepsJson` is the array above, serialized as one string. Each object may include `dependsOn`, an array of `idx` values in that same array. `[]` starts with the run. A cycle, a self-index, or an index that is not in the plan is `ok: false` with `code` `VALIDATION`, and no run is stored. After `dispatch-run`, a step whose dependencies are not done has `status` `waiting`.
+`workerType` you may send: `research`, `draft-spec`, `check-deps`. One to eight steps. `stepsJson` is the array above, serialized as one string. Each object may include `dependsOn`, an array of `idx` values in that same array. `[]` starts with the run. A cycle, a self-index, or an index that is not in the plan is `ok: false` with `code` `VALIDATION`, and no run is stored. After `dispatch-run`, a step whose dependencies are not done has `status` `waiting`. The result also has `message`, one plain string: how many steps were stored and, when the app appended an approval gate (`workerType` `approval`), which steps wait for it and that a person approves it by moving its child issue to Done. `steps` are the stored steps, gate included.
 
 ## dispatch-run
 
@@ -93,7 +93,7 @@ Success:
 }
 ```
 
-`run` is null and `steps` is empty when the Epic has no run. `status` on a run is `planning`, `running`, `blocked`, `done`, `failed`, or `awaiting-review`. `budget` is the cap (`maxSteps`, `maxModelCalls`, `wallClockMs`) and the measured usage (`usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). It is stored. `criticalPath`, `eta`, and `budgetOutlook` are computed from the steps in this response and the caller's clock. They are not stored. `criticalPath.indexes` is the longest chain of remaining work (`dependsOn`, root first). Each step takes 12 minutes unless that step's `input.durationMs` is a positive integer. `summarize` is not on the path. An approval gate that is not done is. `eta.remainingMs` is that chain. `eta.finishAt` is the clock plus `remainingMs`. `budgetOutlook.reasons` is empty, or any of `wall-clock`, `steps`, and `model-calls`. `usedTokens` counts provider usage from chats that ran. A disabled model leaves the call and token counters at 0.
+`run` is null and `steps` is empty when the Epic has no run. `status` on a run is `planning`, `running`, `blocked`, `done`, `failed`, or `awaiting-review`. `budget` is the cap (`maxSteps`, `maxModelCalls`, `wallClockMs`) and the measured usage (`usedSteps`, `usedModelCalls`, `usedTokens`, `elapsedMs`, `startedAt`). It is stored. `criticalPath`, `eta`, and `budgetOutlook` are computed from the steps in this response and the caller's clock. They are not stored. `criticalPath.indexes` is the longest chain of remaining work (`dependsOn`, root first). Each step takes 12 minutes unless that step's `input.durationMs` is a positive integer. `summarize` is not on the path. An approval gate that is not done is. `eta.remainingMs` is that chain. `eta.finishAt` is the clock plus `remainingMs`. `budgetOutlook.reasons` is empty, or any of `wall-clock`, `steps`, and `model-calls`. `usedTokens` counts provider usage from chats that ran. A disabled model leaves the call and token counters at 0. A found run also has `message`: the run status, the budget line the Run panel badge shows (planned steps, AI calls, minutes used of the cap, the longest chain, and the time left), and how to approve a waiting approval gate. When `run` is null, `message` says why nothing matched.
 
 ## recall-memory
 

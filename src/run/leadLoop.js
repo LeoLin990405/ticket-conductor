@@ -738,11 +738,16 @@ export function buildWaveReport(decision, digest, stepCount) {
     paragraph([textNode(status)]),
     paragraph([textNode(why)]),
   ];
+  // The two headings are in the ADF too. Jira posts `bodyAdf` when it is
+  // set (src/effects/jira.js), so headings only in `bodyText` never showed:
+  // the dress rehearsal comment on PAY-1 (development 5.46.0) had neither.
   if (found.length > 0) {
+    blocks.push(heading(4, 'What the wave found'));
     blocks.push(bulletList(found.slice(0, 8).map((line) => [textNode(line)])));
   }
   const tail = lines.slice(lines.indexOf('You decide') + 1).filter(Boolean);
   if (tail.length > 0) {
+    blocks.push(heading(4, 'You decide'));
     blocks.push(bulletList(tail.map((line) => [textNode(line)])));
   }
   return { bodyText, bodyAdf: doc(blocks) };

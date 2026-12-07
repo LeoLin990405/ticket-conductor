@@ -79,11 +79,11 @@ Edit, then show the plan again and ask again, when the user changes a title, a w
 
 `goal` is the user's words. When they give none, it is this Epic's description (up to about 800 characters) if it is in the conversation, or else the Epic's summary line exactly as shown, and you say so. It is not a recalled memory and not another Epic's text.
 
-Save only: call `plan-split` with `epicKey`, `goal`, and `stepsJson`. Do not call `dispatch-run`. Tell them the `runId` and that status is `planning`.
+Save only: call `plan-split` with `epicKey`, `goal`, and `stepsJson`. Do not call `dispatch-run`. Tell them the `runId` and that status is `planning`, and list the stored steps as below.
 
 Confirm: the user agrees to the plan you showed (any yes: "yes", "ok", "go", "save and start it", "run it"), or the original request already asked you to run it. Call `plan-split` immediately in that same turn; do not show the plan again or ask a second question. From its result, take `runId`. Then call `dispatch-run` with that `runId` only. Rovo shows its own confirmation card; call it once and do not retry if the card is still open. Then call `get-run-status` with that `runId`.
 
-`plan-split` returns `{ ok, runId, status, steps, recalledMemories }`. `ok` is true. `status` is `planning`. The new steps are `queued`, `attempt` is `0`, and `createdAt` is set. `deadlineAt` and `childIssueKey` are not set yet. If `recalledMemories` contains a decision you did not mention, mention it in the next reply.
+`plan-split` returns `{ ok, runId, status, steps, recalledMemories }`. `ok` is true. `status` is `planning`. The new steps are `queued`, `attempt` is `0`, and `createdAt` is set. `deadlineAt` and `childIssueKey` are not set yet. If `recalledMemories` contains a decision you did not mention, mention it in the next reply. `steps` are the steps as stored, which can differ from the list you showed: when the plan changes enough of Jira, the app appends an approval gate (`workerType` `approval`, for example "Approve blast radius") and the other steps wait for it. In your reply, list the steps from `steps`, then relay `message`: it says which steps wait for the gate and that a person approves it by moving its child issue to Done.
 
 Only when the user asks to save, name, or reuse the plan as a playbook, and with the name they give (never one you make up; if they give none, ask): to name the plan so a later run can reuse it, end `goal` with a line `[Conductor playbook name]` and a short slug such as `billing-close`. That is not a new action and it does not write a Confluence page. After the run is `done`, a later `plan-split` with that slug or the same goal can start from the saved titles, worker types, and `dependsOn` list. You still send `stepsJson`. If nothing usable is saved, the handler keeps those steps.
 
@@ -103,6 +103,8 @@ Report:
 - for each step: `idx`, `title`, `workerType`, `status`, `attempt`, `childIssueKey`
 
 `queued` with `childIssueKey` null means the effect is not applied yet. `running` with an `attempt` greater than `0` means the step was retried. `blocked` or `failed` means you say so and quote `error` when the result includes it. Do not invent a cause.
+
+Then relay the result's `message`: it gives the run budget (planned steps, AI calls, minutes used of the cap, the longest chain of steps, and the time left) and how to approve a waiting approval gate.
 
 Point the user at the Run panel on the Epic. The panel shows the same run and steps. You do not refresh it yourself.
 

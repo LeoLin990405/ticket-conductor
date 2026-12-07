@@ -166,12 +166,15 @@ test('get-run-status with an unknown runId names the runId and the Epic-key fall
   });
 });
 
-test('get-run-status with a run found has no message key', async () => {
+test('get-run-status with a run found gives the status and the budget line', async () => {
+  // Before the dress rehearsal (development 5.46.0, shot 7) a found run had
+  // no `message`, and the agent relayed no budget, chain or time left.
   await withStore(async () => {
     await plannedRun();
     const status = await getRunStatus({ epicKey: 'PAY-1' });
     assert.equal(status.run.epicKey, 'PAY-1');
-    assert.equal('message' in status, false);
+    assert.match(status.message, /^Run status: planning\. Within budget: 2 of 8 planned steps · 0 of 28 AI calls · /);
+    assert.match(status.message, /About 24 min left \(longest chain: steps 0 → 1\)\.$/);
   });
 });
 

@@ -32,6 +32,7 @@ import { requestKeyFor } from '../effects/requestKey.js';
 import { lessonsAt } from '../memory/lessons.js';
 import { NotFoundError } from '../store/index.js';
 import { getWorkerType } from '../worker/index.js';
+import { readEpicText } from '../worker/sources.js';
 import { lookupAppliedEffect, lookupJournal, stepResultKey } from './journal.js';
 import { stableStringify } from './stable.js';
 
@@ -60,6 +61,10 @@ function comparableOutput(output) {
   }
   const copy = { ...asRecord(output) };
   delete copy.completedAt;
+  // Which earlier steps a draft read. A step that waits on nothing reads
+  // the earlier steps that were done when it ran, a race in the live run;
+  // in replay every one of them is done. Not an outcome of the Jira read.
+  delete copy.upstreamStepIds;
   return copy;
 }
 
@@ -99,6 +104,21 @@ export async function replayRun(runId, overrides = {}) {
   const stepDiffs = [];
   /** @type {Map<string, object>} */
   const effectDiffs = new Map();
+
+  // The step worker gives draft-spec the Epic's title and description
+  // (`ctx.loadEpic`, src/worker/index.js); its criteria come from the
+  // Epic's rule sentences. Replay gave it none, so a draft-spec built from
+  // the stored goal alone and an unchanged run read "step 1 would produce
+  // a different result" (R1, dress rehearsal, development 5.46.0). One
+  // read per replay, shared by every step, the same read-only client.
+  /** @type {Promise<{summary: string, description: string}|null>|null} */
+  let epicRead = null;
+  const loadEpic = () => {
+    if (!epicRead) {
+      epicRead = readEpicText(jira, run.epicKey, logger);
+    }
+    return epicRead;
+  };
 
   for (const effect of effects) {
     const looked = await lookupAppliedEffect(store, effect.requestKey);
@@ -154,6 +174,7 @@ export async function replayRun(runId, overrides = {}) {
             attempt: step.attempt ?? 0,
             dryRun: true,
             mode: 'replay',
+            loadEpic,
             // Do not call @forge/llm. completeText treats disabled as the
             // deterministic fallback, so a dry-run cannot spend a model call.
             llm: { disabled: true },
