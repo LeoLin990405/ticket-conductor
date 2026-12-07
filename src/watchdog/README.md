@@ -14,10 +14,15 @@ createWatchdog(dependencies)         // returns { run() } for one pass
 A pass:
 
 1. Calls `store.findStuckSteps(now)`. For each step it re-reads the row so a
-   step that finished after the index snapshot is skipped.
+   step that finished after the index snapshot is skipped. A step whose run
+   is still `planning` (saved by plan-split, never dispatched) is skipped
+   with reason `not-dispatched` and left untouched: plan-split stores every
+   step `queued`, but nothing has been pushed yet, so nothing is stuck.
 2. If `attempt < 3`: sets `status: 'queued'` (the state WP3's worker
    claims), `attempt + 1`, a new `deadlineAt = now + 12 min`, and pushes
-   `{runId, stepId, attempt}` to `step-queue`.
+   `{runId, stepId, attempt}` to `step-queue`. Only a step a worker had
+   claimed (`running`) also records a proposed "watchdog retry" lesson; a
+   `queued` row that no worker claimed is re-pushed without one.
 3. If `attempt >= 3`: sets the step `failed` with a structured
    `WATCHDOG_ATTEMPTS_EXHAUSTED` error, marks the run `blocked` using WP1's
    optimistic `updateRun`, and enqueues one Epic `comment` effect with

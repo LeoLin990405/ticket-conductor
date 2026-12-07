@@ -792,7 +792,9 @@ testSerial('an accepted lesson changes the next plan', async () => {
     const plans = world.jira.mutationsOf('comment').filter((comment) =>
       comment.bodyText.startsWith('[Conductor plan]'));
     assert.equal(plans.length, 1);
-    assert.match(plans[0].bodyText, new RegExp(accepted.lessonId));
+    // Readable for a person: no lesson id, the cause in words.
+    assert.doesNotMatch(plans[0].bodyText, new RegExp(accepted.lessonId));
+    assert.match(plans[0].bodyText, /Past lesson \(this project, confidence 0\.80\): Last run failed on missing access to billing-api, so added a check-deps step first\./);
     assert.equal(world.jira.mutationsOf('comment').length, 1);
     assert.equal(world.jira.mutationsOf('createIssue').length, 2);
     assert.equal(world.jira.mutationsOf('transition').length, 0);
@@ -2368,7 +2370,8 @@ testSerial('an accepted lesson that needs a person inserts one approval gate', a
       comment.bodyText.startsWith('[Conductor plan]')
     ));
     assert.equal(plans.length, 1);
-    assert.match(plans[0].bodyText, new RegExp(accepted.lessonId));
+    assert.doesNotMatch(plans[0].bodyText, new RegExp(accepted.lessonId));
+    assert.match(plans[0].bodyText, /a person must approve "Draft the refund spec" before that step starts\./);
     assert.equal(world.jira.mutationsOf('createIssue').length, 0);
 
     await world.invoke('dispatch-run', { runId: planned.runId });

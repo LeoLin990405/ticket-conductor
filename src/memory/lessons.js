@@ -57,6 +57,7 @@ import {
   lessonSummary,
   parseApplied,
   parseLesson,
+  readableCause,
   readableFailure,
   temporalBounds,
   utf8Size,
@@ -1105,7 +1106,7 @@ function applyPersonGate(steps, lesson, ctx) {
   }
   const target = steps[targetIndex];
   const cause = lesson.cause || lesson.summary;
-  const how = `${outcomeClause(cause, lessonOutcome(lesson))}, so a person must approve "${clipText(target.title, 80)}" before that step starts`;
+  const how = `${outcomeClause(readableCause(cause), lessonOutcome(lesson))}, so a person must approve "${clipText(target.title, 80)}" before that step starts`;
   const citation = lessonCitation(lesson, how);
   const applied = appliedLessonRecord(lesson, how, citation);
   const existing = steps.findIndex((step) => step.workerType === 'approval');
@@ -1195,14 +1196,16 @@ function applyOneLesson(steps, lesson, ctx) {
   const how = lessonHow(cause, mode, outcome);
   const citation = lessonCitation(lesson, how);
   if (mode === 'prepend') {
+    // The title becomes a Jira child issue summary and the note a line a
+    // person reads, so both quote the readable cause, not Jira's raw error.
     next = prependCheck(next, {
-      title: `Check dependencies: ${clipText(cause, 72)}`,
+      title: `Check dependencies: ${clipText(readableCause(cause), 72)}`,
       workerType: 'check-deps',
       input: {
         issueKey: ctx.epicKey,
         lessonId: lesson.lessonId,
         citation,
-        note: `${capitalize(outcomeClause(cause, outcome))}.`,
+        note: `${capitalize(outcomeClause(readableCause(cause), outcome))}.`,
       },
     });
   } else if (mode === 'moved' && existing) {

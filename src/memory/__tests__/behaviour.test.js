@@ -299,7 +299,17 @@ test('demo: run 1 fails on missing access, an accepted lesson makes run 2 cite i
       effect.payload.bodyText.startsWith('[Conductor plan]')
     ));
     assert.ok(card, 'the plan card is an Epic comment');
-    assert.match(card.payload.bodyText, new RegExp(accepted.lessonId));
+    // The Epic comment is for people: sentences, no storage ids. The id
+    // stays in `planCard` and on the step input (asserted above).
+    assert.equal(
+      card.payload.bodyText,
+      [
+        '[Conductor plan]',
+        'A past lesson changed this plan before it was saved.',
+        'Past lesson (this project, confidence 0.80): Last run failed on missing access to billing-api, so added a check-deps step first.',
+      ].join('\n'),
+    );
+    assert.doesNotMatch(card.payload.bodyText, new RegExp(accepted.lessonId));
     assert.equal(card.payload.issueKey, 'PAY-1');
 
     await rejectLesson({

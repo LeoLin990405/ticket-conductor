@@ -531,6 +531,10 @@ test('watchdog retry heals a kill and does not count a normal stuck step', async
   const { run, step } = await seedStep(store, 'research');
   const harness = workerDeps(store, SIMULATION);
   const other = await seedStep(store, 'research');
+  // Both runs were dispatched. The watchdog leaves a run that is still
+  // `planning` (saved, never started) alone.
+  await store.updateRun(run.runId, { status: 'running' });
+  await store.updateRun(other.run.runId, { status: 'running' });
   /** @type {object[]} */
   const pushes = [];
   try {
