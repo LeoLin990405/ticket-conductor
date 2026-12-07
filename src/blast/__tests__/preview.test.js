@@ -350,7 +350,8 @@ test('the panel model translates kinds, templates, and certainty into plain word
   const research = model.rows.find((row) => row.cells[2].content === 'Research findings');
   assert.ok(research, 'a research comment row');
   assert.equal(research.cells[0].content, 'Add comment');
-  assert.match(research.cells[1].content, /^Child issue of step \d+$/);
+  // The comment row names the child by its title (modelOffCopy.test.js).
+  assert.match(research.cells[1].content, /^Child issue "[^"]+"$/);
   const memory = model.rows.find((row) => row.cells[2].content === 'Run summary and what was saved to memory');
   assert.ok(memory, 'the memory comment row');
   assert.equal(memory.cells[1].content, 'PAY-1 (the Epic)');

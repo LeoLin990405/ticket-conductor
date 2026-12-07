@@ -81,8 +81,9 @@ What the step comments say with the model off:
 - **Risk review** and **Test plan** put the Epic's own rules first, list each rule once, and
   fill the rest with general delivery checks.
 - Each comment says where it came from. Research, draft spec, check deps, and the run summary
-  end with "Source: built-in rules, no model call." Risk review ends with "Source: skill
-  risk-review (checklist, no model call).", and test plan with the same line for test-plan.
+  end with "Source: built-in rules, no model call." Risk review ends with "Source: built-in
+  rules from skills/risk-review.md, no model call.", and test plan with the same line for
+  test-plan.
 
 If you ask for a run that is not there, or a call is refused, the reply says why and what to do
 next: for example, that no plan has been saved for this Epic yet, and to plan one first.

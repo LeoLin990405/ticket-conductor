@@ -20,6 +20,7 @@
 
 import { tryLoadSkill } from './library.js';
 import { stripPlaybookName } from '../memory/playbook.js';
+import { stripInstruction } from './procedures.js';
 
 /**
  * @param {unknown} value
@@ -89,7 +90,12 @@ function upstreamLine(step) {
  */
 function defaultObjective(step, run) {
   // The playbook name line is a label for memory, not part of the goal.
-  const goal = run && typeof run.goal === 'string' ? stripPlaybookName(run.goal).goal : '';
+  // The agent's own instruction ("Plan and run this Epic: …") is not part
+  // of the goal either. The objective is printed on the child issue and in
+  // the panel's Step briefs.
+  const goal = run && typeof run.goal === 'string'
+    ? stripPlaybookName(stripInstruction(run.goal)).goal
+    : '';
   const title = typeof step.title === 'string' ? step.title.trim() : '';
   if (title && goal) return `${title}. Goal: ${goal}`;
   return title || goal || 'Complete the step.';
@@ -191,7 +197,7 @@ export function briefForStep(step, run) {
       brief: {
         objective: `Wait for a person to approve "${typeof step.title === 'string' ? step.title : 'this step'}".`,
         allowedTools: [],
-        doneWhen: 'A person approves this gate. The step worker does not complete it.',
+        doneWhen: 'A person moves its issue to Done. Ticket Conductor does not complete it.',
         budget: {
           maxToolCalls: 0,
           maxOutputBytes: 2048,

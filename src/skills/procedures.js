@@ -51,6 +51,19 @@ const SUMMARY_NOUN = Object.freeze({
 });
 
 /**
+ * "4 risks to check", "1 test case": a count of checklist lines in the
+ * words of the skill. A skill with no noun here counts "checks".
+ *
+ * @param {string} skillName
+ * @param {number} count
+ * @returns {string}
+ */
+export function checklistCount(skillName, count) {
+  const [one, many] = SUMMARY_NOUN[skillName] || ['check', 'checks'];
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/**
  * Words that point a skill at the goal lines it cares about. A step titled
  * "Identify delivery risks" shares no word with "Reports load within 5
  * seconds", so without these every checklist quoted the same first three
@@ -312,13 +325,12 @@ export function runChecklist({ skill, brief, step, run, epicText }) {
     return !concern || !covered.has(concern);
   });
   const notes = [...derived, ...general].map((note) => shorten(note, 300));
-  const [one, many] = SUMMARY_NOUN[skill.name] || ['check', 'checks'];
   // The count already says what kind of line it is, so the first line
   // drops its "Case:" or "Risk if missed:" label.
   const first = notes[0]?.startsWith(`${prefix}: `) ? notes[0].slice(prefix.length + 2) : notes[0];
   const summary = notes.length === 0
     ? `No checklist items in the ${skill.name} skill file.`
-    : `${notes.length} ${notes.length === 1 ? one : many}. First: ${shorten(first, 240)}`;
+    : `${checklistCount(skill.name, notes.length)}. First: ${shorten(first, 240)}`;
   return {
     summary,
     result: summary,
