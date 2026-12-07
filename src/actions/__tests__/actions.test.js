@@ -248,6 +248,84 @@ test('recordDecision stores type as memType and recall returns it', async () => 
   }
 });
 
+test('normalizeProjectKey reduces an issue key to its project and leaves other values alone', async () => {
+  const { normalizeProjectKey } = await import('../index.js');
+  assert.equal(normalizeProjectKey('PAY-1'), 'PAY');
+  assert.equal(normalizeProjectKey(' PAY-135 '), 'PAY');
+  assert.equal(normalizeProjectKey('pay-12'), 'PAY');
+  assert.equal(normalizeProjectKey('PAY'), 'PAY');
+  assert.equal(normalizeProjectKey('pay'), 'PAY');
+  assert.equal(normalizeProjectKey('DEMO_2-7'), 'DEMO_2');
+  // Not key-shaped: trimmed only, never turned into some other project.
+  assert.equal(normalizeProjectKey('__global__'), '__global__');
+  assert.equal(normalizeProjectKey('PAY-1-2'), 'PAY-1-2');
+  assert.equal(normalizeProjectKey('  '), '');
+  assert.equal(normalizeProjectKey(undefined), '');
+});
+
+test('recallMemory with an issue key as projectKey reads the project (live 2026-12-07: "PAY-1" read nothing)', async () => {
+  installStore();
+  try {
+    const recorded = await recordDecision({
+      epicKey: 'PAY-1',
+      text: 'A refund is idempotent on the payment id.',
+      type: 'decision',
+    });
+    // The Debug response showed exactly this input from the Epic chat.
+    const recalled = await recallMemory({
+      projectKey: 'PAY-1',
+      query: 'Refunds are idempotent on the payment id.',
+    });
+    assert.equal(recalled.ok, true);
+    assert.deepEqual(recalled.memories.map((memory) => memory.memId), [recorded.memId]);
+    assert.equal(recalled.memories[0].projectKey, 'PAY');
+
+    // A lower-case key and the Jira context fallback land on the same project.
+    const lower = await recallMemory({ projectKey: 'pay', query: 'refund idempotent' });
+    assert.deepEqual(lower.memories.map((memory) => memory.memId), [recorded.memId]);
+    const fromContext = await recallMemory({
+      query: 'refund idempotent',
+      context: { jira: { projectKey: 'PAY-1' } },
+    });
+    assert.deepEqual(fromContext.memories.map((memory) => memory.memId), [recorded.memId]);
+
+    // An empty reply names the project it read, not the issue key.
+    const empty = await recallMemory({ projectKey: 'PAY-1', query: 'unrelated shipping labels' });
+    assert.deepEqual(empty.memories, []);
+    assert.match(empty.message, /project PAY\b/);
+    assert.doesNotMatch(empty.message, /PAY-1/);
+  } finally {
+    resetStore();
+  }
+});
+
+test('recordDecision and planSplit store under the project when projectKey is an issue key', async () => {
+  const store = installStore();
+  try {
+    const recorded = await recordDecision({
+      epicKey: 'PAY-1',
+      projectKey: 'PAY-1',
+      text: 'A refund is idempotent on the payment id.',
+      type: 'decision',
+    });
+    const rows = await store.listMemoriesByProject('PAY');
+    assert.deepEqual(rows.map((memory) => memory.memId), [recorded.memId]);
+    assert.deepEqual(await store.listMemoriesByProject('PAY-1'), []);
+
+    const planned = await planSplit({
+      epicKey: 'PAY-1',
+      projectKey: 'PAY-1',
+      goal: 'Ship payment refunds',
+      steps: [{ title: 'Draft the refund API', workerType: 'draft-spec', input: 'refunds', dependsOn: [] }],
+    });
+    const run = await store.getRun(planned.runId);
+    assert.equal(run.projectKey, 'PAY');
+  } finally {
+    resetStore();
+    resetWorkerTypes();
+  }
+});
+
 test('actionHandler returns a JSON error instead of throwing', async () => {
   const { actionHandler } = await import('../index.js');
   const origErr = console.error; const origLog = console.log;
