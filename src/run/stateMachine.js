@@ -46,6 +46,7 @@ import {
 import { withLock } from './locks.js';
 import { stripPlaybookName } from '../memory/playbook.js';
 import { briefForStep } from '../skills/brief.js';
+import { stripInstruction } from '../skills/procedures.js';
 import { maybeReviewWave } from './leadLoop.js';
 import { workSteps } from './digest.js';
 import { planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
@@ -89,9 +90,16 @@ function appendBrief(description, step) {
     return description;
   }
   const tools = Array.isArray(brief.allowedTools) && brief.allowedTools.length > 0
-    ? brief.allowedTools.join(', ')
+    ? brief.allowedTools.map(toolName).join(', ')
     : 'none';
   const budget = brief.budget || {};
+  // Same words as the panel's Step briefs (`subAgentLines`). The old line,
+  // "Budget: 4 tool calls, 2048 output bytes, 1 repair", used API names
+  // and byte counts, and "2 repair" was a plural slip.
+  const calls = budget.maxToolCalls ?? 0;
+  const bytes = budget.maxOutputBytes ?? 0;
+  const fixes = budget.maxRepairAttempts ?? 1;
+  const size = bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} ${bytes === 1 ? 'byte' : 'bytes'}`;
   return [
     description,
     '',
@@ -99,9 +107,39 @@ function appendBrief(description, step) {
     `Objective: ${brief.objective || ''}`,
     `Allowed tools: ${tools}`,
     `Done when: ${brief.doneWhen || ''}`,
-    `Budget: ${budget.maxToolCalls ?? 0} tool calls, ${budget.maxOutputBytes ?? 0} output bytes, ${budget.maxRepairAttempts ?? 1} repair`,
+    `Limits: ${calls} Jira ${calls === 1 ? 'lookup' : 'lookups'}, ${size} of output, ${fixes} automatic ${fixes === 1 ? 'fix' : 'fixes'}`,
   ].join('\n');
 }
+
+/**
+ * Reader names for the Jira tools a brief allows. The panel shows the
+ * same names (`toolLabel` in frontend/status.js); a test keeps the two
+ * in step. An unknown name is printed as it is.
+ *
+ * @constant {Readonly<Record<string, string>>}
+ */
+const TOOL_NAMES = Object.freeze({
+  searchIssues: 'Jira search',
+  getIssueLinks: 'issue links',
+  getIssueText: 'read an issue',
+});
+
+/**
+ * @param {unknown} tool
+ * @returns {string}
+ */
+function toolName(tool) {
+  const key = String(tool);
+  return Object.prototype.hasOwnProperty.call(TOOL_NAMES, key) ? TOOL_NAMES[key] : key;
+}
+
+/**
+ * The approval issue is the thing a person acts on, so it says how. It has
+ * no sub-agent brief: no tools, no limits, and nothing runs on it.
+ *
+ * @constant {string}
+ */
+const APPROVAL_HOW = 'To approve, move this issue to Done. The steps that wait for it start after that.';
 
 /**
  * Build the WP2 `createIssue` payload for one step.
@@ -116,12 +154,14 @@ function appendBrief(description, step) {
  */
 export function buildCreateIssuePayload(run, step) {
   const input = asRecord(step.input);
-  const description = appendBrief(
-    typeof input.description === 'string' && input.description.length > 0
-      ? input.description
-      : `Goal: ${stripPlaybookName(run.goal).goal}\n\nStep: ${step.title}`,
-    step,
-  );
+  // The stored goal can open with the agent's instruction ("Plan and run
+  // this Epic: …"). It is not the goal, so the issue does not quote it.
+  const base = typeof input.description === 'string' && input.description.length > 0
+    ? input.description
+    : `Goal: ${stripPlaybookName(stripInstruction(run.goal)).goal}\n\nStep: ${step.title}`;
+  const description = isApprovalGate(step)
+    ? `${base}\n\n${APPROVAL_HOW}`
+    : appendBrief(base, step);
   return {
     projectKey: run.projectKey,
     parentKey: run.epicKey,

@@ -62,7 +62,8 @@ test('scenario: a four-step run reaches done and produces the Epic summary', asy
     /^Goal: Ship payment refunds\n\nStep: Research refunds/,
   );
   assert.match(createEffects[0].payload.description, /Done when:/);
-  assert.match(createEffects[0].payload.description, /Allowed tools: searchIssues/);
+  // Reader names, the same as the panel (modelOffCopy.test.js).
+  assert.match(createEffects[0].payload.description, /Allowed tools: Jira search/);
 
   // Dispatch is idempotent: a second startRun must not queue the steps twice.
   const secondStart = await startRun(run.runId, harness.dependencies);

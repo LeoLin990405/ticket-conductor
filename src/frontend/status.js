@@ -1179,9 +1179,13 @@ export function runStageCopy(detail) {
       const key = typeof step?.childIssueKey === 'string' ? step.childIssueKey.trim() : '';
       if (key && !keys.includes(key)) keys.push(key);
     }
+    // An approval issue gets no result comment: a person moved it to Done.
+    const each = steps.some((step) => step?.workerType === 'approval')
+      ? 'Each step except the approval'
+      : 'Each step';
     const made = keys.length === 0
       ? 'No child issues were made.'
-      : `${keys.length} child ${plural(keys.length, 'issue')} ${keys.length === 1 ? 'was' : 'were'} made: ${listPhrase(keys)}. Each step wrote its result as a comment on its own child issue. Open them from the Steps table.`;
+      : `${keys.length} child ${plural(keys.length, 'issue')} ${keys.length === 1 ? 'was' : 'were'} made: ${listPhrase(keys)}. ${each} wrote its result as a comment on its own child issue. Open them from the Steps table.`;
     const epicKey = typeof run.epicKey === 'string' ? run.epicKey : '';
     const epicComments = epicKey
       ? effects.filter((effect) => effect?.kind === 'comment'
@@ -1225,10 +1229,18 @@ export function runProgressCopy(steps, runStatus) {
   const parts = [`${done} of ${list.length} ${plural(list.length, noun)} done`];
   const running = count(['running']);
   const queued = count(['queued']);
-  const waiting = count(['waiting']);
+  // A gate whose own inputs are done waits for a person, not for earlier
+  // steps. Counting it as "waiting for earlier steps" contradicted the
+  // plan row right below ("waits for a person to move PAY-5 to Done").
+  const doneIdx = new Set(list.filter((step) => step?.status === 'done').map((step) => step.idx));
+  const forApproval = list.filter((step) => step?.workerType === 'approval'
+    && step?.status === 'waiting'
+    && (Array.isArray(step.dependsOn) ? step.dependsOn : []).every((dep) => doneIdx.has(dep))).length;
+  const waiting = count(['waiting']) - forApproval;
   const stopped = count(['blocked', 'failed']);
   if (running > 0) parts.push(`${running} running`);
   if (queued > 0) parts.push(`${queued} about to start`);
+  if (forApproval > 0) parts.push(`${forApproval} waiting for approval`);
   if (waiting > 0) parts.push(`${waiting} waiting for earlier steps`);
   if (stopped > 0) parts.push(`${stopped} stopped`);
   if (summary) parts.push(SUMMARY_CLAUSE[summary.status] || 'summary waits for the steps');

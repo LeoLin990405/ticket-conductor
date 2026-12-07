@@ -75,7 +75,7 @@ Epic 文本、Jira 搜索和固定的检查清单。
   "N blocking" 结尾。
 - **Risk review** 和 **Test plan** 先列 Epic 自己的规则，每条只列一次，剩下的位置用通用的交付检查补足。
 - 每条评论都写明来源。Research、draft spec、check deps 和 run 汇总以 "Source: built-in rules, no model
-  call." 结尾。Risk review 以 "Source: skill risk-review (checklist, no model call)." 结尾，test plan
+  call." 结尾。Risk review 以 "Source: built-in rules from skills/risk-review.md, no model call." 结尾，test plan
   是对应的 test-plan 版本。
 
 如果你要找的 run 不存在，或者某次调用被拒绝，回复会说明原因和下一步该做什么，例如这个 Epic 还没有保存

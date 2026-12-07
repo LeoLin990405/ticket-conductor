@@ -48,7 +48,7 @@ Check each row:
 
 `forge variables list` shows what is configured, not what the deployed build reads. A variable changed after the last deploy is not live yet. So also check the first run of the day on screen:
 
-- [ ] Every child comment ends "Source: built-in rules, no model call." (`sourceLine`). The risk-review and test-plan checklists end "Source: skill risk-review (checklist, no model call)." and "Source: skill test-plan (checklist, no model call)."
+- [ ] Every child comment ends "Source: built-in rules, no model call." (`sourceLine`). The risk-review and test-plan checklists end "Source: built-in rules from skills/risk-review.md, no model call." and "Source: built-in rules from skills/test-plan.md, no model call."
 - [ ] The budget badge reads "0 of 28 AI calls" (`budgetBadgeCopy`).
 - [ ] If any comment reads "Source: Forge LLM (" followed by a model name, the model ran. Discard the take, fix the variable, deploy development, and start again.
 
@@ -176,7 +176,7 @@ Plan a run for PAY-1 from the playbook refund-checks. Save the plan. Do not star
 - **Chat.** L1. Confirm the Plan split card.
 - **Off chat.** Press Refresh on the panel. A planning run does not poll.
 - **Expect, banner.** `runStageCopy`, title "Plan saved, not started", body "3 steps saved. Nothing has been created in Jira yet. Check the preview below, then confirm the Dispatch run card in Rovo (or ask Ticket Conductor to start the run). This panel does not refresh by itself until the run starts, so press Refresh after you confirm."
-- **Expect, card.** `panelModel`, title "Blast radius: what this run changes in Jira", information colour, no gate note. Summary: "This run will make 3 new child issues, 4 comments (1 only if the run finishes), no status changes, and no field edits. The lead also posts one progress comment on the Epic for each wave." Rows (Change, Where, Content, When): "Create issue | Sub-task "Find refund work already on this Epic" under PAY-1 | One child issue for this step | Will happen", then "Add comment | Child issue of step 0 | Research findings | Will happen", the same pair for steps 1 and 2 ("Draft spec", "Dependency check"), and last "Add comment | PAY-1 (the Epic) | Run summary and what was saved to memory | Only if the run finishes".
+- **Expect, card.** `panelModel`, title "Blast radius: what this run changes in Jira", information colour, no gate note. Summary: "This run will make 3 new child issues, 4 comments (1 only if the run finishes), no status changes, and no field edits. The lead also posts one progress comment on the Epic for each wave." Rows (Change, Where, Content, When): "Create issue | Sub-task "Find refund work already on this Epic" under PAY-1 | One child issue for this step | Will happen", then "Add comment | Child issue "Find refund work already on this Epic" | Research findings | Will happen", the same pair for steps 1 and 2 ("Draft spec", "Dependency check"), and last "Add comment | PAY-1 (the Epic) | Run summary and what was saved to memory | Only if the run finishes".
 - **Expect, steps.** Each row's lozenge reads "Not started" and its hover reads "Starts after you confirm the Dispatch run card in Rovo."
 - **Variable.** The Rovo reply wording. If the agent recalled decision `c2748d4e` (the 2026-12-04 recorded decision), it quotes it and adds it to a step input; the step titles and dependencies stay as typed.
 
@@ -208,7 +208,7 @@ Plan a run for PAY-1 from the playbook refund-checks. Save the plan. Do not star
 
 - **Chat.** L2. Confirm the Dispatch run card. This is R2.
 - **Expect, banner.** `awaitingReviewCopy`, title "Waiting for your approval", body "Move PAY-g to Done to approve "Approve blast radius". Work that depends on it stays paused until you do." (key **variable**).
-- **Expect, progress.** "0 of 7 steps done · 7 waiting for earlier steps".
+- **Expect, progress.** "0 of 7 steps done · 1 waiting for approval · 6 waiting for earlier steps".
 - **Expect, card.** "This run has made 7 child issues so far; 7 comments (1 only if the run finishes) are still to come. The lead also posts one progress comment on the Epic for each wave."
 - **Expect, hover.** The gate's lozenge "Waiting"; its hover (`stepWhy`) is the same sentence as the banner. The steps table hint for the gate reads "waits for a person to move <gate child key> to Done" (seen live on 2026-12-06, "waits for a person to move PAY-76 to Done"); the steps behind it read "waits for step N".
 

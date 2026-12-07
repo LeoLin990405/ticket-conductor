@@ -22,7 +22,7 @@
 
 import { SkillContractError } from './errors.js';
 import { runSkillModel } from './modelHook.js';
-import { runChecklist } from './procedures.js';
+import { checklistCount, runChecklist } from './procedures.js';
 import { validateWithOneRepair } from './schema.js';
 
 const textEncoder = new TextEncoder();
@@ -255,15 +255,22 @@ export function renderFullOutput(skill, brief, output) {
     : [];
   if (notes.length > 0) {
     // The summary repeats the first note. With the list below, the count
-    // is enough.
-    lines.push(`${notes.length} item(s):`);
+    // is enough. It counts in the skill's own words ("4 risks to check"),
+    // the same as the step summary, not "4 item(s)".
+    lines.push(`${checklistCount(skill.name, notes.length)}:`);
     for (const note of notes) lines.push(`- ${note}`);
     lines.push('');
   } else if (typeof record.summary === 'string') {
     lines.push(record.summary, '');
   }
-  const procedure = skill.procedure === 'checklist' ? 'checklist, no model call' : String(skill.procedure || 'builtin');
-  lines.push(`Source: skill ${skill.name} (${procedure}).`);
+  // Same shape as `sourceLine` on the other step comments ("Source:
+  // built-in rules, no model call."), plus the skill file the lines came
+  // from, so a reader can find and edit it. "skill risk-review
+  // (checklist, …)" named an internal worker type.
+  const file = `skills/${skill.name}.md`;
+  lines.push(record.generator === 'llm' && typeof record.model === 'string' && record.model
+    ? `Source: Forge LLM (${record.model}), following ${file}.`
+    : `Source: built-in rules from ${file}, no model call.`);
   // Effect payloads share the 64 KiB store cap. Stay well under it.
   return lines.join('\n').slice(0, 30_000);
 }

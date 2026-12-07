@@ -48,6 +48,7 @@ import {
 } from './routingHint.js';
 import { MEMORY_TYPES } from '../store/index.js';
 import { countOf, stepGist } from '../run/digest.js';
+import { stripInstruction } from '../skills/procedures.js';
 
 /**
  * @param {unknown} value
@@ -532,11 +533,16 @@ export async function composeDraft(step, ctx) {
   const summary = typeof input.summary === 'string' && input.summary.length > 0
     ? input.summary
     : step.title;
+  // The stored goal can open with the agent's own instruction ("Plan and
+  // run this Epic: …"). The spec said "for the goal: Plan and run this
+  // Epic: Ship …" and could list that line as a criterion. The checklist
+  // procedure strips it the same way.
+  const goal = stripInstruction(ctx.run?.goal ?? '');
   const description = typeof input.description === 'string' && input.description.length > 0
     ? input.description
     : typeof step.input === 'string' && step.input.trim().length > 0
       ? step.input.trim()
-      : `Implement "${step.title}" for the goal: ${stripPlaybookName(ctx.run?.goal ?? '').goal}`;
+      : `Implement "${step.title}" for the goal: ${stripPlaybookName(goal).goal}`;
   const planCriteria = criteriaOf(
     input.acceptanceCriteria ?? input.acceptance ?? input.criteria,
   );
@@ -552,7 +558,7 @@ export async function composeDraft(step, ctx) {
     // The Epic description joins the goal when the worker could read it:
     // the agent often passes only a paraphrase as the goal.
     : relevantRequirements(
-      goalRequirements(requirementText(ctx.run?.goal, epic?.description)),
+      goalRequirements(requirementText(goal, epic?.description)),
       `${step.title} ${description}`,
       3,
     );

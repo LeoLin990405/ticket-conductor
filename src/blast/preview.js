@@ -1394,16 +1394,20 @@ function panelLabel(table, key) {
  * `summary` carries in parentheses.
  *
  * @param {any} write
+ * @param {Map<string, string>} [titles] Step id to child issue title.
  * @returns {string}
  */
-function panelWhere(write) {
+function panelWhere(write, titles = new Map()) {
   const target = asRecord(write?.target);
   const summary = typeof write?.summary === 'string' ? write.summary : '';
   if (write?.kind === 'createIssue') {
     return summary.replace(/^Create /, '');
   }
   if (write?.kind === 'comment' && target.type === 'child-of-step') {
-    return `Child issue of step ${target.stepIdx}`;
+    // "Child issue of step 0" gave a bare, zero-based index. The child's
+    // title is on the createIssue row of the same step.
+    const title = titles.get(target.stepId);
+    return title ? `Child issue "${title}"` : `Child issue of step ${target.stepIdx}`;
   }
   if (write?.kind === 'comment' && target.type === 'epic') {
     return `${target.epicKey} (the Epic)`;
@@ -1562,11 +1566,17 @@ export function panelModel(card, progress = {}) {
     : '';
   const preview = `This run will make ${countPhrase(counts.issues ?? 0, 'new child issue', 'new child issues')}, ${countPhrase(comments, 'comment', 'comments')}${ifDone}, ${countPhrase(counts.transitions ?? 0, 'status change', 'status changes')}, and ${countPhrase(counts.fieldChanges ?? 0, 'field edit', 'field edits')}.${waveNote}`;
   const summary = progressSummary(card, progress, waveNote) ?? preview;
+  const titles = new Map();
+  for (const write of card?.writes ?? []) {
+    if (write?.kind !== 'createIssue' || !write.stepId) continue;
+    const field = (Array.isArray(write.fields) ? write.fields : []).find((item) => item?.field === 'summary');
+    if (typeof field?.to === 'string' && field.to.trim()) titles.set(write.stepId, field.to.trim());
+  }
   const rows = (card?.writes ?? []).map((write) => ({
     key: write.requestKey,
     cells: [
       { key: 'kind', content: panelLabel(PANEL_CHANGE_LABELS, write.kind) },
-      { key: 'target', content: panelWhere(write) },
+      { key: 'target', content: panelWhere(write, titles) },
       { key: 'template', content: panelLabel(PANEL_CONTENT_LABELS, write.template) },
       { key: 'certainty', content: panelWhen(write) },
     ],
