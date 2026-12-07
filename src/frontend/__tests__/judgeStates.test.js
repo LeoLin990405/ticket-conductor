@@ -159,7 +159,7 @@ test('failed or retried step: what failed, and what Retry step does', () => {
   assert.equal(blocked.title, 'This run is blocked');
   assert.equal(
     blocked.body,
-    '1. Draft the spec is blocked. A Jira write for this step failed. Its child issue is PAY-12. Retry step runs it again from the start. Jira changes it already made are not made a second time.',
+    '1. Draft the spec is blocked. A Jira write for this step did not go through. Its child issue is PAY-12. Retry step runs it again from the start. Jira changes it already made are not made a second time.',
   );
 
   // A step that is running again after a retry does not claim who retried it.

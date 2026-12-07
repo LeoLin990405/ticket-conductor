@@ -33,6 +33,7 @@
 import { getStore, StoreValidationError } from '../store/index.js';
 import { scoreMemory } from './scoring.js';
 import { looksLikeJql } from '../worker/sources.js';
+import { stripInstruction } from '../skills/procedures.js';
 import {
   GLOBAL_PROJECT_KEY,
   LESSON_STATUSES,
@@ -43,6 +44,7 @@ import {
   buildLessonText,
   buildPlanCardComment,
   clipText,
+  clipWords,
   dedupeKeyFor,
   defaultConfidence,
   errorMessageOf,
@@ -55,6 +57,7 @@ import {
   lessonSummary,
   parseApplied,
   parseLesson,
+  readableFailure,
   temporalBounds,
   utf8Size,
 } from './lessonText.js';
@@ -776,7 +779,7 @@ export async function recordFailureLesson(input, deps) {
   const outcome = kind === 'watchdog-retry' ? 'retried' : status;
   const summary = kind === 'watchdog-retry'
     ? `${capitalize(outcomeClause(cause, outcome))} while working on "${goal}". The watchdog retried it.`
-    : `${capitalize(outcomeClause(cause, outcome))} while working on "${goal}". Step "${title}" (${workerType}) ${status}: ${clipText(message || cause, 180)}`;
+    : failureSummary({ cause, title, workerType, status, outcome, message, goal });
   return addLesson({
     projectKey: run.projectKey,
     scope: 'project',
@@ -793,6 +796,33 @@ export async function recordFailureLesson(input, deps) {
     confidence: 0.55,
     patch: defaultPatch(cause, run.epicKey, outcome),
   }, { store, now: resolveNow(deps) });
+}
+
+/**
+ * The text a person reads for a failed or blocked step. It says the step,
+ * its kind, one short reason and the goal, each once. `cause` is not
+ * changed here: it stays the dedupe key, built from the raw message.
+ *
+ * @param {{cause: string, title: string, workerType: string, status: string, outcome: string, message: string, goal: string}} parts
+ * @returns {string}
+ */
+function failureSummary(parts) {
+  const named = `step "${parts.title}" (${parts.workerType})`;
+  const access = accessCause(parts.message);
+  const reason = access ? '' : readableFailure(parts.message);
+  const lead = access
+    ? `${capitalize(outcomeClause(parts.cause, parts.outcome))}. ${capitalize(named)} ${parts.status}.`
+    : `${capitalize(outcomeClause(named, parts.outcome))}${reason ? `: ${endSentence(reason)}` : '.'}`;
+  const goalText = stripInstruction(parts.goal).replace(/\s+/g, ' ').trim();
+  const goal = goalText
+    ? ` The goal was "${clipWords(goalText, 160)}".`
+    : '';
+  return `${lead}${goal}`;
+}
+
+/** @param {string} text @returns {string} */
+function endSentence(text) {
+  return /[.!?…]$/.test(text) ? text : `${text}.`;
 }
 
 /**

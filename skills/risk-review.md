@@ -13,7 +13,7 @@ outputSchema: {"type":"object","required":["summary"],"properties":{"summary":{"
 <!-- skill-body -->
 # Risk-review skill body
 
-No model call. The rule sentences of the Epic that match this step come first, then this checklist. A checklist line is skipped when an Epic line already covers the same concern. Allowed tools: none. Do not request a Jira change. The stored result is one short summary. The child issue keeps every line.
+No model call. The rule sentences of the Epic that match this step come first, then this checklist. The list opens with the Epic rule that fails quietly when it is missed: a second write, then half-stored data. A checklist line is skipped when an Epic line already covers the same concern. Allowed tools: none. Do not request a Jira change. The stored result is one short summary. The child issue keeps every line.
 
 ## Checklist
 - A retry or a duplicate delivery must not write the same change twice

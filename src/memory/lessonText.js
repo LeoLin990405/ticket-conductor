@@ -460,3 +460,116 @@ export function clipText(value, max) {
   }
   return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
+
+/**
+ * Clip at a word boundary, never inside a word. Adds "…" only when text
+ * was cut.
+ *
+ * @param {string} value
+ * @param {number} max
+ * @returns {string}
+ */
+export function clipWords(value, max) {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  if (text.length <= max) {
+    return text;
+  }
+  const head = text.slice(0, Math.max(0, max - 1));
+  const space = head.lastIndexOf(' ');
+  const cut = space > max / 2 ? head.slice(0, space) : head;
+  return `${cut.replace(/[\s,;:(-]+$/, '')}…`;
+}
+
+/** @param {string} raw @returns {string} */
+function unescapeJsonString(raw) {
+  try {
+    return JSON.parse(`"${raw}"`);
+  } catch {
+    return raw.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
+}
+
+/**
+ * Jira's own words out of an error body: `errorMessages`, then the values
+ * of `errors`. The body may be cut short by the client, so a regex reads
+ * what JSON.parse cannot.
+ *
+ * @param {string} body
+ * @returns {string}
+ */
+function jiraErrorText(body) {
+  const text = String(body ?? '').trim();
+  if (!text.startsWith('{')) {
+    return '';
+  }
+  /** @type {string[]} */
+  let found = [];
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed?.errorMessages)) {
+      found = parsed.errorMessages.filter((item) => typeof item === 'string');
+    }
+    if (found.length === 0 && parsed?.errors && typeof parsed.errors === 'object') {
+      found = Object.values(parsed.errors).filter((item) => typeof item === 'string');
+    }
+  } catch {
+    const list = /"errorMessages"\s*:\s*\[\s*"((?:[^"\\]|\\.)*)/.exec(text);
+    if (list) {
+      found = [unescapeJsonString(list[1])];
+    } else {
+      const field = /"errors"\s*:\s*\{\s*"[^"]*"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(text);
+      if (field) found = [unescapeJsonString(field[1])];
+    }
+  }
+  return found.map((item) => item.trim()).filter(Boolean).join(' ');
+}
+
+/**
+ * One short reason a person can read, from a worker or Jira error message.
+ * "Jira JQL search failed with HTTP 400: {json}" becomes "Jira JQL search
+ * failed with HTTP 400: <Jira's errorMessages text>". A body that is not
+ * JSON is kept as text; a JSON body with no message is dropped. The result
+ * is clipped at a sentence end, or else at a word boundary.
+ *
+ * Display only. The lesson `cause`, which is the dedupe key, is built
+ * from the raw message and does not use this.
+ *
+ * @param {string} message
+ * @param {number} [max]
+ * @returns {string}
+ */
+export function readableFailure(message, max = 160) {
+  const text = String(message ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) {
+    return '';
+  }
+  const http = /^(.*?\bfailed with HTTP \d{3})(?::\s*(.*))?$/.exec(text);
+  if (!http) {
+    return clipSentence(text, max);
+  }
+  const body = (http[2] || '').trim();
+  const said = body.startsWith('{') || body.startsWith('<')
+    ? jiraErrorText(body)
+    : body;
+  return clipSentence(said ? `${http[1]}: ${said}` : http[1], max);
+}
+
+/**
+ * Clip at the last full sentence that fits, when that keeps at least half
+ * of `max`; otherwise at a word boundary.
+ *
+ * @param {string} text
+ * @param {number} max
+ * @returns {string}
+ */
+function clipSentence(text, max) {
+  if (text.length <= max) {
+    return text;
+  }
+  const head = text.slice(0, max);
+  const end = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '));
+  if (end + 1 > max / 2) {
+    return head.slice(0, end + 1);
+  }
+  return clipWords(text, max);
+}

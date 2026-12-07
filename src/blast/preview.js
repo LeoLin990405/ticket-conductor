@@ -64,6 +64,15 @@ const textEncoder = new TextEncoder();
 export const BLAST_CARD_BUDGET = 20 * 1024;
 
 /**
+ * How the approval child is approved, appended to its createIssue summary.
+ * Same flow as the child's description (`APPROVAL_HOW` in
+ * run/stateMachine.js): a person moves the issue to Done.
+ *
+ * @constant {string}
+ */
+const APPROVAL_CHILD_HOW = '. To approve, a person moves it to Done.';
+
+/**
  * UTF-8 size of the flight-recorder detail for one `blast.previewed` event.
  * Event `detail` is an `any` attribute and shares the 64 KiB field cap with
  * the rest of the event. The journal stores counts and request keys, not the
@@ -362,7 +371,11 @@ function createIssueWrite(run, step) {
       stepId: step.stepId,
     },
     issueType,
-    summary: `Create ${issueType} "${step.title}" under ${run.epicKey}`,
+    // The approval child is approved by moving it to Done; there is no
+    // button and no comment to write. The Rovo reply carries this summary,
+    // so it says how, in the same words as the child's own description.
+    summary: `Create ${issueType} "${step.title}" under ${run.epicKey}`
+      + (template === 'approval-child' ? APPROVAL_CHILD_HOW : ''),
     fields: [
       { field: 'project', to: run.projectKey },
       { field: 'parent', to: run.epicKey },
@@ -393,7 +406,11 @@ function childCommentWrite(run, step, discriminator) {
     template: discriminator,
     certainty: 'certain',
     target: { type: 'child-of-step', stepIdx: step.idx, stepId: step.stepId },
-    summary: `Comment on the child of step ${step.idx} (${discriminator})`,
+    // "Comment on the child of step 0 (research-comment)" named a zero-based
+    // index and a template id. The Rovo reply shows this text as is, and a
+    // reader took the gate's step for "comment to approve". It now names the
+    // child by its title and says what the comment holds.
+    summary: `Comment on the child issue "${step.title}": ${panelLabel(PANEL_CONTENT_LABELS, discriminator).toLowerCase()}`,
   };
 }
 
@@ -507,7 +524,7 @@ export function previewBlastRadius(input) {
         template: 'transition',
         certainty: 'certain',
         target,
-        summary: `Transition ${target.issueKey || `child of step ${step.idx}`} to ${toStatusName}`,
+        summary: `Transition ${target.issueKey || `the child issue "${title}"`} to ${toStatusName}`,
         toStatusName,
       });
     }
@@ -531,7 +548,7 @@ export function previewBlastRadius(input) {
           template: 'set-fields',
           certainty: 'certain',
           target,
-          summary: `Set ${names.join(', ')} on ${target.issueKey || `child of step ${step.idx}`}`,
+          summary: `Set ${names.join(', ')} on ${target.issueKey || `the child issue "${title}"`}`,
           fields: names.map((field) => ({
             field,
             to: previewScalar(stepInput.fields[field]),
@@ -682,7 +699,7 @@ function buildGate(writes, steps, risk) {
       fits: true,
       waitFor: [],
       appendedIdx: null,
-      reason: 'an approval step is already in the plan',
+      reason: 'an approval step is already in the plan; a person approves it by moving its child issue to Done',
     };
   }
   if (!risk.exceeds) {
@@ -1401,7 +1418,8 @@ function panelWhere(write, titles = new Map()) {
   const target = asRecord(write?.target);
   const summary = typeof write?.summary === 'string' ? write.summary : '';
   if (write?.kind === 'createIssue') {
-    return summary.replace(/^Create /, '');
+    // The Content column already says how the approval child works.
+    return summary.replace(/^Create /, '').replace(APPROVAL_CHILD_HOW, '');
   }
   if (write?.kind === 'comment' && target.type === 'child-of-step') {
     // "Child issue of step 0" gave a bare, zero-based index. The child's
@@ -1582,13 +1600,26 @@ export function panelModel(card, progress = {}) {
     ],
   }));
   const waitFor = Array.isArray(card?.gate?.waitFor) ? card.gate.waitFor : [];
+  // "steps 0, 1, 2 wait" named zero-based indexes only. Each index now
+  // carries its child issue title, read off the createIssue row of the
+  // same step, so the note can be read without the graph next to it.
+  const titleAt = new Map();
+  for (const write of card?.writes ?? []) {
+    if (write?.kind !== 'createIssue' || !Number.isInteger(write.stepIdx)) continue;
+    const title = write.stepId ? titles.get(write.stepId) : '';
+    if (title) titleAt.set(write.stepIdx, title);
+  }
+  const named = waitFor.map((idx) => (titleAt.has(idx) ? `${idx} ("${titleAt.get(idx)}")` : String(idx)));
+  const waitList = named.length > 1
+    ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`
+    : named.join('');
   return {
     title: 'Blast radius: what this run changes in Jira',
     appearance: card?.gate?.insert ? 'warning' : 'information',
     summary,
     gateNote: card?.gate?.insert
       ? (card.gate.fits
-        ? `This plan makes many changes or edits existing issues, so ${waitFor.length === 1 ? 'step' : 'steps'} ${waitFor.join(', ')} ${waitFor.length === 1 ? 'waits' : 'wait'} for a person to approve first.`
+        ? `This plan makes many changes or edits existing issues, so ${waitFor.length === 1 ? 'step' : 'steps'} ${waitList} ${waitFor.length === 1 ? 'waits' : 'wait'} for a person to approve first. To approve, move the approval issue to Done.`
         : 'This plan makes many changes or edits existing issues, but it already has the maximum of 8 steps, so no approval step can be added. Your confirmation of the plan in Rovo is the approval.')
       : '',
     head: {
