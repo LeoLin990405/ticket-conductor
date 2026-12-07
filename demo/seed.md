@@ -209,12 +209,13 @@ All of these were created by runs or by hand for live tests. Each needs a perman
 | PAY-78 to PAY-85 | `8fc9d5d6` on PAY-1 (PAY-84 is the gate, PAY-85 the wave-2 spawn) | Gate line fix, merged and checked live, 2026-12-06 (night) |
 | PAY-86 to PAY-95 | `b8ae342f` on PAY-1 (PAY-92 is the gate, PAY-93 the wave-2 spawn) and `96c3add3` on PAY-1 (PAY-94, PAY-95) | Model-off copy fixes, merged and checked live, 2026-12-07 |
 | PAY-96 to PAY-101 | `551b647a` on PAY-1 (PAY-96, L3 with the field that does not fail), `f0c1363b` on PAY-1 (PAY-97, L3 that failed, left blocked), `57789367` on PAY-1 (PAY-98 to PAY-100, L1 then L2) and its fork `a17e40b1` (PAY-101) | Live rehearsal, 2026-12-07 |
+| PAY-102 to PAY-112 | `2d8cc062` on PAY-1 (PAY-102, L3, left blocked), `f70cb77e` on PAY-1 (PAY-103 to PAY-110, L4 started at once; PAY-105 is the gate, PAY-110 the wave-2 spawn) and `3070f01a` on PAY-1 (PAY-111, PAY-112, risk-review and test-plan) | #148 copy fixes, merged and checked live, 2026-12-07 |
 | MOBL-58 to MOBL-64 | `c7253dd0` on MOBL-52 | 2026-12-04 (non-demo Epics) |
 | MSD-19 to MSD-24 | `a3652508` on MSD-4 | 2026-12-04 (non-demo Epics) |
 | MSD-25 to MSD-30 | `e4a16fd2` on MSD-4 | 2026-12-04 (non-demo Epics) |
 | Project TMG with TMG-1 to TMG-3 | `6bcdf8c6` (crashed step, retried by the watchdog, finished) and `8ebf0c05` (failed) on TMG-1 | Owner items done on request, 2026-12-04 (night) |
 
-PAY-7 to PAY-101 is 95 issues, every key in that range. PAY-21 and PAY-46 change how runs on the seed behave (a spawned wave on PAY-1, a pause for review on PAY-2), and no shot in docs/VIDEO.md needs either. Section 4a still allows keeping them if the owner wants the spawn or ask shot.
+PAY-7 to PAY-112 is 106 issues, every key in that range. PAY-21 and PAY-46 change how runs on the seed behave (a spawned wave on PAY-1, a pause for review on PAY-2), and no shot in docs/VIDEO.md needs either. Section 4a still allows keeping them if the owner wants the spawn or ask shot.
 
 The TMG project was created for one test with the owner's approval. Deleting it deletes TMG-1 to TMG-3 with it; archiving the project (Premium and Enterprise) is the reversible choice.
 
@@ -248,7 +249,7 @@ Cards cancelled on 2026-12-06 on PAY-2 (Router goal fix, checked live, and the 1
 The app has no action, resolver or webtrigger body that deletes these. They stay after the Jira cleanup:
 
 - Every run id in the issue table above, plus run `102fc7f4` on PAY-1 (saved, never dispatched; 2026-12-07 item and owner choices), run `20ac6882` on PAY-1 (the starter chip's plan, saved, never dispatched; Live rehearsal, 2026-12-07) and the forked run of `3a84476a`. "Runs on this Epic" on PAY-1 and PAY-2 keeps listing them (up to 20), so neither Epic shows the empty panel again. See the open decisions in [docs/RECORDING.md](../docs/RECORDING.md).
-- Lesson `60812948` (accepted, then rejected), a proposed lesson from the 2026-12-04 watchdog retry, and the proposed lesson from run `f0c1363b` (the JQL syntax error, Live rehearsal, 2026-12-07). None of them changes a plan while it is not accepted.
+- Lesson `60812948` (accepted, then rejected), a proposed lesson from the 2026-12-04 watchdog retry, and the proposed lesson from run `f0c1363b` (the JQL syntax error, Live rehearsal, 2026-12-07; updated by run `2d8cc062` on 5.46.0). None of them changes a plan while it is not accepted.
 - Decision `c2748d4e` on PAY (recorded in the Rovo UI pass). `recall-memory` returns it, and the agent adds it to step inputs as a constraint.
 - The playbook `refund-shipping` saved on PAY. A plan reuses it only when the request names it, or when the goal matches its saved goal exactly.
 
