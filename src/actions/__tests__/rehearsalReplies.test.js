@@ -59,7 +59,7 @@ test('shot 5, L4 saved: the reply names the gate the app appended and how to app
     assert.equal(planned.steps.length, 7);
     assert.equal(planned.steps[6].title, 'Approve blast radius');
     assert.equal(planned.message,
-      'Saved 7 steps; the run has not started. List the steps from this result, not the ones you sent. '
+      'Saved 7 steps; the run has not started. '
       + 'Step 6 "Approve blast radius" is an approval gate. Steps 0 to 5 wait for it. '
       + 'When the run starts, the gate gets its own child issue; move that issue to Done to approve.');
     assert.doesNotMatch(planned.message, LEAD_PHRASES);
@@ -78,7 +78,7 @@ test('L1 saved, under the threshold: the reply has no gate sentence', async () =
         { title: 'Check the payment capture dependency', workerType: 'check-deps', input: 'Refunds require a captured payment. Name the blocking issue in PAY.', dependsOn: [] },
       ]),
     });
-    assert.equal(planned.message, 'Saved 3 steps; the run has not started. List the steps from this result, not the ones you sent.');
+    assert.equal(planned.message, 'Saved 3 steps; the run has not started.');
   });
 });
 
@@ -128,5 +128,5 @@ test('gateSentences: an approved gate, a gate nothing waits for, and step-list w
     { idx: 0, workerType: 'approval', title: 'Approve', dependsOn: [] },
   ])[0], /Step 1 waits for it\./);
   assert.equal(planSavedMessage({ status: 'planning', steps: [{ idx: 0, workerType: 'research' }] }),
-    'Saved 1 step; the run has not started. List the steps from this result, not the ones you sent.');
+    'Saved 1 step; the run has not started.');
 });

@@ -308,7 +308,7 @@ export function planSavedMessage({ status, steps }) {
   const list = Array.isArray(steps) ? steps : [];
   const count = `${list.length} ${list.length === 1 ? 'step' : 'steps'}`;
   const head = status === 'planning'
-    ? `Saved ${count}; the run has not started. List the steps from this result, not the ones you sent.`
+    ? `Saved ${count}; the run has not started.`
     : `Saved ${count}; the run status is ${status}.`;
   return [head, ...gateSentences(list)].join(' ');
 }
