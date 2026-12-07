@@ -9,7 +9,9 @@
  * Reply keys do not change. Error text goes into the existing `error`
  * string, after the original sentence, so a caller that matched the old
  * message still matches. A success reply that found nothing gains one
- * string key, `message`. Success replies already carry keys beyond the
+ * string key, `message`. A saved plan and a found run carry `message` too:
+ * the stored steps with any approval gate, and the status with the budget
+ * line (dress rehearsal, development 5.46.0, shots 5 and 7). Success replies already carry keys beyond the
  * contract (`blastRadius`, `budgetReplan`), so a caller that reads only the
  * documented keys is unaffected.
  *
@@ -243,4 +245,86 @@ export function forkStepHint(message) {
     return 'Pick an idx from the steps get-run-status returns. The summarize step cannot be forked. Nothing was forked.';
   }
   return '';
+}
+
+/**
+ * Step indexes as words: "step 3", "steps 0 to 5", "steps 0, 2 and 4".
+ *
+ * @param {number[]} indexes
+ * @returns {string}
+ */
+function stepIndexes(indexes) {
+  const sorted = [...new Set(indexes)].sort((a, b) => a - b);
+  if (sorted.length === 1) return `step ${sorted[0]}`;
+  const runOn = sorted.every((idx, at) => at === 0 || idx === sorted[at - 1] + 1);
+  if (runOn && sorted.length > 2) return `steps ${sorted[0]} to ${sorted[sorted.length - 1]}`;
+  return `steps ${sorted.slice(0, -1).join(', ')} and ${sorted[sorted.length - 1]}`;
+}
+
+/**
+ * One sentence per approval gate: which steps wait for it and how a person
+ * approves it. The gate is approved by moving its child issue to Done
+ * (`approveGate`, called from the issue-updated trigger).
+ *
+ * Before, the agent listed the steps it had sent and left out the gate
+ * `applyBlastGate` appended: the L4 reply named six steps, "all running in
+ * parallel", with no "Approve blast radius" (dress rehearsal, development
+ * 5.46.0). Steps waited for that gate the whole time.
+ *
+ * @param {Array<{idx: number, title?: string, workerType?: string, status?: string, dependsOn?: unknown[], childIssueKey?: string|null}>} steps
+ * @returns {string[]}
+ */
+export function gateSentences(steps) {
+  const list = Array.isArray(steps) ? steps : [];
+  return list
+    .filter((step) => step && step.workerType === 'approval' && Number.isInteger(step.idx))
+    .map((gate) => {
+      const waiting = list
+        .filter((step) => Array.isArray(step.dependsOn) && step.dependsOn.some((dep) => Number(dep) === gate.idx))
+        .map((step) => step.idx)
+        .filter((idx) => Number.isInteger(idx));
+      const name = `Step ${gate.idx} "${gate.title || 'Approve'}" is an approval gate`;
+      if (gate.status === 'done') {
+        return `${name} and is approved.`;
+      }
+      const words = waiting.length > 0 ? stepIndexes(waiting) : '';
+      const holds = waiting.length === 0
+        ? ''
+        : ` ${words.charAt(0).toUpperCase()}${words.slice(1)} ${waiting.length === 1 ? 'waits' : 'wait'} for it.`;
+      const how = gate.childIssueKey
+        ? `Move ${gate.childIssueKey} to Done to approve.`
+        : 'When the run starts, the gate gets its own child issue; move that issue to Done to approve.';
+      return `${name}.${holds} ${how}`;
+    });
+}
+
+/**
+ * `message` for a stored plan: the step count as stored, and the gate.
+ *
+ * @param {{status: string, steps: Array<any>}} plan
+ * @returns {string}
+ */
+export function planSavedMessage({ status, steps }) {
+  const list = Array.isArray(steps) ? steps : [];
+  const count = `${list.length} ${list.length === 1 ? 'step' : 'steps'}`;
+  const head = status === 'planning'
+    ? `Saved ${count}; the run has not started. List the steps from this result, not the ones you sent.`
+    : `Saved ${count}; the run status is ${status}.`;
+  return [head, ...gateSentences(list)].join(' ');
+}
+
+/**
+ * `message` for a found run in `get-run-status`: the status, the budget
+ * line the panel badge shows, and how to approve a waiting gate.
+ *
+ * Before, the reply had the status and a step table only; the caps, the
+ * longest chain and the time left were in nested fields the agent did not
+ * relay (shot 7, dress rehearsal, development 5.46.0).
+ *
+ * @param {{status: string, budgetLabel: string, budgetBody: string, steps: Array<any>}} input
+ * @returns {string}
+ */
+export function runStatusMessage({ status, budgetLabel, budgetBody, steps }) {
+  const gates = gateSentences(steps);
+  return [`Run status: ${status}.`, `${budgetLabel}: ${budgetBody}`, ...gates].join(' ');
 }
