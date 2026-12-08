@@ -14,6 +14,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { appliedMemoryLine } from '../../frontend/status.js';
+
 import { createMemoryStore, resetStore, setStore } from '../../store/index.js';
 import { MEMORY_LIST_CAP } from '../../store/storeCore.js';
 import { resetWorkerTypes } from '../../worker/index.js';
@@ -151,10 +153,15 @@ test('the panel reads a run\'s citations from the notes partition, and older not
     assert.equal(detail.appliedMemories.length, 1);
     assert.match(detail.appliedMemories[0].how, new RegExp(`applied memory ${memId}`));
     assert.doesNotMatch(detail.appliedMemories[0].how, /legacy/);
+    // The note keeps the memory's type, so the Memory tab names the kind.
+    assert.equal(detail.appliedMemories[0].memType, 'decision');
+    assert.match(appliedMemoryLine(detail.appliedMemories[0]), /^Decision \(this project\), added as a constraint on "/);
 
     const legacy = await loadRun(legacyRun.runId);
     assert.deepEqual(legacy.usedMemory, [memId]);
     assert.match(legacy.appliedMemories[0].how, /legacy/);
+    // A note from before the type was stored keeps the generic word.
+    assert.equal(legacy.appliedMemories[0].memType, undefined);
   } finally {
     resetStore();
     resetWorkerTypes();
