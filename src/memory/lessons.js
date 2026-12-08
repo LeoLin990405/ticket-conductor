@@ -1535,6 +1535,10 @@ export async function recordPlanCitations(input) {
         lessonId: item.lessonId,
         memId: item.memId || item.lessonId,
         kind: item.kind || (item.lessonId ? 'lesson' : 'memory'),
+        // Lets the Memory tab say "Decision (this project), …" instead of
+        // "Saved memory (this project), …" (appliedMemoryLine). Notes
+        // written before this field keep the generic word.
+        memType: typeof item.memType === 'string' ? item.memType : undefined,
         how: item.how,
         citation: item.citation || item.how,
         confidence: item.confidence,
