@@ -78,6 +78,7 @@ import {
   forkedRunCopy,
   hasChaosActivity,
   hasEffectMetrics,
+  lessonDisplayOrder,
   lessonMetaLine,
   lessonStatusLabel,
   memoryLine,
@@ -306,13 +307,14 @@ function LessonsView({ lessons, projectKey, epicKey, onOp, busy }) {
   const [draft, setDraft] = useState('');
   const [editingId, setEditingId] = useState('');
   const [editText, setEditText] = useState('');
-  const rows = lessons || [];
+  // Proposed, then Accepted, then Expired and Rejected (`lessonDisplayOrder`).
+  const rows = lessonDisplayOrder(lessons);
 
   return (
     <Stack space="space.300">
       <Section
         title="Lessons"
-        intro="Lessons are what Ticket Conductor learned from earlier runs. One from a failed or blocked step starts as Proposed. Accept it to let later plans use it. Reject keeps it on record but out of plans. Downvoting an accepted lesson below one vote expires it."
+        intro="Lessons are what Ticket Conductor learned from earlier runs. One from a failed or blocked step starts as Proposed. Accept it to let later plans use it. Reject keeps it on record but out of plans. Downvoting an accepted lesson below one vote expires it. Proposed lessons are listed first, then accepted ones, then expired and rejected ones."
       >
         <Textfield
           appearance="standard"

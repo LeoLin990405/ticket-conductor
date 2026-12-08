@@ -19,6 +19,7 @@ import {
   hasChaosActivity,
   hasEffectMetrics,
   isRunning,
+  lessonDisplayOrder,
   lessonMetaLine,
   lessonStatusLabel,
   lozengeAppearance,
@@ -587,6 +588,29 @@ test('memory lines drop the app header and name the type', () => {
   );
   assert.equal(memoryLine({ memType: 'other', text: 'x' }), 'Note: x');
   assert.equal(memoryLine(null), 'Note: ');
+});
+
+test('the Lessons tab lists proposed, then accepted, then expired and rejected lessons', () => {
+  // A reject writes a new version, so a lesson rejected a moment ago is the
+  // newest row. Newest first alone listed it above the lesson to accept.
+  const input = [
+    { lessonId: 'r-new', status: 'rejected', validFrom: 900 },
+    { lessonId: 'a-old', status: 'accepted', validFrom: 100 },
+    { lessonId: 'p-old', status: 'proposed', validFrom: 200 },
+    { lessonId: 'x', status: 'odd', validFrom: 999 },
+    { lessonId: 'e', status: 'expired', validFrom: 800 },
+    { lessonId: 'p-new', status: 'proposed', validFrom: 700 },
+    { lessonId: 'r-old', status: 'rejected', validFrom: 50 },
+    { lessonId: 'a-new', status: 'accepted', validFrom: 600 },
+  ];
+  const before = JSON.stringify(input);
+  assert.deepEqual(
+    lessonDisplayOrder(input).map((lesson) => lesson.lessonId),
+    ['p-new', 'p-old', 'a-new', 'a-old', 'e', 'r-new', 'r-old', 'x'],
+  );
+  assert.equal(JSON.stringify(input), before, 'the input keeps its order');
+  assert.deepEqual(lessonDisplayOrder(null), []);
+  assert.deepEqual(lessonDisplayOrder([{ status: 'proposed' }, { status: 'proposed', validFrom: 5 }]).map((l) => l.validFrom ?? 0), [5, 0]);
 });
 
 test('lesson status and the lesson small print are readable', () => {
