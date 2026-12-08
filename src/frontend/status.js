@@ -522,6 +522,18 @@ export function citationDisplay(line) {
       : scopeKey;
     return `${kind} (${scope}): ${text.slice(full[0].length)}`;
   }
+  // The note `applyMemoriesToPlan` stores for a memory a plan reused:
+  // 'applied memory <memId> (confidence 0.75, scope project) by adding it
+  // as a constraint on "Draft the refund API"'.
+  const applied = /^applied memory\s+\S+\s+\(confidence [^,)]*,\s*scope ([^)]*)\)\s*(?:by adding it as\s+)?/i.exec(text);
+  if (applied) {
+    const scopeKey = applied[1].trim();
+    const scope = Object.prototype.hasOwnProperty.call(CITATION_SCOPES, scopeKey)
+      ? CITATION_SCOPES[scopeKey]
+      : scopeKey;
+    const rest = text.slice(applied[0].length).trim();
+    return rest ? `Saved memory (${scope}), added as ${rest}` : `Saved memory (${scope})`;
+  }
   const short = /^(Lesson|Memory)\s+[^\s:]+:\s*/.exec(text);
   if (short) {
     const kind = short[1] === 'Lesson' ? 'Past lesson' : 'Saved memory';
@@ -987,6 +999,46 @@ export function memoryLine(memory) {
   const raw = typeof memory?.text === 'string' ? memory.text : '';
   const text = raw.replace(/^(\s*\[Conductor [^\]]*\]\s*)+/, '').replace(/\s+/g, ' ').trim();
   return `${type}: ${text}`;
+}
+
+/**
+ * Memory tab, "Reused by this plan": one memory the plan reused, as a
+ * person reads it. It names the kind, where it applies, the step it
+ * constrains, and the memory's own text:
+ * 'Decision (this project), added as a constraint on "Draft the refund
+ * API": Refunds are idempotent on the payment id. …'
+ *
+ * The stored note (`how`) starts "applied memory <memId> (confidence …,
+ * scope …)". The panel printed it as stored, so the tab showed a 36
+ * character storage id and no decision text (seen live on development
+ * 5.54.0, 2026-12-08, run 52a73630). The stored note is unchanged. A note
+ * without the memory text falls back to {@link citationDisplay}.
+ *
+ * @param {{memType?: string, text?: string, scope?: string, how?: string, citation?: string}|null|undefined} item
+ * @returns {string}
+ */
+export function appliedMemoryLine(item) {
+  const how = typeof item?.how === 'string' && item.how.trim()
+    ? item.how.trim()
+    : (typeof item?.citation === 'string' ? item.citation.trim() : '');
+  const raw = typeof item?.text === 'string' ? item.text : '';
+  const text = raw.replace(/^(\s*\[Conductor [^\]]*\]\s*)+/, '').replace(/\s+/g, ' ').trim();
+  if (!text) return citationDisplay(how);
+  const kind = typeof item?.memType === 'string'
+    && Object.prototype.hasOwnProperty.call(MEMORY_TYPE_LABELS, item.memType)
+    ? MEMORY_TYPE_LABELS[item.memType]
+    : 'Saved memory';
+  const scopeKey = typeof item?.scope === 'string' && item.scope
+    ? item.scope
+    : ((/scope ([^)]+)\)/.exec(how) || [])[1] || '').trim();
+  const scope = Object.prototype.hasOwnProperty.call(CITATION_SCOPES, scopeKey)
+    ? CITATION_SCOPES[scopeKey]
+    : (scopeKey || 'this project');
+  const target = (/constraint on "(.+)"\s*$/.exec(how) || [])[1];
+  const clipped = text.length > 240 ? `${text.slice(0, 239).trimEnd()}…` : text;
+  return target
+    ? `${kind} (${scope}), added as a constraint on "${target}": ${clipped}`
+    : `${kind} (${scope}): ${clipped}`;
 }
 
 /**
