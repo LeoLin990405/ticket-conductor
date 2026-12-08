@@ -23,9 +23,9 @@ Jira 即账本 · 确认后才创建 · Jira 副作用幂等 · Watchdog 自动�
 > Flight Recorder 与模拟测试框架都在本仓库里。首批 live 端到端运行已于 2026-12-03 在一个 development
 > 站点上通过（见 [`docs/milestones.md`](docs/milestones.md)）。production 2.8.0（2026-12-06 部署）
 > 以 `CONDUCTOR_LLM=off` 运行，也就是评委安装的那个构建。目前还没有任何安装，安装链接分享出来后会放在
-> Devpost 页面上。#135 到 #165 的改动（面板计划行的提示、两条 Epic 评论的直白措辞、审批说明、Refresh
-> 跟随最新运行、记录的决策不再被挤出记忆窗口、面板运行后自动更新到总结完成等）已在 `main` 上，最近一次
-> 于 2026-12-08 在 development 5.52.0 上 live 检查过；production 2.8.0 还没有这些改动。
+> Devpost 页面上。#135 到 #172 的改动（面板计划行的提示、两条 Epic 评论的直白措辞、审批说明、Refresh
+> 跟随最新运行、记录的决策不再被挤出记忆窗口、面板运行后自动更新到总结完成、Memory 标签页按原文显示复用的决策等）已在 `main` 上，最近一次
+> 于 2026-12-08 在 development 5.56.0 上 live 检查过；production 2.8.0 还没有这些改动。
 
 ## ✨ 特性
 
@@ -279,7 +279,7 @@ npm run lint                # forge lint；需要 FORGE_EMAIL 与 FORGE_API_TOKE
 - **字节预算。** 场景在 KVS 用量为零或超过上限时失败；上限取自实测量加约 15%，写在 [`tests/simulation/budget.mjs`](tests/simulation/budget.mjs)。
 - **CI。** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在 push 与 PR 时用 Node 22.23.4 跑三步：单元与模块测试、模拟场景、`forge lint`。
 - **lint 需要 token。** 未配置 `FORGE_API_TOKEN` 时 CI 的 lint 步骤打印说明并以 0 退出，所以绿色的 CI 并不总等于 manifest 被 lint 过。
-- **已记录的结果。** [`docs/milestones.md`](docs/milestones.md) 记录 2026-12-08 main f95c681 上 `npm test` 为 **673 pass、0 fail**，`npm run test:headroom` 为 35 pass、无警告。这是仓库自己的日志，不是 CI 徽章。
+- **已记录的结果。** [`docs/milestones.md`](docs/milestones.md) 记录 2026-12-08 main 4a386c8 上 `npm test` 为 **684 pass、0 fail**，`npm run test:headroom` 为 35 pass、无警告。这是仓库自己的日志，不是 CI 徽章。
 - **默认不调用模型。** `CONDUCTOR_LLM=off` 时，每条 step 评论都按内置规则生成。research、draft-spec、check-deps 和汇总评论以 "Source: built-in rules, no model call." 结尾（[`src/worker/adf.js`](src/worker/adf.js) 里的 `sourceLine`），两个检查清单则写明各自的 skill。存储的输出里记为 `generator: "fallback"`，这只是内部名称，不表示出错。`npm test` 会 mock `chat` 与 `list`，从不调用 SDK。
 
 ## 🧭 范围、限制与路线图
