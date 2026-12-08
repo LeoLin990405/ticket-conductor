@@ -63,6 +63,7 @@ import {
   withEventPage,
 } from './poll.js';
 import {
+  appliedMemoryLine,
   awaitingReviewCopy,
   blockedRunCopy,
   budgetBadgeCopy,
@@ -255,9 +256,11 @@ function MemoryView({ applied, planCard, memories }) {
     .map((item) => citationDisplay(item.citation || item.how))
     .filter(Boolean);
   const lessons = lessonLines.length > 0 ? lessonLines : linesOf(planCard).map(citationDisplay);
+  // Each reused memory by its kind, the step it constrains, and its text
+  // (`appliedMemoryLine`), not the stored note with its storage id.
   const memoryLines = rows
     .filter((item) => item.kind !== 'lesson')
-    .map((item) => citationDisplay(item.citation || item.how))
+    .map((item) => appliedMemoryLine(item))
     .filter(Boolean);
   const saved = memories || [];
   return (

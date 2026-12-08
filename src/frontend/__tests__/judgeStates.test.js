@@ -14,6 +14,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 
 import {
+  appliedMemoryLine,
   blockedRunCopy,
   citationDisplay,
   emptyMemoryCopy,
@@ -279,8 +280,31 @@ test('citations drop the storage id and the score', () => {
     'Saved memory (this Epic): refunds settle next day',
   );
   assert.equal(citationDisplay('Lesson les-2: keep it short'), 'Past lesson: keep it short');
+  assert.equal(
+    citationDisplay('applied memory e24ad039-c172-4f59-a731-791cc1f6be1d (confidence 0.75, scope project) by adding it as a constraint on "Draft the refund API"'),
+    'Saved memory (this project), added as a constraint on "Draft the refund API"',
+  );
   assert.equal(citationDisplay('Reused the billing-close playbook'), 'Reused the billing-close playbook');
   assert.equal(citationDisplay(undefined), '');
+});
+
+test('a reused memory reads as its kind, its step, and its text, without the storage id', () => {
+  // Seen live on 5.54.0, run 52a73630: the Memory tab printed the stored
+  // note, "applied memory e24ad039-c172-4f59-a731-791cc1f6be1d (confidence
+  // 0.75, scope project) by adding it as a constraint on …".
+  const how = 'applied memory e24ad039-c172-4f59-a731-791cc1f6be1d (confidence 0.75, scope project) by adding it as a constraint on "Draft the refund API"';
+  const decision = 'Refunds are idempotent on the payment id. A duplicate webhook returns the original ledger line and does not create a second one.';
+  const line = appliedMemoryLine({ kind: 'memory', memType: 'decision', scope: 'project', text: decision, how, citation: how });
+  assert.equal(line, `Decision (this project), added as a constraint on "Draft the refund API": ${decision}`);
+  assert.doesNotMatch(line, /e24ad039|confidence|applied memory/);
+  // Header lines the app reads back are not printed; long text is clipped.
+  const long = appliedMemoryLine({ memType: 'fact', text: `[Conductor memory]\n${'a'.repeat(300)}`, how });
+  assert.match(long, /^Fact \(this project\), added as a constraint on "Draft the refund API": a+…$/);
+  assert.ok(long.length < 330);
+  // No target in the note: kind, scope and text only. No text: the note, without the id.
+  assert.equal(appliedMemoryLine({ memType: 'decision', scope: 'epic', text: 'Keep it.' }), 'Decision (this Epic): Keep it.');
+  assert.equal(appliedMemoryLine({ how }), 'Saved memory (this project), added as a constraint on "Draft the refund API"');
+  assert.equal(appliedMemoryLine(null), '');
 });
 
 test('step briefs name tools by what they do', () => {
