@@ -267,6 +267,17 @@ app:
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd
+  # Required for apps with rovo:skill or rovo:mcp modules before 2027-01-05
+  # (forge lint, MANIFEST_INVALID_RULE). Metadata only: no scope, module or
+  # storage change. Rovo prefixes skill names with the tag and may group the
+  # MCP tools under a discovery tool named from these fields.
+  rovo:
+    tag: tconduct
+    description: Plan a Jira Epic into steps, run the plan you confirm, and recall project decisions
+    keywords:
+      - jira-epic-planning
+      - run-status
+      - project-memory
   storage:
     classifications:
       - ugc
