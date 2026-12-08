@@ -62,6 +62,16 @@ test('eventReadPlan reads every event unless it is a timed poll of the active ru
     assert.equal(eventReadPlan({ scheduled: true, held: { ...held, run: { runId: 'r', status } }, runId: 'r' }).afterSeq, -1);
   }
   assert.equal(eventReadPlan({ scheduled: true, held: { ...held, run: { runId: 'r', status: 'awaiting-review' } }, runId: 'r' }).afterSeq, 2);
+  // A done run whose summary step is still running keeps reading only new
+  // events, like an active run, until the summary ends.
+  const summarizing = {
+    ...held,
+    run: { runId: 'r', status: 'done' },
+    steps: [{ stepId: 'r-summarize', idx: 3, status: 'running', workerType: 'summarize' }],
+  };
+  assert.equal(eventReadPlan({ scheduled: true, held: summarizing, runId: 'r' }).afterSeq, 2);
+  const summarized = { ...summarizing, steps: [{ ...summarizing.steps[0], status: 'done' }] };
+  assert.equal(eventReadPlan({ scheduled: true, held: summarized, runId: 'r' }).afterSeq, -1);
 });
 
 test('every tenth timed poll is a full events read', () => {

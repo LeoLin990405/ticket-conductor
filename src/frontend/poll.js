@@ -9,10 +9,13 @@
  *
  * Active means `running` or `awaiting-review` (`isRunning`). Those keep
  * polling so a step change, and a person's reply, show up without Refresh.
+ * A `done` run whose summary step has not finished is active too
+ * ({@link isPollActive}): the run is marked done before that step runs.
  * `planning` does not poll. The plan is waiting for a person to confirm it,
  * and Refresh is the button that loads the dispatched run. After that load
- * the status is `running` and polling starts. Terminal statuses (`done`,
- * `blocked`, `failed`) and an Epic with no run stop the timer.
+ * the status is `running` and polling starts. Terminal statuses (`done`
+ * with its summary finished, `blocked`, `failed`) and an Epic with no run
+ * stop the timer.
  *
  * While the snapshot keeps changing, the wait stays at {@link POLL_MIN_MS}.
  * A quiet active run doubles the wait up to {@link POLL_MAX_MS}. A failed
@@ -48,8 +51,43 @@ export const POLL_MIN_MS = 2000;
 export const POLL_MAX_MS = 30000;
 
 /**
+ * Summary step statuses that mean "not finished yet".
+ *
+ * @constant {ReadonlyArray<string>}
+ */
+const SUMMARY_PENDING = Object.freeze(['queued', 'waiting', 'running']);
+
+/**
+ * Whether the panel should keep polling this `getRun` detail.
+ *
+ * An active run (`isRunning`) polls. So does a `done` run whose automatic
+ * summary step is still queued, waiting, or running: the state machine marks
+ * the run done first and runs the summary step after it
+ * (`recomputeRunStatusUnlocked` in `src/run/stateMachine.js`). Stopping at
+ * `done` left the panel on "summary running" until Refresh (seen live on
+ * 2026-12-08, runs 44ed2c54 and 5b2bc708). The summary step is under the
+ * watchdog like any step, so it ends as done or failed and the polling ends
+ * with it. Blocked and failed runs never get a summary step.
+ *
+ * @param {unknown} detail What `getRun` returned.
+ * @returns {boolean}
+ */
+export function isPollActive(detail) {
+  const record = detail && typeof detail === 'object'
+    ? /** @type {Record<string, any>} */ (detail)
+    : null;
+  const status = record?.run?.status;
+  if (isRunning(status)) return true;
+  if (status !== 'done') return false;
+  const steps = Array.isArray(record?.steps) ? record.steps : [];
+  const summary = steps.find((step) => step?.workerType === 'summarize');
+  return Boolean(summary) && SUMMARY_PENDING.includes(summary.status);
+}
+
+/**
  * @returns {{
  *   status: string|null|undefined,
+ *   active: boolean,
  *   fingerprint: string,
  *   changed: boolean,
  *   errors: number,
@@ -63,6 +101,8 @@ export function initialPollState() {
     // there is no run". Those are different: a failed first load is
     // `undefined` and retries; an empty Epic is `null` and stops.
     status: undefined,
+    // Keep polling ({@link isPollActive}). Set from each snapshot.
+    active: false,
     fingerprint: '',
     changed: false,
     errors: 0,
@@ -80,16 +120,17 @@ export function initialPollState() {
  *   many flight-recorder events there are. A lozenge colour is not part of
  *   it. Two polls that differ only by object identity produce the same
  *   string, so the wait can back off.
- * @returns {{status: string|null, fingerprint: string}}
+ * `active` is {@link isPollActive} for the same detail.
+ * @returns {{status: string|null, active: boolean, fingerprint: string}}
  */
 export function pollSnapshot(detail) {
   if (!detail || typeof detail !== 'object') {
-    return { status: null, fingerprint: '' };
+    return { status: null, active: false, fingerprint: '' };
   }
   const record = /** @type {Record<string, any>} */ (detail);
   const run = record.run;
   if (!run || typeof run !== 'object') {
-    return { status: null, fingerprint: '' };
+    return { status: null, active: false, fingerprint: '' };
   }
   const status = typeof run.status === 'string' && run.status ? run.status : null;
   const steps = (Array.isArray(record.steps) ? record.steps : [])
@@ -117,7 +158,7 @@ export function pollSnapshot(detail) {
     effects,
     events,
   });
-  return { status, fingerprint };
+  return { status, active: isPollActive(detail), fingerprint };
 }
 
 /**
@@ -130,9 +171,11 @@ export function pollSnapshot(detail) {
  * @param {{
  *   type?: string,
  *   status?: string|null,
+ *   active?: boolean,
  *   fingerprint?: string,
  *   scheduledDelayMs?: number|null,
- * }} event
+ * }} event `active` falls back to `isRunning(status)` when it is not a
+ *   boolean.
  */
 export function reducePollState(state, event) {
   const current = state || initialPollState();
@@ -144,6 +187,7 @@ export function reducePollState(state, event) {
   if (source.type === 'error') {
     return {
       status: current.status,
+      active: current.active === true,
       fingerprint: current.fingerprint,
       changed: false,
       errors: current.errors + 1,
@@ -159,8 +203,12 @@ export function reducePollState(state, event) {
     ? source.fingerprint
     : current.fingerprint;
   const changed = fingerprint !== current.fingerprint || status !== current.status;
+  const active = typeof source.active === 'boolean'
+    ? source.active
+    : isRunning(/** @type {string|undefined} */ (status));
   return {
     status,
+    active,
     fingerprint,
     changed,
     errors: 0,
@@ -171,6 +219,9 @@ export function reducePollState(state, event) {
 
 /**
  * Next wait in milliseconds, or `null` when the panel should stop.
+ *
+ * `active` says the run still polls ({@link isPollActive}). When it is not
+ * a boolean, `isRunning(status)` decides, as before.
  *
  * `consecutiveErrors` is how many loads have failed since the last good
  * snapshot. Above zero, and only while the run is active or the first load
@@ -187,6 +238,7 @@ export function reducePollState(state, event) {
  *
  * @param {{
  *   status?: string|null,
+ *   active?: boolean,
  *   consecutiveErrors?: number,
  *   changed?: boolean,
  *   previousDelayMs?: number|null,
@@ -204,15 +256,18 @@ export function nextPollDelayMs(input) {
   const delayValue = source.previousDelayMs !== undefined ? source.previousDelayMs : source.delayMs;
   const previous = Number.isFinite(delayValue) && delayValue > 0 ? delayValue : null;
   const changed = source.changed === true;
+  const active = typeof source.active === 'boolean'
+    ? source.active
+    : isRunning(/** @type {string|undefined} */ (status));
 
   // `undefined` is "we have not had a snapshot". `null` is "no run".
-  if (errors > 0 && (status === undefined || isRunning(status))) {
+  if (errors > 0 && (status === undefined || active)) {
     const fromStreak = POLL_MIN_MS * 2 ** Math.min(errors, 4);
     const fromPrevious = (previous ?? POLL_MIN_MS) * 2;
     return Math.min(POLL_MAX_MS, Math.max(fromStreak, fromPrevious));
   }
 
-  if (!isRunning(/** @type {string|undefined} */ (status))) {
+  if (!active) {
     return null;
   }
   if (changed || previous == null) {
@@ -361,9 +416,9 @@ export const FULL_EVENT_READ_EVERY = 10;
  *   under "Runs on this Epic", a fork, the reload after Retry or a lesson);
  * - a poll for a different run than the one on screen (a newer run is
  *   followed, or the shown run left the list);
- * - a held run that is not active (`running` / `awaiting-review`), so a
- *   run that comes back from done, blocked, or failed starts from a full
- *   read;
+ * - a held run that is not active ({@link isPollActive}), so a run that
+ *   comes back from done, blocked, or failed starts from a full read. A
+ *   done run whose summary step is still going counts as active;
  * - every {@link FULL_EVENT_READ_EVERY}th poll;
  * - a held list with no seq 0.
  *
@@ -381,7 +436,7 @@ export function eventReadPlan(input) {
   const sameRun = typeof source.runId === 'string' && source.runId.length > 0
     && held?.run?.runId === source.runId;
   const full = { afterSeq: -1, pollsSinceFull: 0 };
-  if (!source.scheduled || !sameRun || !isRunning(held.run.status)) return full;
+  if (!source.scheduled || !sameRun || !isPollActive(held)) return full;
   if (count + 1 >= FULL_EVENT_READ_EVERY) return full;
   const afterSeq = contiguousEventSeq(held.events);
   return afterSeq >= 0 ? { afterSeq, pollsSinceFull: count + 1 } : full;
@@ -401,6 +456,7 @@ export function eventReadPlan(input) {
 export function pollTimerKey(state) {
   return JSON.stringify([
     state.status,
+    state.active,
     state.errors,
     state.changed,
     state.delayMs,

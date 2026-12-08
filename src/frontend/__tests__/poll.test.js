@@ -5,6 +5,7 @@ import {
   POLL_MAX_MS,
   POLL_MIN_MS,
   initialPollState,
+  isPollActive,
   nextPollDelayMs,
   pollSnapshot,
   pollTimerKey,
@@ -110,6 +111,71 @@ test('terminal runs, planning, and an empty epic stop polling', () => {
       previousDelayMs: POLL_MIN_MS,
     }), null, String(status));
   }
+});
+
+/**
+ * A done run's `getRun` detail with the automatic summary step at `summary`.
+ * The run is marked done first and the summary step runs after it, so the
+ * panel sees this between the two (seen live on 2026-12-08, run 5b2bc708).
+ *
+ * @param {string|null} summary
+ */
+function doneRunDetail(summary) {
+  const steps = [
+    { stepId: 's0', idx: 0, status: 'done', attempt: 1, workerType: 'research' },
+    { stepId: 's1', idx: 1, status: 'done', attempt: 1, workerType: 'approval' },
+  ];
+  if (summary) {
+    steps.push({ stepId: 'r-summarize', idx: 2, status: summary, attempt: 1, workerType: 'summarize' });
+  }
+  return { run: { runId: 'r', status: 'done' }, steps, effects: [], timeline: [] };
+}
+
+test('a done run keeps polling while its summary step has not finished', () => {
+  for (const summary of ['queued', 'waiting', 'running']) {
+    assert.equal(isPollActive(doneRunDetail(summary)), true, summary);
+  }
+  for (const summary of ['done', 'failed', 'blocked', null]) {
+    assert.equal(isPollActive(doneRunDetail(summary)), false, String(summary));
+  }
+  // Blocked and failed runs never get a summary step. A stray one does not
+  // restart polling on them.
+  for (const status of ['blocked', 'failed', 'planning']) {
+    const detail = doneRunDetail('running');
+    assert.equal(isPollActive({ ...detail, run: { runId: 'r', status } }), false, status);
+  }
+  assert.equal(isPollActive({ run: { runId: 'r', status: 'running' }, steps: [] }), true);
+  assert.equal(isPollActive(null), false);
+
+  // The panel at the end of a run: the gate is approved, the run is done,
+  // and the summary is still running. It polls until the summary is done.
+  let state = initialPollState();
+  const fold = (detail, scheduledDelayMs) => {
+    const snapshot = pollSnapshot(detail);
+    state = reducePollState(state, {
+      type: 'snapshot',
+      status: snapshot.status,
+      fingerprint: snapshot.fingerprint,
+      active: snapshot.active,
+      scheduledDelayMs,
+    });
+    return nextPollDelayMs(state);
+  };
+  assert.equal(pollSnapshot(doneRunDetail('running')).status, 'done');
+  assert.equal(fold(doneRunDetail('running')), POLL_MIN_MS);
+  assert.equal(fold(doneRunDetail('running'), POLL_MIN_MS), POLL_MIN_MS * 2);
+  assert.equal(fold(doneRunDetail('done'), POLL_MIN_MS * 2), null);
+
+  // A failed load while the summary runs backs off like any active run.
+  state = reducePollState(initialPollState(), {
+    type: 'snapshot',
+    status: 'done',
+    fingerprint: 'x',
+    active: true,
+  });
+  state = reducePollState(state, { type: 'error', scheduledDelayMs: POLL_MIN_MS });
+  assert.equal(state.active, true);
+  assert.equal(nextPollDelayMs(state), POLL_MIN_MS * 2);
 });
 
 test('load errors back off and never shorten the wait already in use', () => {

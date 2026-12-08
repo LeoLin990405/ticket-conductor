@@ -700,6 +700,7 @@ function App() {
         setPoll((prev) => reducePollState(prev, {
           type: 'snapshot',
           status: snapshot.status,
+          active: snapshot.active,
           fingerprint: snapshot.fingerprint,
           scheduledDelayMs: meta?.scheduledDelayMs,
         }));
@@ -737,6 +738,7 @@ function App() {
       setPoll((prev) => reducePollState(prev, {
         type: 'snapshot',
         status: snapshot.status,
+        active: snapshot.active,
         fingerprint: snapshot.fingerprint,
         scheduledDelayMs: meta?.scheduledDelayMs,
       }));
@@ -772,6 +774,7 @@ function App() {
           setPoll((prev) => reducePollState(prev, {
             type: 'snapshot',
             status: snapshot.status,
+            active: snapshot.active,
             fingerprint: snapshot.fingerprint,
           }));
           return;
@@ -795,7 +798,8 @@ function App() {
   }, [load]);
 
   // Reschedule from the latest snapshot. One `setTimeout` per wait, so the
-  // next wait can grow, shrink, or stop. Terminal runs, a plan that
+  // next wait can grow, shrink, or stop. A done run keeps polling until its
+  // summary step finishes (`isPollActive`). Terminal runs, a plan that
   // is still `planning`, and an Epic with no run return a null delay and
   // this effect does not call the resolver again. Refresh stays a button.
   // `pollTimerKey` changes after every load, so a quiet run at the 30 second
@@ -807,6 +811,7 @@ function App() {
     }
     const delay = nextPollDelayMs({
       status: poll.status,
+      active: poll.active,
       consecutiveErrors: poll.errors,
       changed: poll.changed,
       previousDelayMs: poll.delayMs,
