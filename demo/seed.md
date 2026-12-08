@@ -213,12 +213,16 @@ All of these were created by runs or by hand for live tests. Each needs a perman
 | PAY-113 to PAY-134 | `bc18cbf5` on PAY-1 (PAY-113 to PAY-115, R1), `8fd3bf92` (PAY-116, L3 with a new title, left blocked), `99a0cd96` (PAY-117 to PAY-124, R2; PAY-122 is the gate, PAY-124 the wave-2 spawn), `8e4342da` (PAY-125, fork of R1), `b1ad17c9` (PAY-126, PAY-127, R4 of the playbook shot) and `62cb28d9` (PAY-128 to PAY-134, the starter chip; PAY-131 is the gate, PAY-134 the wave-2 spawn) | Dress rehearsal on 5.46.0, 2026-12-07 |
 | PAY-135 to PAY-147 | `a9a69b88` on PAY-1 (PAY-135 to PAY-137, R1), `1596e4c0` (PAY-138 to PAY-145, R2; PAY-142 is the gate, PAY-145 the wave-2 spawn), `0d48379c` (PAY-146, fork of `a9a69b88`) and `bee0518d` (PAY-147, L3 with a new title, left blocked) | #151 to #155, merged and checked live on main b92b452, 2026-12-07 |
 | PAY-148 to PAY-150 | `1508d612` on PAY-1 (L1 then L2) | #156 and #157, merged and checked live on 5.48.0, 2026-12-08 |
+| PAY-151 to PAY-161 | `44ed2c54` on PAY-1 (PAY-151 to PAY-153, L1) and `512d12c7` (PAY-154 to PAY-161, L4; PAY-160 is the gate, PAY-161 the wave-2 spawn) | #159 to #161, merged and checked live on 5.49.0, 2026-12-08 |
+| PAY-162 to PAY-169 | `5b2bc708` on PAY-1 (L4; PAY-168 is the gate) | #163, merged and checked live on 5.50.0, 2026-12-08 |
+| PAY-170 to PAY-178 | `265ff59f`, `02abb9ac` and `52cf7743` on PAY-1 (L1, three each) | #164, merged and checked live on 5.51.0, 2026-12-08 |
+| PAY-179 to PAY-184 | `841b2397` and `44e6f614` on PAY-1 (L1, three each) | #165, merged and checked live on 5.52.0, 2026-12-08 |
 | MOBL-58 to MOBL-64 | `c7253dd0` on MOBL-52 | 2026-12-04 (non-demo Epics) |
 | MSD-19 to MSD-24 | `a3652508` on MSD-4 | 2026-12-04 (non-demo Epics) |
 | MSD-25 to MSD-30 | `e4a16fd2` on MSD-4 | 2026-12-04 (non-demo Epics) |
 | Project TMG with TMG-1 to TMG-3 | `6bcdf8c6` (crashed step, retried by the watchdog, finished) and `8ebf0c05` (failed) on TMG-1 | Owner items done on request, 2026-12-04 (night) |
 
-PAY-7 to PAY-150 is 144 issues, every key in that range. PAY-21 and PAY-46 change how runs on the seed behave (a spawned wave on PAY-1, a pause for review on PAY-2), and no shot in docs/VIDEO.md needs either. Section 4a still allows keeping them if the owner wants the spawn or ask shot.
+PAY-7 to PAY-184 is 178 issues, every key in that range. PAY-21 and PAY-46 change how runs on the seed behave (a spawned wave on PAY-1, a pause for review on PAY-2), and no shot in docs/VIDEO.md needs either. Section 4a still allows keeping them if the owner wants the spawn or ask shot.
 
 The TMG project was created for one test with the owner's approval. Deleting it deletes TMG-1 to TMG-3 with it; archiving the project (Premium and Enterprise) is the reversible choice.
 
