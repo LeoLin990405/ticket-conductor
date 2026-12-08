@@ -52,12 +52,14 @@ import { scrubTo } from '../recorder/timeline.js';
 import { graphRowCopy, hasSeveralWaves, layoutDependencyGraph, planRowContext } from './graph.js';
 import {
   RUN_CHOICES_MAX,
+  eventReadPlan,
   initialPollState,
   nextPollDelayMs,
   pinnedRunAfterPick,
   pollSnapshot,
   reducePollState,
   runToShow,
+  withEventPage,
 } from './poll.js';
 import {
   awaitingReviewCopy,
@@ -667,6 +669,11 @@ function App() {
   // Only the latest load may update the panel. A slow poll must not
   // overwrite Refresh, and it must not count as another error.
   const loadSeq = useRef(0);
+  // The detail on screen, for the next poll. A poll for the same run sends
+  // the events it already holds as `afterSeq` and merges the new ones.
+  const shownDetail = useRef(null);
+  // Timed polls since the last full events read (`eventReadPlan`).
+  const pollsSinceFull = useRef(0);
 
   const load = useCallback(async (key, preferred, meta) => {
     const seq = loadSeq.current + 1;
@@ -679,6 +686,7 @@ function App() {
       const nextRuns = listed?.runs || [];
       setRuns(nextRuns);
       if (nextRuns.length === 0) {
+        shownDetail.current = null;
         setDetail(null);
         setCursor(0);
         // A poll that recovers clears the warning. Refresh, Retry, and
@@ -697,10 +705,26 @@ function App() {
         return null;
       }
       const wanted = runToShow(nextRuns, preferred);
-      const full = await invoke('getRun', { runId: wanted.runId });
+      // Only a timed poll of the active run already on screen asks for new
+      // events only, and every tenth poll still reads them all. The first
+      // load, Refresh, a picked run, a fork, and the reload after Retry or
+      // a lesson change read every event, as before. See `eventReadPlan`.
+      const held = shownDetail.current;
+      const plan = eventReadPlan({
+        scheduled: Boolean(meta?.scheduledDelayMs),
+        held,
+        runId: wanted.runId,
+        pollsSinceFull: pollsSinceFull.current,
+      });
+      const payload = plan.afterSeq >= 0
+        ? { runId: wanted.runId, afterSeq: plan.afterSeq }
+        : { runId: wanted.runId };
+      const full = withEventPage(held, await invoke('getRun', payload));
       if (seq !== loadSeq.current) {
         return full;
       }
+      shownDetail.current = full;
+      pollsSinceFull.current = plan.pollsSinceFull;
       setDetail(full);
       const length = full?.timeline?.length || 0;
       setCursor(length > 0 ? length - 1 : 0);

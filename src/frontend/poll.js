@@ -25,6 +25,7 @@
  * @module frontend/poll
  */
 
+import { buildTimeline } from '../recorder/timeline.js';
 import { isRunning, runWhy, stepWhy } from './status.js';
 
 /**
@@ -260,4 +261,121 @@ export function pinnedRunAfterPick(runId, runs) {
   if (!runId) return '';
   const newest = Array.isArray(runs) && runs.length > 0 ? runs[0]?.runId : '';
   return runId === newest ? '' : runId;
+}
+
+/**
+ * Highest event seq the panel holds with no gap before it, or -1.
+ *
+ * A poll sends this as `afterSeq` so `getRun` reads only newer events.
+ * Events are written once and never changed, so seq 0..n already on
+ * screen are still right. A gap (seq 5 not seen yet while 6 is, which an
+ * index that lags or two writers racing can cause) stops the count at 4:
+ * the next poll asks again from 5, so a late event is never skipped. A
+ * gap that never fills only costs reading the events after it each time.
+ *
+ * @param {unknown} events What the last load returned, oldest first.
+ * @returns {number}
+ */
+export function contiguousEventSeq(events) {
+  if (!Array.isArray(events)) return -1;
+  const seen = new Set();
+  for (const event of events) {
+    if (Number.isInteger(event?.seq)) seen.add(event.seq);
+  }
+  let seq = -1;
+  while (seen.has(seq + 1)) seq += 1;
+  return seq;
+}
+
+/**
+ * Fold a poll page into the events the panel already holds.
+ *
+ * When `page.eventsAfterSeq` is not set, the page is a full load and its
+ * `events` are returned as they are. Otherwise the result is the held
+ * events up to and including `eventsAfterSeq`, then the page's events
+ * after it, sorted by seq. That is the same list a full read returns,
+ * because no stored event changes after it is written.
+ *
+ * @param {unknown} heldEvents
+ * @param {{events?: unknown, eventsAfterSeq?: unknown}|null|undefined} page
+ * @returns {any[]}
+ */
+export function mergeEventPage(heldEvents, page) {
+  const pageEvents = Array.isArray(page?.events) ? page.events : [];
+  const afterSeq = page?.eventsAfterSeq;
+  if (!Number.isInteger(afterSeq)) return pageEvents;
+  const held = Array.isArray(heldEvents) ? heldEvents : [];
+  const bySeq = new Map();
+  for (const event of held) {
+    if (Number.isInteger(event?.seq) && event.seq <= afterSeq) bySeq.set(event.seq, event);
+  }
+  for (const event of pageEvents) {
+    if (Number.isInteger(event?.seq) && event.seq > afterSeq) bySeq.set(event.seq, event);
+  }
+  return [...bySeq.values()].sort((left, right) => left.seq - right.seq);
+}
+
+/**
+ * The `getRun` answer the panel shows. A full load is returned unchanged.
+ * A poll page gets the merged events and a timeline rebuilt from them with
+ * the same `buildTimeline` the resolver uses, so the Flight Recorder and the
+ * poll fingerprint see what a full read would have shown.
+ *
+ * @param {{events?: unknown}|null|undefined} held The detail on screen when
+ *   the poll was sent, for the same run.
+ * @param {any} page What `getRun` returned.
+ * @returns {any}
+ */
+export function withEventPage(held, page) {
+  if (!page || typeof page !== 'object' || !Number.isInteger(page.eventsAfterSeq)) {
+    return page;
+  }
+  const { eventsAfterSeq, ...rest } = page;
+  const events = mergeEventPage(held?.events, page);
+  return { ...rest, events, timeline: buildTimeline(events) };
+}
+
+/**
+ * Every this many timed polls of one run, the poll reads every event again
+ * (no `afterSeq`). A safety net: if a merge ever went wrong, the panel is
+ * right again within about a minute while a run moves (one poll every
+ * ~7 seconds), and a full read costs one events query, the same as before
+ * this change. 9 polls in 10 still read only new events.
+ *
+ * @constant {number}
+ */
+export const FULL_EVENT_READ_EVERY = 10;
+
+/**
+ * Which events one `getRun` call asks for.
+ *
+ * `afterSeq` -1 means a full read. A full read happens on:
+ * - any load that is not a timed poll (first load, Refresh, a run picked
+ *   under "Runs on this Epic", a fork, the reload after Retry or a lesson);
+ * - a poll for a different run than the one on screen (a newer run is
+ *   followed, or the shown run left the list);
+ * - a held run that is not active (`running` / `awaiting-review`), so a
+ *   run that comes back from done, blocked, or failed starts from a full
+ *   read;
+ * - every {@link FULL_EVENT_READ_EVERY}th poll;
+ * - a held list with no seq 0.
+ *
+ * `pollsSinceFull` is the count to keep once this load's answer is shown.
+ *
+ * @param {{scheduled?: boolean, held?: any, runId?: string, pollsSinceFull?: number}} input
+ * @returns {{afterSeq: number, pollsSinceFull: number}}
+ */
+export function eventReadPlan(input) {
+  const source = input && typeof input === 'object' ? input : {};
+  const count = Number.isInteger(source.pollsSinceFull) && source.pollsSinceFull > 0
+    ? source.pollsSinceFull
+    : 0;
+  const held = source.held;
+  const sameRun = typeof source.runId === 'string' && source.runId.length > 0
+    && held?.run?.runId === source.runId;
+  const full = { afterSeq: -1, pollsSinceFull: 0 };
+  if (!source.scheduled || !sameRun || !isRunning(held.run.status)) return full;
+  if (count + 1 >= FULL_EVENT_READ_EVERY) return full;
+  const afterSeq = contiguousEventSeq(held.events);
+  return afterSeq >= 0 ? { afterSeq, pollsSinceFull: count + 1 } : full;
 }

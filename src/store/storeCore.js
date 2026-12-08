@@ -1473,8 +1473,14 @@ export function createStoreFromBackend(backend, options = {}) {
   /**
    * Events for one run, oldest seq first. The panel scrubs this list.
    *
+   * `afterSeq` (optional, integer >= 0) returns only the events with a
+   * larger seq. Events are never updated after they are written, so a
+   * caller that already holds seq 0..afterSeq gets the same list by
+   * appending this page. The panel poll uses it to stop re-reading the
+   * whole log every few seconds. Without it the query is unchanged.
+   *
    * @param {string} runId
-   * @param {import('./types.js').ListOptions} [listOptions]
+   * @param {import('./types.js').ListOptions & {afterSeq?: number}} [listOptions]
    * @returns {Promise<import('./types.js').FlightEvent[]>}
    */
   async function listEventsByRun(runId, listOptions) {
@@ -1483,9 +1489,16 @@ export function createStoreFromBackend(backend, options = {}) {
     if (limit === 0) {
       return [];
     }
+    const afterSeq = assertInteger(
+      listOptions?.afterSeq,
+      'listEventsByRun afterSeq',
+      { optional: true, min: 0 },
+    );
     const rows = await backend.query(EVENT_ENTITY, 'by-run', {
       partition: [runId],
-      range: { op: 'gte', value: 0 },
+      range: afterSeq === undefined
+        ? { op: 'gte', value: 0 }
+        : { op: 'gt', value: afterSeq },
       direction: 'ASC',
       limit,
     });

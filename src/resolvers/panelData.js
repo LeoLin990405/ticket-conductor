@@ -80,9 +80,30 @@ export async function loadRunsForIssue(issueKey, listRuns = listRunsByEpic) {
 }
 
 /**
- * @param {string} runId
+ * The `afterSeq` a poll passed, or undefined for a full load. Anything that
+ * is not a non-negative integer is a full load, so an old panel bundle or a
+ * bad payload gets the same answer as before.
+ *
+ * @param {unknown} value
+ * @returns {number|undefined}
  */
-export async function loadRun(runId) {
+export function readAfterSeq(value) {
+  return Number.isInteger(value) && /** @type {number} */ (value) >= 0
+    ? /** @type {number} */ (value)
+    : undefined;
+}
+
+/**
+ * @param {string} runId
+ * @param {{afterSeq?: unknown}} [options] `afterSeq` is the highest seq the
+ *   panel already holds with no gap before it (`contiguousEventSeq` in
+ *   `src/frontend/poll.js`). With it, `events` holds only the newer events,
+ *   `eventsAfterSeq` echoes the number, and `timeline` is left for the panel
+ *   to rebuild from the merged list. Steps, effects, memory, and the run are
+ *   always read in full: they can change in place, events cannot.
+ */
+export async function loadRun(runId, options = {}) {
+  const afterSeq = readAfterSeq(options?.afterSeq);
   const run = await getRun(runId);
   if (!run) {
     return {
@@ -103,7 +124,7 @@ export async function loadRun(runId) {
     };
   }
   const eventsPromise = typeof store.listEventsByRun === 'function'
-    ? store.listEventsByRun(runId)
+    ? store.listEventsByRun(runId, afterSeq === undefined ? undefined : { afterSeq })
     : Promise.resolve([]);
   const [steps, effects, memoryView, events] = await Promise.all([
     listSteps(runId),
@@ -145,13 +166,17 @@ export async function loadRun(runId) {
   // Same effect rows and the same run row this load already fetched.
   // Counting them does not query KVS again and does not write.
   const effectMetrics = combineEffectMetrics(effects, run.budget, runId);
+  // A poll page is only the new events. Its timeline would start at the
+  // wrong event, so the panel rebuilds it from the merged list instead.
+  const eventFields = afterSeq === undefined
+    ? { events, timeline: buildTimeline(events) }
+    : { events, eventsAfterSeq: afterSeq };
   return {
     run: shownRun,
     steps,
     effects,
     ...memoryView,
-    events,
-    timeline: buildTimeline(events),
+    ...eventFields,
     blast,
     schedule,
     chaos,
