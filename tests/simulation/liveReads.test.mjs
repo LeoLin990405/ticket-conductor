@@ -27,7 +27,10 @@ const LIVE_READ_CAPS = Object.freeze({
   'panel: load, Epic with no run': 1_024,
   'rovo: get-run-status by runId': 34_000,
   'rovo: get-run-status by epicKey': 34_000,
-  'rovo: recall-memory': 2_048,
+  // 2,048 measured on main 88454c4. fix/decision-survival adds one read of
+  // the project's recorded decisions (`PAY#decisions`, 1 KiB floor when
+  // empty), so recall reads 3,072 once both are merged.
+  'rovo: recall-memory': 3_072,
   'watchdog: off-tick pass': 0,
   'watchdog: idle on-tick pass (gate only)': 1_024,
   'watchdog: active on-tick pass, nothing stuck': 6_144,
