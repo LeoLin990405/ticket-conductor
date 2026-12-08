@@ -45,6 +45,11 @@ import {
 } from './comment.js';
 import { scoreMemory } from './scoring.js';
 import {
+  listProjectWithDecisions,
+  moveRecordedDecisions,
+  storageKeyFor,
+} from './decisions.js';
+import {
   GLOBAL_PROJECT_KEY,
   RECALL_BUDGET_BYTES,
   activeAt,
@@ -649,6 +654,10 @@ export function createMemoryService(options = {}) {
       run.projectKey,
       { fresh: true },
     );
+    // The rows below go to the project partition. A decision recorded
+    // before decisions had their own partition moves out first, so these
+    // rows cannot push it out of the window. See memory/decisions.js.
+    await moveRecordedDecisions(store, run.projectKey, existingMemories);
     /** @type {Map<string, import('../store/types.js').Memory>} */
     const existingByKey = new Map();
     for (const memory of existingMemories) {
@@ -780,7 +789,10 @@ export function createMemoryService(options = {}) {
     // Two tiers: this Jira project, plus the global pool. Both reads use the
     // by-project index. Expiry and confidence stay in process because
     // `validUntil` is a float and this code does not put a condition on it.
-    const projectMemories = await store.listMemoriesByProject(projectKey);
+    // The project tier is its newest 50 rows plus its recorded decisions,
+    // which have their own partition so lesson traffic cannot push them
+    // out (memory/decisions.js).
+    const projectMemories = await listProjectWithDecisions(store, projectKey);
     const globalMemories = projectKey === GLOBAL_PROJECT_KEY
       ? []
       : await store.listMemoriesByProject(GLOBAL_PROJECT_KEY);
@@ -917,8 +929,17 @@ export function createMemoryService(options = {}) {
         : assertNonEmptyString(source.runId, 'record runId');
 
     const store = activeStore();
+    // A recorded decision goes to `<project>#decisions`. Any other row goes
+    // to the project partition, so it first moves an older decision still
+    // stored there out of the way (one fresh read; a write only when there
+    // is such a decision). See memory/decisions.js.
+    const storageKey = storageKeyFor(projectKey, { memType: type, runId });
+    if (storageKey === projectKey) {
+      const rows = await store.listMemoriesByProject(projectKey, { fresh: true });
+      await moveRecordedDecisions(store, projectKey, rows);
+    }
     const memory = await store.addMemory({
-      projectKey,
+      projectKey: storageKey,
       scope,
       memType: type,
       text,

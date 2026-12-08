@@ -32,6 +32,7 @@
 
 import { getStore, StoreValidationError } from '../store/index.js';
 import { scoreMemory } from './scoring.js';
+import { listProjectWithDecisions, moveRecordedDecisions } from './decisions.js';
 import { looksLikeJql } from '../worker/sources.js';
 import { stripInstruction } from '../skills/procedures.js';
 import {
@@ -198,7 +199,12 @@ async function loadPools(store, projectKey, options = {}) {
   // Write paths pass fresh: true so a dedupe check never runs on a cached
   // list. Plan-time reads share the store's short per-instance cache.
   const listOptions = options.fresh ? { fresh: true } : undefined;
-  const project = await store.listMemoriesByProject(projectKey, listOptions);
+  // Readers that plan or show memory also read the project's recorded
+  // decisions (memory/decisions.js). Lesson reads and writes do not need
+  // them, so they skip that query.
+  const project = options.decisions
+    ? await listProjectWithDecisions(store, projectKey, listOptions)
+    : await store.listMemoriesByProject(projectKey, listOptions);
   if (projectKey === GLOBAL_PROJECT_KEY) {
     return project;
   }
@@ -400,6 +406,9 @@ export async function addLesson(input, deps) {
   const previousBody = head ? parseLesson(head) : null;
   const revive = head && isExpired(head, byId, now);
   const createdAt = stampAfter(now, memories);
+  // The version below takes a slot in the project window. Move an old
+  // recorded decision out of it first (memory/decisions.js).
+  await moveRecordedDecisions(store, placement.projectKey, memories);
   const envelope = {
     v: 1,
     dedupeKey,
@@ -500,6 +509,7 @@ async function versionFrom(input, deps, change) {
     return resultOf(head, indexById(memories), now, 'noop');
   }
   const createdAt = stampAfter(now, memories);
+  await moveRecordedDecisions(store, head.projectKey, memories);
   const placement = {
     projectKey: head.projectKey,
     storeScope: head.scope === 'epic' ? 'epic' : 'project',
@@ -1260,7 +1270,7 @@ export async function applyMemoriesToPlan(input, deps) {
   const maxSteps = Number.isInteger(source.maxSteps) ? source.maxSteps : 8;
   const store = resolveStore(deps);
   const now = resolveNow(deps)();
-  const memories = await loadPools(store, projectKey);
+  const memories = await loadPools(store, projectKey, { decisions: true });
   const byId = indexById(memories);
 
   const rankedLessons = memories
@@ -1491,7 +1501,7 @@ export async function publishPlanCard(input) {
  * @returns {Promise<object>}
  */
 export async function describeRunMemory(store, run, now = Date.now()) {
-  const memories = await loadPools(store, run.projectKey);
+  const memories = await loadPools(store, run.projectKey, { decisions: true });
   const byId = indexById(memories);
   const lessons = memories
     .filter((memory) => parseLesson(memory) && !memory.supersededBy)

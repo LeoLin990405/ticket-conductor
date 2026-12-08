@@ -4,6 +4,7 @@ import test from 'node:test';
 import { requestKeyFor } from '../../effects/requestKey.js';
 import { createMemoryStore, resetStore, setStore } from '../../store/index.js';
 import { resetWorkerTypes } from '../../worker/index.js';
+import { decisionsKey } from '../../memory/decisions.js';
 import {
   dispatchRun,
   getRunStatus,
@@ -308,9 +309,11 @@ test('recordDecision and planSplit store under the project when projectKey is an
       text: 'A refund is idempotent on the payment id.',
       type: 'decision',
     });
-    const rows = await store.listMemoriesByProject('PAY');
+    // Recorded decisions have their own partition, `PAY#decisions`.
+    const rows = await store.listMemoriesByProject(decisionsKey('PAY'));
     assert.deepEqual(rows.map((memory) => memory.memId), [recorded.memId]);
     assert.deepEqual(await store.listMemoriesByProject('PAY-1'), []);
+    assert.deepEqual(await store.listMemoriesByProject(decisionsKey('PAY-1')), []);
 
     const planned = await planSplit({
       epicKey: 'PAY-1',

@@ -86,7 +86,10 @@ export const KVS_BUDGETS = Object.freeze({
   'run-budget': { reads: 314_000, writes: 108_000 },
   // Measured reads 36691, writes 22528 on 2026-11-09. Two plans, no dispatch.
   // Each status call reads an empty effect page (1 KiB floor). Writes did not move.
-  'critical-path': { reads: 43_000, writes: 26_000 },
+  // Reads 38739 on 2026-12-07: each plan also reads the project's recorded
+  // decisions (`PAY#decisions`, empty here, 1 KiB floor), +2048. Cap moved
+  // from 43,000 to keep the same ~85% headroom.
+  'critical-path': { reads: 45_500, writes: 26_000 },
   // Measured reads 170410, writes 61121 on 2026-11-09. One duplicate fault,
   // one heal, the child issue created once. The status calls list effects,
   // and the heal write carries `budget.effects.deduped`.

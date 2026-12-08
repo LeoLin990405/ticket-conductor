@@ -61,6 +61,7 @@
  */
 
 import { PLAYBOOK_PREFIX, parseTagged } from './lessonText.js';
+import { moveRecordedDecisions } from './decisions.js';
 
 /** Line in `run.goal` that names the playbook. Not a memory prefix. */
 export const PLAYBOOK_NAME_MARK = '[Conductor playbook name]';
@@ -587,6 +588,9 @@ export async function savePlaybookFromRun(input) {
     if (previous && previous.runId === run.runId) {
       return { saved: false, reason: 'already-saved', memId: previous.memId, name };
     }
+    // The playbook row takes a slot in the project window. Move an old
+    // recorded decision out of it first (memory/decisions.js).
+    await moveRecordedDecisions(store, run.projectKey, Array.isArray(memories) ? memories : []);
     const now = typeof source.now === 'number' ? source.now : Date.now();
     const envelope = {
       v: 1,
