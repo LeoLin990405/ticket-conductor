@@ -1025,6 +1025,46 @@ export function lessonStatusLabel(status) {
 }
 
 /**
+ * Where each lesson status sorts in the Lessons tab, first to last.
+ *
+ * @type {Readonly<Record<string, number>>}
+ */
+const LESSON_STATUS_ORDER = Object.freeze({
+  proposed: 0,
+  accepted: 1,
+  expired: 2,
+  rejected: 3,
+});
+
+/**
+ * The Lessons tab order: Proposed first (they wait for a person), then
+ * Accepted (they change plans), then Expired and Rejected. Inside each
+ * status the newest version comes first, as before.
+ *
+ * Newest first alone put every lesson a person had just rejected at the
+ * top: a reject writes a new version (`rejectLesson` in
+ * `src/memory/lessons.js`), so its `validFrom` is the time of the click.
+ * Rejecting the twelve old "watchdog retry" lessons on PAY would have
+ * pushed the lesson to accept in shot 12 below them. An unknown status
+ * sorts after Rejected. The input is not changed.
+ *
+ * @template {{status?: string, validFrom?: number}} T
+ * @param {T[]|null|undefined} lessons
+ * @returns {T[]}
+ */
+export function lessonDisplayOrder(lessons) {
+  const rank = (lesson) => {
+    const status = lesson?.status;
+    return typeof status === 'string' && Object.prototype.hasOwnProperty.call(LESSON_STATUS_ORDER, status)
+      ? LESSON_STATUS_ORDER[status]
+      : Object.keys(LESSON_STATUS_ORDER).length;
+  };
+  const time = (lesson) => (Number.isFinite(lesson?.validFrom) ? Number(lesson.validFrom) : 0);
+  return (Array.isArray(lessons) ? [...lessons] : [])
+    .sort((left, right) => rank(left) - rank(right) || time(right) - time(left));
+}
+
+/**
  * Calendar day in UTC, `2026-12-04`. The lesson window is stored as epoch
  * milliseconds, which a person cannot read. UTC keeps the output the same
  * on every machine that runs the tests.
