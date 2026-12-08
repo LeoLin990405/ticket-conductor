@@ -44,6 +44,7 @@ import {
   MAX_WAVES,
   currentWave,
   spawnBudget,
+  waveOf,
   workSteps,
 } from '../run/digest.js';
 
@@ -1493,10 +1494,17 @@ function existingGateNote(steps) {
   const open = gate.status !== 'done';
   const title = typeof gate.title === 'string' && gate.title.trim() ? gate.title.trim() : 'Approve blast radius';
   const key = typeof gate.childIssueKey === 'string' ? gate.childIssueKey.trim() : '';
+  // Only the gate's own wave waits on it. A lead spawn in a later wave
+  // also lists the gate in `dependsOn`, because it depends on every step
+  // of the wave before it (`gateLeadDrafts`), but that wave only starts
+  // once the gate is done. Live check of b92b452, run 1596e4c0: "so steps
+  // 0, 1, 2, 3, 4, 5 and 7 could start", where 7 was the wave-2 spawn.
+  const gateWave = waveOf(gate);
   const behind = list
     .filter((step) => Number.isInteger(step?.idx)
       && Array.isArray(step.dependsOn)
-      && step.dependsOn.includes(gate.idx))
+      && step.dependsOn.includes(gate.idx)
+      && waveOf(step) === gateWave)
     .sort((left, right) => left.idx - right.idx);
   const withTitles = behind.length <= GATE_NOTE_TITLES_MAX;
   const named = andList(behind.map((step) => (
@@ -1616,6 +1624,42 @@ function progressSummary(card, progress, waveNote) {
 }
 
 /**
+ * Summary for a saved plan that a past lesson changed, or `null`.
+ *
+ * `plan-split` posts the `[Conductor plan]` comment on the Epic while the
+ * run is still `planning`. Once that comment landed, `progressSummary`
+ * read "This run has made 1 comment so far; 3 child issues and 4 comments
+ * (1 only if the run finishes) are still to come." That reads as a run
+ * that has started, under a banner that says it has not (dress rehearsal
+ * 2026-12-07, shot 13, run b275baf4). The comment came from saving the
+ * plan, not from the run, so it gets its own sentence and the rest keeps
+ * the preview wording. The sentence is the same before and after the
+ * comment lands, apart from "posted" and "queued", so a Refresh does not
+ * move the comment between "will make 5" and "has made 1".
+ *
+ * @param {any} card
+ * @param {{runStatus?: string}} progress
+ * @param {string} waveNote
+ * @returns {string|null}
+ */
+function planningSummary(card, progress, waveNote) {
+  if (progress?.runStatus !== 'planning') return null;
+  const writes = Array.isArray(card?.writes) ? card.writes : [];
+  const citations = writes.filter((write) => write?.template === 'plan:lesson-citation');
+  if (citations.length === 0) return null;
+  const rest = writes.filter((write) => write?.template !== 'plan:lesson-citation');
+  const count = (kind) => rest.filter((write) => write?.kind === kind).length;
+  const ifDone = rest.filter((write) => write?.certainty === 'if-done').length;
+  const epicKey = citations[0]?.target?.issueKey || 'the Epic';
+  const posted = citations.every((write) => write?.alreadyApplied)
+    ? 'Saving the plan already posted 1 comment'
+    : 'Saving the plan queued 1 comment';
+  const comments = count('comment');
+  const onlyIfDone = ifDone ? ` (${ifDone} only if the run finishes)` : '';
+  return `${posted} on ${epicKey} about how past lessons changed this plan. When the run starts, it will make ${countPhrase(count('createIssue'), 'new child issue', 'new child issues')}, ${countPhrase(comments, 'comment', 'comments')}${onlyIfDone}, ${countPhrase(count('transition'), 'status change', 'status changes')}, and ${countPhrase(count('setFields'), 'field edit', 'field edits')}.${waveNote}`;
+}
+
+/**
  * Strings the Run panel can put in UI Kit `Text` and `DynamicTable` cells.
  * This file does not import `@forge/react`. M2 wraps each cell in `<Text>`,
  * the same way `StepTable` in `src/frontend/index.jsx` does. There is no
@@ -1651,7 +1695,9 @@ export function panelModel(card, progress = {}) {
     ? ' The lead also posts one progress comment on the Epic for each wave.'
     : '';
   const preview = `This run will make ${countPhrase(counts.issues ?? 0, 'new child issue', 'new child issues')}, ${countPhrase(comments, 'comment', 'comments')}${ifDone}, ${countPhrase(counts.transitions ?? 0, 'status change', 'status changes')}, and ${countPhrase(counts.fieldChanges ?? 0, 'field edit', 'field edits')}.${waveNote}`;
-  const summary = progressSummary(card, progress, waveNote) ?? preview;
+  const summary = planningSummary(card, progress, waveNote)
+    ?? progressSummary(card, progress, waveNote)
+    ?? preview;
   const titles = new Map();
   for (const write of card?.writes ?? []) {
     if (write?.kind !== 'createIssue' || !write.stepId) continue;

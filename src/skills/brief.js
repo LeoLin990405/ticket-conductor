@@ -97,7 +97,14 @@ function defaultObjective(step, run) {
     ? stripPlaybookName(stripInstruction(run.goal)).goal
     : '';
   const title = typeof step.title === 'string' ? step.title.trim() : '';
-  if (title && goal) return `${title}. Goal: ${goal}`;
+  // The summarize step's title ends with the goal ("Summarize run: …
+  // line."), so a goal that ends with a full stop read "line.. Goal:" in
+  // Step briefs (live check of b92b452, run 1596e4c0). A question or
+  // exclamation mark stays; it only skips the joining full stop.
+  if (title && goal) {
+    const head = title.replace(/[\s.]+$/, '');
+    return /[?!]$/.test(head) ? `${head} Goal: ${goal}` : `${head}. Goal: ${goal}`;
+  }
   return title || goal || 'Complete the step.';
 }
 
