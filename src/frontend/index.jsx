@@ -799,9 +799,12 @@ function App() {
 
   // Reschedule from the latest snapshot. One `setTimeout` per wait, so the
   // next wait can grow, shrink, or stop. A done run keeps polling until its
-  // summary step finishes (`isPollActive`). Terminal runs, a plan that
-  // is still `planning`, and an Epic with no run return a null delay and
-  // this effect does not call the resolver again. Refresh stays a button.
+  // summary step finishes (`isPollActive`). A plan that is still
+  // `planning` gets four short polls after each load the person started
+  // (`PLANNING_FOLLOW_POLLS`), so a Refresh pressed just before the run
+  // starts still follows it. Terminal runs, a plan past those polls, and an
+  // Epic with no run return a null delay and this effect does not call the
+  // resolver again. Refresh stays a button.
   // `pollTimerKey` changes after every load, so a quiet run at the 30 second
   // cap keeps polling (it stopped after six polls before, see poll.js).
   const timerKey = pollTimerKey(poll);
@@ -815,6 +818,7 @@ function App() {
       consecutiveErrors: poll.errors,
       changed: poll.changed,
       previousDelayMs: poll.delayMs,
+      planningPolls: poll.planningPolls,
     });
     if (delay == null) {
       return undefined;

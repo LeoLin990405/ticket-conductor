@@ -11,17 +11,22 @@
  * polling so a step change, and a person's reply, show up without Refresh.
  * A `done` run whose summary step has not finished is active too
  * ({@link isPollActive}): the run is marked done before that step runs.
- * `planning` does not poll. The plan is waiting for a person to confirm it,
- * and Refresh is the button that loads the dispatched run. After that load
- * the status is `running` and polling starts. Terminal statuses (`done`
+ * `planning` polls only briefly ({@link PLANNING_FOLLOW_POLLS}): after a
+ * load the person started (the first load, Refresh, a picked run), the
+ * panel looks four more times over about 30 seconds and then stops. A
+ * Refresh pressed a moment after Dispatch can still land before the run
+ * has started (seen live on 2026-12-08, run 841b2397: the panel stayed on
+ * the saved plan until a second Refresh). Once the run is `running`
+ * polling goes on as for any active run. Terminal statuses (`done`
  * with its summary finished, `blocked`, `failed`) and an Epic with no run
  * stop the timer.
  *
  * While the snapshot keeps changing, the wait stays at {@link POLL_MIN_MS}.
  * A quiet active run doubles the wait up to {@link POLL_MAX_MS}. A failed
  * load backs off and never gets faster than the wait already in use.
- * `planning` is the gap on purpose: polling it would spend KVS while
- * somebody reads the plan.
+ * `planning` stays mostly a gap on purpose: polling it for as long as
+ * somebody reads the plan would spend KVS, so it gets the four short polls
+ * above and no more.
  *
  * This file stays free of UI Kit so tests can import it.
  *
@@ -49,6 +54,19 @@ export const POLL_MIN_MS = 2000;
  * @constant {number}
  */
 export const POLL_MAX_MS = 30000;
+
+/**
+ * Timed polls a `planning` run gets after a load the person started (the
+ * first load, Refresh, a run picked under "Runs on this Epic", the reload
+ * after an action). The waits are 2, 4, 8 and 16 seconds
+ * ({@link nextPollDelayMs}), so the panel watches the saved plan for about
+ * 30 seconds, sees a Dispatch confirmed in that time, and then stops. A
+ * timed poll does not restart the count, so a plan nobody starts costs
+ * four extra loads per Refresh, not a timer that runs while it is read.
+ *
+ * @constant {number}
+ */
+export const PLANNING_FOLLOW_POLLS = 4;
 
 /**
  * Summary step statuses that mean "not finished yet".
@@ -93,6 +111,7 @@ export function isPollActive(detail) {
  *   errors: number,
  *   delayMs: number|null,
  *   loads: number,
+ *   planningPolls: number,
  * }}
  */
 export function initialPollState() {
@@ -110,6 +129,8 @@ export function initialPollState() {
     // Loads folded in so far. Only `pollTimerKey` reads it: two polls with
     // the same status, fingerprint and wait still re-arm the timer.
     loads: 0,
+    // Timed polls left for a `planning` run ({@link PLANNING_FOLLOW_POLLS}).
+    planningPolls: 0,
   };
 }
 
@@ -167,6 +188,10 @@ export function pollSnapshot(detail) {
  * Refresh) leaves the previous wait alone. Only the latest in-flight load
  * should call this; the panel drops a slower response before it gets here.
  *
+ * A `planning` snapshot without `scheduledDelayMs` (a load the person
+ * started) sets `planningPolls` to {@link PLANNING_FOLLOW_POLLS}; a timed
+ * one uses one up. Any other status clears it. An error keeps it.
+ *
  * @param {ReturnType<typeof initialPollState>|null|undefined} state
  * @param {{
  *   type?: string,
@@ -183,6 +208,9 @@ export function reducePollState(state, event) {
   const hasDelay = Number.isFinite(source.scheduledDelayMs) && source.scheduledDelayMs > 0;
   const delayMs = hasDelay ? source.scheduledDelayMs : current.delayMs;
   const loads = (Number.isInteger(current.loads) ? current.loads : 0) + 1;
+  const heldPlanningPolls = Number.isInteger(current.planningPolls) && current.planningPolls > 0
+    ? current.planningPolls
+    : 0;
 
   if (source.type === 'error') {
     return {
@@ -193,6 +221,7 @@ export function reducePollState(state, event) {
       errors: current.errors + 1,
       delayMs,
       loads,
+      planningPolls: heldPlanningPolls,
     };
   }
 
@@ -206,6 +235,10 @@ export function reducePollState(state, event) {
   const active = typeof source.active === 'boolean'
     ? source.active
     : isRunning(/** @type {string|undefined} */ (status));
+  let planningPolls = 0;
+  if (status === 'planning') {
+    planningPolls = hasDelay ? Math.max(0, heldPlanningPolls - 1) : PLANNING_FOLLOW_POLLS;
+  }
   return {
     status,
     active,
@@ -214,6 +247,7 @@ export function reducePollState(state, event) {
     errors: 0,
     delayMs,
     loads,
+    planningPolls,
   };
 }
 
@@ -231,6 +265,12 @@ export function reducePollState(state, event) {
  * A known terminal run, a `planning` run, and an empty Epic do not retry
  * on their own; Refresh reports that error.
  *
+ * `planningPolls` is how many timed polls a `planning` run has left
+ * ({@link PLANNING_FOLLOW_POLLS}). With 4, 3, 2 and 1 left the wait is 2, 4,
+ * 8 and 16 seconds; with 0 left, or when it is not passed, a planning run
+ * stops as before. It does not depend on the previous wait, so a Refresh
+ * on a plan shown after a long quiet run still starts at 2 seconds.
+ *
  * `changed` is true when the status or the visible payload differs from
  * the previous good snapshot. An active run then starts again at
  * {@link POLL_MIN_MS}. An unchanged active run doubles from
@@ -242,6 +282,7 @@ export function reducePollState(state, event) {
  *   consecutiveErrors?: number,
  *   changed?: boolean,
  *   previousDelayMs?: number|null,
+ *   planningPolls?: number,
  * }} [input]
  * @returns {number|null}
  */
@@ -268,6 +309,14 @@ export function nextPollDelayMs(input) {
   }
 
   if (!active) {
+    const left = Number.isInteger(source.planningPolls)
+      ? Math.min(PLANNING_FOLLOW_POLLS, source.planningPolls)
+      : 0;
+    // A failed poll ends the watch: Refresh reports the error, as for a
+    // terminal run.
+    if (status === 'planning' && left > 0 && errors === 0) {
+      return POLL_MIN_MS * 2 ** (PLANNING_FOLLOW_POLLS - left);
+    }
     return null;
   }
   if (changed || previous == null) {

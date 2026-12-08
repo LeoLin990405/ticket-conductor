@@ -98,7 +98,7 @@ test('planning run: a banner says it is saved, not started, and how to start it'
   assert.equal(stage.title, 'Plan saved, not started');
   assert.equal(
     stage.body,
-    '3 steps saved. Nothing has been created in Jira yet. Check the preview below, then confirm the Dispatch run card in Rovo (or ask Ticket Conductor to start the run). This panel does not refresh by itself until the run starts, so press Refresh after you confirm.',
+    '3 steps saved. Nothing has been created in Jira yet. Check the preview below, then confirm the Dispatch run card in Rovo (or ask Ticket Conductor to start the run). Press Refresh after you confirm. For about 30 seconds after each Refresh the panel checks by itself whether the run has started.',
   );
   // Stored `queued` reads "Not started" while the run is planning, with a
   // hover that names what starts it.
@@ -434,7 +434,7 @@ test('a saved plan whose lesson comment is on the Epic does not say nothing was 
   assert.equal(posted.title, 'Plan saved, not started');
   assert.equal(
     posted.body,
-    '3 steps saved. No child issues have been created yet. The only change in Jira so far is one comment on this Epic about the plan. Check the preview below, then confirm the Dispatch run card in Rovo (or ask Ticket Conductor to start the run). This panel does not refresh by itself until the run starts, so press Refresh after you confirm.',
+    '3 steps saved. No child issues have been created yet. The only change in Jira so far is one comment on this Epic about the plan. Check the preview below, then confirm the Dispatch run card in Rovo (or ask Ticket Conductor to start the run). Press Refresh after you confirm. For about 30 seconds after each Refresh the panel checks by itself whether the run has started.',
   );
   assert.doesNotMatch(posted.body, /Nothing has been created/);
   // A queued comment that has not landed is not counted.
