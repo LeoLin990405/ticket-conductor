@@ -13,6 +13,8 @@ test('CONDUCTOR_DEMO_STUCK_STEP hangs the claimed step before the worker runs', 
     goal: 'Hang once',
     createdBy: 'account-1',
   });
+  // Dispatched: the worker skips a step of a run still in planning.
+  await store.updateRun(run.runId, { status: 'running' });
   const [step] = await store.createSteps(run.runId, [
     { title: 'Research', workerType: 'research', input: 'refunds' },
   ]);

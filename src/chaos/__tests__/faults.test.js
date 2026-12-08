@@ -97,7 +97,9 @@ async function seedStep(store, workerType) {
   const [step] = await store.createSteps(run.runId, [
     { title: 'Find related issues', workerType, input: 'refunds' },
   ]);
-  return { run, step };
+  // Dispatched: the worker skips a step of a run still in planning.
+  const running = await store.updateRun(run.runId, { status: 'running' });
+  return { run: running, step };
 }
 
 function createFakeQueue() {

@@ -382,6 +382,17 @@ export async function stepWorkerHandler(event, overrides) {
 
     const startedAt = dependencies.now();
     const runForBrief = await dependencies.store.getRun(step.runId);
+    // A saved plan waits for Dispatch: `startRun` moves the run to `running`
+    // before it pushes a step. A step event for a run still in `planning`
+    // (a stray push, or a retry from before #155) must not run it and must
+    // not change it. The step stays `queued`, and `startRun` pushes it with
+    // the same attempt. This reuses the run read above; no extra KVS read.
+    if (runForBrief?.status === 'planning') {
+      dependencies.logger.warn(
+        `WP3 ignoring step event: run ${step.runId} is still planning, so step ${step.stepId} waits for dispatch`,
+      );
+      return { status: 'ignored', reason: 'run-planning', step };
+    }
     const prepared = briefForStep(step, runForBrief);
     /** @type {Record<string, any>} */
     const claim = {
