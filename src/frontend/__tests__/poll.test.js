@@ -7,6 +7,7 @@ import {
   initialPollState,
   nextPollDelayMs,
   pollSnapshot,
+  pollTimerKey,
   reducePollState,
 } from '../poll.js';
 
@@ -57,6 +58,41 @@ test('an active run starts short, backs off, and resets when the snapshot change
   });
   assert.equal(state.changed, true);
   assert.equal(nextPollDelayMs(state), POLL_MIN_MS);
+});
+
+test('a quiet active run keeps polling at the 30 second cap', () => {
+  // The panel re-arms its timer only when pollTimerKey changes (the effect
+  // dependency in src/frontend/index.jsx). Seen live on 2026-12-08, run
+  // 512d12c7: before this key counted loads, a quiet run awaiting approval
+  // polled six times and then stopped, so moving the gate to Done did not
+  // show up until Refresh.
+  for (const status of ['running', 'awaiting-review']) {
+    let state = reducePollState(initialPollState(), { type: 'snapshot', status, fingerprint: 'same' });
+    const waits = [];
+    for (let poll = 0; poll < 10; poll += 1) {
+      const before = pollTimerKey(state);
+      const delay = nextPollDelayMs({
+        status: state.status,
+        consecutiveErrors: state.errors,
+        changed: state.changed,
+        previousDelayMs: state.delayMs,
+      });
+      waits.push(delay);
+      state = reducePollState(state, { type: 'snapshot', status, fingerprint: 'same', scheduledDelayMs: delay });
+      assert.notEqual(pollTimerKey(state), before, `${status}: timer not re-armed after poll ${poll + 1}`);
+    }
+    assert.deepEqual(waits, [2000, 4000, 8000, 16000, 30000, 30000, 30000, 30000, 30000, 30000]);
+  }
+});
+
+test('a failed load at the cap re-arms the timer too', () => {
+  let state = reducePollState(initialPollState(), { type: 'snapshot', status: 'running', fingerprint: 'f' });
+  state = reducePollState(state, { type: 'snapshot', status: 'running', fingerprint: 'f', scheduledDelayMs: POLL_MAX_MS });
+  state = reducePollState(state, { type: 'error', scheduledDelayMs: POLL_MAX_MS });
+  const before = pollTimerKey(state);
+  state = reducePollState(state, { type: 'error', scheduledDelayMs: POLL_MAX_MS });
+  // errors 1 -> 2 changes the key already; the load count changes it as well.
+  assert.notEqual(pollTimerKey(state), before);
 });
 
 test('terminal runs, planning, and an empty epic stop polling', () => {
