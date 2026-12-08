@@ -36,18 +36,18 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
   nothing) or forked from step N.
 
 > [!NOTE]
-> **Current state (main f95c681).** Codegeist 2026 entry. The two agents, seven actions, two queue
+> **Current state (main 4a386c8).** Codegeist 2026 entry. The two agents, seven actions, two queue
 > consumers, the watchdog, the flight recorder, and the simulation harness are in this repository.
 > The flows below ran live on a development site from 2026-12-03 to 2026-12-08 with the model off;
-> the latest check was development 5.52.0 on 2026-12-08 (run `44e6f614`, see
+> the latest check was development 5.56.0 on 2026-12-08 (run `3fe6c9f2`, see
 > [`docs/milestones.md`](docs/milestones.md)). **Production is still 2.8.0** (main 3a5cde8,
 > deployed 2026-12-06), the build judges install. It has no installation yet, and the installation
-> link goes on the Devpost page when it is shared. Production 2.8.0 does **not** have #135 to #165:
+> link goes on the Devpost page when it is shared. Production 2.8.0 does **not** have #135 to #172:
 > the plan-row hints, the plain Epic comment wording, the gate note, Refresh following the newest
 > run, the budget line in status replies, a recorded decision under "Context" on the child issue,
 > plan-split reusing accepted lessons only, the watchdog leaving saved-only plans alone, the
-> memory-window fixes, and a panel that keeps updating until the run's summary is done. Those are
-> marked † below.
+> memory-window fixes, a panel that keeps updating until the run's summary is done, and the
+> Memory tab naming each reused decision by its text. Those are marked † below.
 
 ## ✨ Features
 
@@ -60,14 +60,14 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
 - **Flight recorder.** An append-only `event` entity per run backs dry-run replay against today's Jira and fork-from-step-N.
 - **Memory that reaches the next plan.** A finished run writes one `[Conductor memory]` comment; recalled memories are injected inside a 1,536-byte budget. † `plan-split` reuses accepted lessons only, like `recall-memory`, and a recalled decision appears on the draft-spec child comment under the heading "Context" as "Decision recorded for this project: …" (`recalledDecisions` in [`src/worker/sources.js`](src/worker/sources.js)).
 - **Blast-radius preview.** `previewBlastRadius` lists the Jira writes a plan will make, before anything is dispatched. † When the plan has an approval gate, the card names it, the steps that wait for it, and how to approve (`panelModel` in [`src/blast/preview.js`](src/blast/preview.js)).
-- **Simulation-tested.** 83 test files under `node --test`, including in-memory fakes for KVS, queues, Jira REST, Confluence CQL, and `@forge/llm`, with per-scenario KVS byte budgets. On main f95c681 the log records `npm test` at 673 pass, 0 fail.
+- **Simulation-tested.** 86 test files under `node --test`, including in-memory fakes for KVS, queues, Jira REST, Confluence CQL, and `@forge/llm`, with per-scenario KVS byte budgets. On main 4a386c8 the log records `npm test` at 684 pass, 0 fail.
 
 ## 🧑‍⚖️ Try it (judges)
 
 You need a Jira Cloud site where you are an admin and **Rovo is on**. If the site has no Rovo
 button, Ticket Conductor cannot be called. The app makes no model calls of its own
 (`CONDUCTOR_LLM=off`), so the comments it writes come from your Epic's text, Jira search, and
-fixed checklists. Text marked † is on main and development 5.52.0 but not in production 2.8.0
+fixed checklists. Text marked † is on main and development 5.56.0 but not in production 2.8.0
 yet; until production is redeployed, an install shows the older behaviour there.
 
 1. Install the app from the installation link on the Devpost page. Approve its four scopes:
@@ -95,9 +95,9 @@ yet; until production is redeployed, an install shows the older behaviour there.
    as 'Saved 7 steps; the run has not started. Step 6 "Approve blast radius" is an approval gate.
    Steps 0 to 5 wait for it. …' (`planSavedMessage`; seen live on run `1596e4c0`).
 6. Open the **Conductor run** panel on the Epic (the apps button under the title). A saved plan
-   does not poll, so press **Refresh** after each confirmation. If the panel still shows the saved
-   plan right after Dispatch, the run has not started yet: press **Refresh** again a few seconds
-   later. † Once it shows Running, the panel updates by itself (every 2 to 30 seconds), also after
+   does not poll for long, so press **Refresh** after each confirmation. † For about 30 seconds
+   after a Refresh the panel checks whether the run has started, so a Refresh pressed right after
+   Dispatch still follows it. † Once it shows Running, the panel updates by itself (every 2 to 30 seconds), also after
    an approval, until the run's summary is done, then stops. † Refresh loads the newest run on
    the Epic, and "Runs on this Epic" lists up to 20 runs; a run you pick there stays until you
    pick another (`pinnedRunAfterPick` in [`src/frontend/poll.js`](src/frontend/poll.js)). The
@@ -341,7 +341,7 @@ npm run lint                # forge lint; needs FORGE_EMAIL and FORGE_API_TOKEN
 - **Byte budgets.** A scenario fails on zero KVS usage or on a cap breach; caps are the measured total plus about 15% in [`tests/simulation/budget.mjs`](tests/simulation/budget.mjs).
 - **CI.** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on push and pull request with Node 22.23.4: unit and module tests, then the simulation scenarios, then `forge lint`.
 - **Lint needs a token.** The CI lint step exits 0 with a message when `FORGE_API_TOKEN` is not configured, so a green run does not always mean the manifest was linted.
-- **Recorded result.** [`docs/milestones.md`](docs/milestones.md) records `npm test` at **673 pass, 0 fail** and `npm run test:headroom` at 35 pass with no warning on main f95c681 (2026-12-08). That is the repository's own log, not a CI badge.
+- **Recorded result.** [`docs/milestones.md`](docs/milestones.md) records `npm test` at **684 pass, 0 fail** and `npm run test:headroom` at 35 pass with no warning on main 4a386c8 (2026-12-08). That is the repository's own log, not a CI badge.
 - **Model off by default.** With `CONDUCTOR_LLM=off` every step comment is built from rules. The research, draft-spec, check-deps, and summary comments end with "Source: built-in rules, no model call." (`sourceLine` in [`src/worker/adf.js`](src/worker/adf.js)), and the two checklists name their skill instead. The stored output records this as `generator: "fallback"`, an internal name, not an error. `npm test` mocks `chat` and `list` and never calls the SDK.
 
 ## 🧭 Scope, limits & roadmap
@@ -359,14 +359,14 @@ The boundaries below are the ones the design and the tests actually enforce.
 | Agents | Forge has no agent-to-agent call, so workers are queue consumers and are not presented as agents |
 | `rovo:mcp` | Preview, one module per app; external clients are disabled until a site admin enables them |
 | Live evidence | Several scenarios in [`tests/scenarios/`](tests/scenarios) say "not yet run live"; the repo does not claim otherwise |
-| Distribution | Production first deployed 2026-12-03, now 2.8.0 (2026-12-06, main 3a5cde8, without #135 to #165); sharing is on (Jira). No site has installed it yet, and the installation link is not shared yet; it goes on the Devpost form. No Marketplace publish |
+| Distribution | Production first deployed 2026-12-03, now 2.8.0 (2026-12-06, main 3a5cde8, without #135 to #172); sharing is on (Jira). No site has installed it yet, and the installation link is not shared yet; it goes on the Devpost form. No Marketplace publish |
 
 Roadmap, taken from [`docs/milestones.md`](docs/milestones.md) and [`docs/novelty.md`](docs/novelty.md):
 
 - [x] Run the five adversarial tries in [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) against a live Router (2026-12-04)
 - [x] Enable `rovo:mcp` for one external client and confirm `tools/list` (2026-12-04)
-- [ ] Finish the live end-to-end pass on the demo site (M4). Happy path passed on 2026-12-03; a full dress rehearsal of the recording ran on 2026-12-07, and its defects were fixed in #151 to #165 and checked on development
-- [ ] Deploy main to production so judges get #135 to #165 (the owner's call)
+- [ ] Finish the live end-to-end pass on the demo site (M4). Happy path passed on 2026-12-03; a full dress rehearsal of the recording ran on 2026-12-07, and its defects were fixed in #151 to #172 and checked on development
+- [ ] Deploy main to production so judges get #135 to #172 (the owner's call)
 - [x] `approval` DAG nodes and risk-triggered gates (novelty #5), covered in simulation
 - [x] `result.before` on a transition, so undo can restore the status
 - [ ] `setFields` and `restoreFields` (not in `EFFECT_KINDS`; see [`docs/freeze.md`](docs/freeze.md))
