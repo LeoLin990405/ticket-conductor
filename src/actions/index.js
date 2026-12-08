@@ -162,16 +162,52 @@ function readString(payload, name, options = {}) {
 }
 
 /**
+ * A Jira project key, or an issue key such as `PAY-1` or `pay-12`. Project
+ * keys start with a letter and hold letters, digits and underscores. Jira
+ * stores them in upper case.
+ *
+ * @constant {RegExp}
+ */
+const KEY_SHAPE = /^([A-Za-z][A-Za-z0-9_]*)(?:-(\d+))?$/;
+
+/**
+ * Reduce what an agent passed as `projectKey` to the project key memory is
+ * stored under. In an Epic chat the Rovo agent often passes the issue key
+ * ("PAY-1") as the project key. Used as given, that read the empty project
+ * "PAY-1", so recall said there was no memory (live check, 2026-12-07).
+ *
+ * - An issue key loses its number: "PAY-1" becomes "PAY".
+ * - A key-shaped value is upper-cased: "pay" becomes "PAY", the key Jira
+ *   and plan-split store.
+ * - Anything else (the internal `__global__` pool, a value with spaces)
+ *   is only trimmed, so this never invents a project.
+ *
+ * @param {unknown} value
+ * @returns {string} The project key, or '' when value is not a non-empty string.
+ */
+export function normalizeProjectKey(value) {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const trimmed = value.trim();
+  const match = KEY_SHAPE.exec(trimmed);
+  return match ? match[1].toUpperCase() : trimmed;
+}
+
+/**
  * @param {Record<string, unknown>} payload
  * @returns {string}
  */
 function projectKeyFrom(payload) {
-  const explicit = payload.projectKey;
-  if (typeof explicit === 'string' && explicit.trim().length > 0) {
-    return explicit.trim();
+  // The same reduction for an explicit key and the Jira context key, so
+  // `projectKey: "PAY-1"` on plan-split or record-decision lands on "PAY",
+  // the project recall-memory reads.
+  const explicit = normalizeProjectKey(payload.projectKey);
+  if (explicit.length > 0) {
+    return explicit;
   }
-  const fromJira = jiraContext(payload).projectKey;
-  if (typeof fromJira === 'string' && fromJira.length > 0) {
+  const fromJira = normalizeProjectKey(jiraContext(payload).projectKey);
+  if (fromJira.length > 0) {
     return fromJira;
   }
   const epicKey = typeof payload.epicKey === 'string' ? payload.epicKey : '';
@@ -615,10 +651,13 @@ export async function getRunStatus(payload, context, overrides) {
  */
 export async function recallMemory(payload, context) {
   const source = payload && typeof payload === 'object' ? payload : {};
-  const projectKey = readString(source, 'projectKey', {
+  // An issue key ("PAY-1") is reduced to its project ("PAY"), the way
+  // plan-split derives the project from the Epic key. Without this the
+  // agent's usual Epic-chat call read an empty project.
+  const projectKey = normalizeProjectKey(readString(source, 'projectKey', {
     fallback: jiraContext(source).projectKey,
     hint: 'Pass the Jira project key, such as PAY.',
-  });
+  }));
   const query = readString(source, 'query');
   // Planner lessons are included only when a person has accepted them and
   // they carry a scope. The byte budget is the same cap plan-split uses.

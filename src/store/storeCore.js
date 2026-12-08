@@ -1294,8 +1294,15 @@ export function createStoreFromBackend(backend, options = {}) {
   async function listMemoriesByProject(projectKey, listOptions) {
     assertString(projectKey, 'projectKey');
     const fresh = listOptions?.fresh === true;
-    const limitOptions = listOptions && 'fresh' in listOptions
-      ? { ...listOptions, fresh: undefined }
+    // `since` (epoch ms) reads forward from that time instead of back from
+    // now: the oldest rows with createdAt >= since come first. The panel
+    // uses it to read one run's applied notes, which are written right
+    // after the run, without reading every later run's notes too.
+    const since = listOptions?.since === undefined
+      ? undefined
+      : assertNumber(listOptions.since, 'listMemoriesByProject since');
+    const limitOptions = listOptions && ('fresh' in listOptions || 'since' in listOptions)
+      ? { ...listOptions, fresh: undefined, since: undefined }
       : listOptions;
     // Cap: newest MEMORY_LIST_CAP rows, so the read does not grow with
     // every run. Callers can still pass an explicit limit.
@@ -1303,15 +1310,15 @@ export function createStoreFromBackend(backend, options = {}) {
     if (limit === 0) {
       return [];
     }
-    const cacheKey = `${projectKey}|${limit}`;
+    const cacheKey = `${projectKey}|${limit}|${since ?? ''}`;
     const cached = memoryListCache.get(cacheKey);
     if (!fresh && cached && clock() - cached.at < MEMORY_CACHE_MS) {
       return cached.rows.slice();
     }
     const rows = await backend.query(MEMORY_ENTITY, 'by-project', {
       partition: [projectKey],
-      range: { op: 'gte', value: 0 },
-      direction: 'DESC',
+      range: { op: 'gte', value: since ?? 0 },
+      direction: since === undefined ? 'DESC' : 'ASC',
       limit,
     });
     const memories = rows.map((row) => /** @type {import('./types.js').Memory} */ (withId('memId', row)));

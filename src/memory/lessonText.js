@@ -37,6 +37,31 @@ export const PLAYBOOK_PREFIX = '[Conductor playbook]';
  */
 export const APPLIED_PREFIX = '[Conductor applied]';
 
+/**
+ * Applied notes are stored under their own `projectKey` value,
+ * `<project>#applied`, not under the project itself.
+ *
+ * Why: the memory entity has one index, `by-project` (projectKey, then
+ * createdAt), and every memory read takes only the newest
+ * `MEMORY_LIST_CAP` (50) rows of a project. Each plan that cites a
+ * decision wrote one applied note into that same project. After 50 such
+ * plans the decision's own citations had pushed it out of the window, so
+ * recall and plan-split no longer saw it (PAY, decision c2748d4e,
+ * 2026-12-07). Recall hides applied notes anyway, so they only took slots.
+ *
+ * This is a value on the existing `projectKey` attribute, not a new
+ * attribute or index. Jira project keys never contain `#`, so the value
+ * cannot be a real project. Only the panel reads these notes back
+ * (`describeRunMemory`). Notes written before this change stay in the
+ * project partition and are still read from there.
+ *
+ * @param {string} projectKey
+ * @returns {string}
+ */
+export function appliedNotesKey(projectKey) {
+  return `${projectKey}#applied`;
+}
+
 /** Header of the Epic comment that cites the lessons a plan used. */
 export const PLAN_CARD_HEADER = '[Conductor plan]';
 
