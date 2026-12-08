@@ -28,12 +28,16 @@ import { childIssueUpdated } from '../../src/triggers/childIssueUpdated.js';
 import { markActive, shouldScan, SCAN_EVERY_MS } from '../../src/watchdog/gate.js';
 import { effectApplierHandler } from '../../src/effects/index.js';
 import {
-  contiguousEventSeq,
+  eventReadPlan,
+  FULL_EVENT_READ_EVERY,
   initialPollState,
   nextPollDelayMs,
+  pinnedRunAfterPick,
   reducePollState,
+  runToShow,
   withEventPage,
 } from '../../src/frontend/poll.js';
+import { isRunning } from '../../src/frontend/status.js';
 import { stepWorkerHandler } from '../../src/worker/index.js';
 import { DEMO_KEYS } from './fakes.mjs';
 import { createWorld } from './world.mjs';
@@ -198,22 +202,29 @@ function overTheWire(value) {
 }
 
 /**
- * Watch one run with the panel open while it moves: plan, dispatch, then
- * one queue message at a time until both queues are empty. After each
- * message the panel polls twice over: once the way it polls now (a full
- * `getRun` for the shown run) and once as a full read on a second panel
- * that keeps every answer. The first panel sends `afterSeq` the way
- * `src/frontend/index.jsx` does and merges the page with `withEventPage`.
+ * Watch run B with the panel open while it moves, the way
+ * `src/frontend/index.jsx` loads. A finished run A sits on the same Epic.
+ * After every queue message the panel makes one load. Most are timed
+ * polls; a few are the other kinds of load, scripted by `script`:
  *
- * Returns the billed bytes of each `getRun` stream and every place the
- * merged detail differs from the full read (expected: none).
+ * - `pick-a` / `pick-b`: a run picked under "Runs on this Epic";
+ * - `refresh`: the Refresh button, following the newest run;
+ * - `fork`: fork run A at step 0 and load the fork (it becomes newest, and
+ *   the panel follows it until `pick-b`).
  *
- * @param {{extraRuns?: number, gapAt?: number}} [options] `gapAt` drops the
- *   event with that seq from the held list once, as an index that lags
- *   would, to show the next poll asks again from the gap.
+ * Each load runs `loadRunsForIssue`, `runToShow`, and `eventReadPlan`
+ * exactly as the panel does, then `loadRun` and `withEventPage`. Right
+ * after it, a second panel makes a full `loadRun` of the same run. The two
+ * must match field for field. `gapAt` drops that seq from the held events
+ * once, as a late index would, to show the next poll reads from the gap.
+ *
+ * @param {{gapAt?: number, script?: Record<number, string>, pollsPerMessage?: number, extraRuns?: number}} [options]
+ *   `extraRuns` adds older finished runs on PAY-1 before run A.
  */
 export async function measurePollSession(options = {}) {
-  const { world } = await buildLiveWorld({ extraRuns: options.extraRuns ?? 0 });
+  const { world, runId: runA } = await buildLiveWorld({ extraRuns: options.extraRuns ?? 0 });
+  const script = options.script ?? {};
+  const pollsPerMessage = options.pollsPerMessage ?? 2;
   try {
     const planned = await world.invoke('plan-split', {
       epicKey: DEMO_KEYS.refundsEpic,
@@ -226,16 +237,73 @@ export async function measurePollSession(options = {}) {
       ],
     });
     await world.invoke('dispatch-run', { runId: planned.runId });
-    const runId = planned.runId;
-    // First load: always a full read, on both panels.
-    let held = overTheWire(await loadRun(runId));
-    let fullBytes = 0;
-    let pollBytes = 0;
-    let polls = 0;
-    let gapUsed = false;
+    const runB = planned.runId;
+
+    /** Panel state, as the refs in index.jsx hold it. */
+    let held = null;
+    let pollsSinceFull = 0;
+    let preferRunId = '';
+    let pinnedRunId = '';
+    const totals = {
+      polls: 0,
+      pollOps: 0,
+      pollBytes: 0,
+      fullOps: 0,
+      fullBytes: 0,
+      fullReads: 0,
+      safetyNetReads: 0,
+      gapUsed: false,
+    };
     /** @type {string[]} */
     const mismatches = [];
-    for (let guard = 0; guard < 200; guard += 1) {
+    /** @type {string[]} */
+    const shownRuns = [];
+
+    /**
+     * One panel load. `preferred` is what index.jsx passes to `load`.
+     *
+     * @param {string} preferred
+     * @param {boolean} scheduled
+     * @param {string} label
+     */
+    async function panelLoadOnce(preferred, scheduled, label) {
+      const listed = await loadRunsForIssue(DEMO_KEYS.refundsEpic);
+      const wanted = runToShow(listed.runs, preferred);
+      const plan = eventReadPlan({ scheduled, held, runId: wanted.runId, pollsSinceFull });
+      const page = await measure(world, () => loadRun(
+        wanted.runId,
+        plan.afterSeq >= 0 ? { afterSeq: plan.afterSeq } : {},
+      ));
+      const full = await measure(world, () => loadRun(wanted.runId));
+      if (scheduled) {
+        totals.polls += 1;
+        totals.pollOps += page.ops;
+        totals.pollBytes += page.bytes;
+        totals.fullOps += full.ops;
+        totals.fullBytes += full.bytes;
+        if (plan.afterSeq < 0) {
+          totals.fullReads += 1;
+          if (held?.run?.runId === wanted.runId && pollsSinceFull + 1 >= FULL_EVENT_READ_EVERY) {
+            totals.safetyNetReads += 1;
+          }
+        }
+      }
+      held = withEventPage(held, overTheWire(page.result));
+      pollsSinceFull = plan.pollsSinceFull;
+      preferRunId = held?.run?.runId || wanted.runId;
+      const shownName = preferRunId === runA ? 'A' : preferRunId === runB ? 'B' : 'fork';
+      shownRuns.push(`${label}:${shownName}:${plan.afterSeq < 0 ? 'full' : `after${plan.afterSeq}`}:${held?.run?.status}`);
+      const expected = overTheWire(full.result);
+      for (const key of new Set([...Object.keys(expected), ...Object.keys(held)])) {
+        if (JSON.stringify(held[key]) !== JSON.stringify(expected[key])) {
+          mismatches.push(`${label}: ${key}`);
+        }
+      }
+    }
+
+    // First load follows the newest run (B).
+    await panelLoadOnce('', false, 'first');
+    for (let step = 1; step < 200; step += 1) {
       if (world.bus.ready('effect-queue') > 0) {
         await effectApplierHandler(world.bus.shift('effect-queue'));
       } else if (world.bus.ready('step-queue') > 0) {
@@ -244,26 +312,37 @@ export async function measurePollSession(options = {}) {
         break;
       }
       world.clock.advance(2_000);
-      if (Number.isInteger(options.gapAt) && !gapUsed
-        && held.events.some((event) => event.seq === options.gapAt)) {
+      if (Number.isInteger(options.gapAt) && !totals.gapUsed
+        && held?.events?.some((event) => event.seq === options.gapAt)) {
         held = { ...held, events: held.events.filter((event) => event.seq !== options.gapAt) };
-        gapUsed = true;
+        totals.gapUsed = true;
       }
-      const afterSeq = contiguousEventSeq(held.events);
-      const page = await measure(world, () => loadRun(runId, afterSeq >= 0 ? { afterSeq } : {}));
-      const full = await measure(world, () => loadRun(runId));
-      pollBytes += page.bytes;
-      fullBytes += full.bytes;
-      polls += 1;
-      held = withEventPage(held, overTheWire(page.result));
-      const expected = overTheWire(full.result);
-      for (const key of new Set([...Object.keys(expected), ...Object.keys(held)])) {
-        if (JSON.stringify(held[key]) !== JSON.stringify(expected[key])) {
-          mismatches.push(`poll ${polls}: ${key}`);
+      const action = script[step];
+      if (action === 'pick-a' || action === 'pick-b') {
+        const picked = action === 'pick-a' ? runA : runB;
+        const listed = await loadRunsForIssue(DEMO_KEYS.refundsEpic);
+        pinnedRunId = pinnedRunAfterPick(picked, listed.runs);
+        await panelLoadOnce(picked, false, action);
+      } else if (action === 'refresh') {
+        await panelLoadOnce(pinnedRunId, false, action);
+      } else if (action === 'fork') {
+        const forked = await world.invoke('fork-run', { runId: runA, stepIdx: 0 });
+        if (forked?.runId) {
+          pinnedRunId = '';
+          await panelLoadOnce(forked.runId, false, action);
+        }
+      } else {
+        // Timed polls pass the run on screen (preferRunId). The panel makes
+        // several between two changes (2, 4, 8 s...), so the second one
+        // usually finds nothing new. A finished run is not polled at all:
+        // `nextPollDelayMs` returns null for it.
+        for (let again = 0; again < pollsPerMessage; again += 1) {
+          if (!isRunning(held?.run?.status)) break;
+          await panelLoadOnce(preferRunId, true, `poll ${step}.${again}`);
         }
       }
     }
-    return { polls, fullBytes, pollBytes, events: held.events.length, gapUsed, mismatches };
+    return { ...totals, events: held?.events?.length ?? 0, mismatches, shownRuns };
   } finally {
     await world.close();
   }
@@ -349,5 +428,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   });
   console.log(`polls with a change every 20s for 5 minutes: ${busy.length - 1} (last at ${busy.at(-1) / 1000}s)`);
   const session = await measurePollSession({ extraRuns });
-  console.log(`watched run: ${session.polls} polls, ${session.events} events, getRun full ${session.fullBytes} B, with afterSeq ${session.pollBytes} B (${Math.round(100 * (1 - session.pollBytes / session.fullBytes))}% less), mismatches ${session.mismatches.length}`);
+  const per = (value) => Math.round(value / session.polls);
+  console.log(`watched run: ${session.polls} polls, getRun per poll before ${per(session.fullOps * 10) / 10} ops ${per(session.fullBytes)} B, after ${per(session.pollOps * 10) / 10} ops ${per(session.pollBytes)} B (${Math.round(100 * (1 - session.pollBytes / session.fullBytes))}% less), full reads ${session.fullReads} (safety net ${session.safetyNetReads}), mismatches ${session.mismatches.length}`);
 }

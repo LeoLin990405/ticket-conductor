@@ -52,7 +52,7 @@ import { scrubTo } from '../recorder/timeline.js';
 import { graphRowCopy, hasSeveralWaves, layoutDependencyGraph, planRowContext } from './graph.js';
 import {
   RUN_CHOICES_MAX,
-  contiguousEventSeq,
+  eventReadPlan,
   initialPollState,
   nextPollDelayMs,
   pinnedRunAfterPick,
@@ -672,6 +672,8 @@ function App() {
   // The detail on screen, for the next poll. A poll for the same run sends
   // the events it already holds as `afterSeq` and merges the new ones.
   const shownDetail = useRef(null);
+  // Timed polls since the last full events read (`eventReadPlan`).
+  const pollsSinceFull = useRef(0);
 
   const load = useCallback(async (key, preferred, meta) => {
     const seq = loadSeq.current + 1;
@@ -703,21 +705,26 @@ function App() {
         return null;
       }
       const wanted = runToShow(nextRuns, preferred);
-      // Only a timed poll of the run already on screen asks for new events
-      // only. The first load, Refresh, a picked run, and the reload after
-      // Retry or a lesson change read every event, as before.
+      // Only a timed poll of the active run already on screen asks for new
+      // events only, and every tenth poll still reads them all. The first
+      // load, Refresh, a picked run, a fork, and the reload after Retry or
+      // a lesson change read every event, as before. See `eventReadPlan`.
       const held = shownDetail.current;
-      const afterSeq = meta?.scheduledDelayMs && held?.run?.runId === wanted.runId
-        ? contiguousEventSeq(held.events)
-        : -1;
-      const payload = afterSeq >= 0
-        ? { runId: wanted.runId, afterSeq }
+      const plan = eventReadPlan({
+        scheduled: Boolean(meta?.scheduledDelayMs),
+        held,
+        runId: wanted.runId,
+        pollsSinceFull: pollsSinceFull.current,
+      });
+      const payload = plan.afterSeq >= 0
+        ? { runId: wanted.runId, afterSeq: plan.afterSeq }
         : { runId: wanted.runId };
       const full = withEventPage(held, await invoke('getRun', payload));
       if (seq !== loadSeq.current) {
         return full;
       }
       shownDetail.current = full;
+      pollsSinceFull.current = plan.pollsSinceFull;
       setDetail(full);
       const length = full?.timeline?.length || 0;
       setCursor(length > 0 ? length - 1 : 0);

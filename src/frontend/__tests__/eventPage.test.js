@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { buildTimeline } from '../../recorder/timeline.js';
-import { contiguousEventSeq, mergeEventPage, withEventPage } from '../poll.js';
+import {
+  FULL_EVENT_READ_EVERY,
+  contiguousEventSeq,
+  eventReadPlan,
+  mergeEventPage,
+  withEventPage,
+} from '../poll.js';
 
 const event = (seq) => ({ eventId: `r#${seq}`, runId: 'r', seq, kind: 'plan.created', at: 1000 + seq * 10 });
 
@@ -35,4 +41,38 @@ test('withEventPage rebuilds the timeline from the merged events', () => {
   const full = { run: { runId: 'r' }, events: all, timeline: buildTimeline(all) };
   assert.equal(withEventPage(held, full), full);
   assert.equal(withEventPage(held, null), null);
+});
+
+test('eventReadPlan reads every event unless it is a timed poll of the active run on screen', () => {
+  const held = { run: { runId: 'r', status: 'running' }, events: [event(0), event(1), event(2)] };
+  assert.deepEqual(eventReadPlan({ scheduled: true, held, runId: 'r' }), { afterSeq: 2, pollsSinceFull: 1 });
+  // Not a timed poll: first load, Refresh, a pick, a fork, Retry.
+  assert.deepEqual(eventReadPlan({ scheduled: false, held, runId: 'r' }), { afterSeq: -1, pollsSinceFull: 0 });
+  // Another run than the one on screen.
+  assert.deepEqual(eventReadPlan({ scheduled: true, held, runId: 'other' }), { afterSeq: -1, pollsSinceFull: 0 });
+  // Nothing held yet, or no seq 0.
+  assert.deepEqual(eventReadPlan({ scheduled: true, held: null, runId: 'r' }), { afterSeq: -1, pollsSinceFull: 0 });
+  assert.deepEqual(
+    eventReadPlan({ scheduled: true, held: { ...held, events: [event(1)] }, runId: 'r' }),
+    { afterSeq: -1, pollsSinceFull: 0 },
+  );
+  // A held run that is done, blocked, or failed: the next load is full, so
+  // a run that comes back to running starts from a full read.
+  for (const status of ['done', 'blocked', 'failed', 'planning']) {
+    assert.equal(eventReadPlan({ scheduled: true, held: { ...held, run: { runId: 'r', status } }, runId: 'r' }).afterSeq, -1);
+  }
+  assert.equal(eventReadPlan({ scheduled: true, held: { ...held, run: { runId: 'r', status: 'awaiting-review' } }, runId: 'r' }).afterSeq, 2);
+});
+
+test('every tenth timed poll is a full events read', () => {
+  const held = { run: { runId: 'r', status: 'running' }, events: [event(0)] };
+  let pollsSinceFull = 0;
+  const kinds = [];
+  for (let poll = 1; poll <= 2 * FULL_EVENT_READ_EVERY; poll += 1) {
+    const plan = eventReadPlan({ scheduled: true, held, runId: 'r', pollsSinceFull });
+    kinds.push(plan.afterSeq < 0 ? 'full' : 'page');
+    pollsSinceFull = plan.pollsSinceFull;
+  }
+  assert.equal(FULL_EVENT_READ_EVERY, 10);
+  assert.deepEqual(kinds.map((kind, index) => (kind === 'full' ? index + 1 : null)).filter(Boolean), [10, 20]);
 });

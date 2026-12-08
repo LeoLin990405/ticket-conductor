@@ -334,3 +334,48 @@ export function withEventPage(held, page) {
   const events = mergeEventPage(held?.events, page);
   return { ...rest, events, timeline: buildTimeline(events) };
 }
+
+/**
+ * Every this many timed polls of one run, the poll reads every event again
+ * (no `afterSeq`). A safety net: if a merge ever went wrong, the panel is
+ * right again within about a minute while a run moves (one poll every
+ * ~7 seconds), and a full read costs one events query, the same as before
+ * this change. 9 polls in 10 still read only new events.
+ *
+ * @constant {number}
+ */
+export const FULL_EVENT_READ_EVERY = 10;
+
+/**
+ * Which events one `getRun` call asks for.
+ *
+ * `afterSeq` -1 means a full read. A full read happens on:
+ * - any load that is not a timed poll (first load, Refresh, a run picked
+ *   under "Runs on this Epic", a fork, the reload after Retry or a lesson);
+ * - a poll for a different run than the one on screen (a newer run is
+ *   followed, or the shown run left the list);
+ * - a held run that is not active (`running` / `awaiting-review`), so a
+ *   run that comes back from done, blocked, or failed starts from a full
+ *   read;
+ * - every {@link FULL_EVENT_READ_EVERY}th poll;
+ * - a held list with no seq 0.
+ *
+ * `pollsSinceFull` is the count to keep once this load's answer is shown.
+ *
+ * @param {{scheduled?: boolean, held?: any, runId?: string, pollsSinceFull?: number}} input
+ * @returns {{afterSeq: number, pollsSinceFull: number}}
+ */
+export function eventReadPlan(input) {
+  const source = input && typeof input === 'object' ? input : {};
+  const count = Number.isInteger(source.pollsSinceFull) && source.pollsSinceFull > 0
+    ? source.pollsSinceFull
+    : 0;
+  const held = source.held;
+  const sameRun = typeof source.runId === 'string' && source.runId.length > 0
+    && held?.run?.runId === source.runId;
+  const full = { afterSeq: -1, pollsSinceFull: 0 };
+  if (!source.scheduled || !sameRun || !isRunning(held.run.status)) return full;
+  if (count + 1 >= FULL_EVENT_READ_EVERY) return full;
+  const afterSeq = contiguousEventSeq(held.events);
+  return afterSeq >= 0 ? { afterSeq, pollsSinceFull: count + 1 } : full;
+}

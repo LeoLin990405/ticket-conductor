@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { POLL_MAX_MS, POLL_MIN_MS } from '../../src/frontend/poll.js';
+import { FULL_EVENT_READ_EVERY, POLL_MAX_MS, POLL_MIN_MS } from '../../src/frontend/poll.js';
 import { measureLiveReads, measurePollSession, simulatePollLoads } from './liveReads.mjs';
 
 /**
@@ -76,19 +76,33 @@ test('a run that changes every 20 seconds polls about every 7 seconds', () => {
 test('a poll that reads only new events shows the same panel and reads less', async () => {
   const session = await measurePollSession();
   assert.deepEqual(session.mismatches, []);
-  assert.ok(session.polls >= 10, `only ${session.polls} polls`);
-  // Measured 2026-12-07: 434197 bytes full, 273221 with afterSeq (37% less).
+  assert.ok(session.polls >= FULL_EVENT_READ_EVERY, `only ${session.polls} polls`);
+  // The tenth poll of the same run reads every event again.
+  assert.equal(session.safetyNetReads, 1);
+  // Measured 2026-12-08: getRun per poll 25673 B before, 17048 B after
+  // (34% less), 4 reads each (the memory list is warm 2 s apart).
   assert.ok(
-    session.pollBytes <= session.fullBytes * 0.7,
+    session.pollBytes <= session.fullBytes * 0.75,
     `afterSeq polls read ${session.pollBytes} of ${session.fullBytes} bytes`,
   );
+  assert.equal(session.pollOps, session.fullOps, 'same number of reads, fewer bytes');
 });
 
-test('an event that shows up late is still merged in its place', async () => {
+test('a late event, a run switch, Refresh, and a fork all end equal to a full read', async () => {
   // Seq 3 is dropped from the held list once, as if the index had not
-  // returned it yet. The next poll asks again from 3 and the panel ends
-  // up identical to a full read.
-  const session = await measurePollSession({ gapAt: 3 });
+  // returned it yet: the next poll must ask again from 3. In between, the
+  // person picks the finished run A, picks B again, presses Refresh, forks
+  // A (the panel follows the fork), and picks B again.
+  const session = await measurePollSession({
+    gapAt: 3,
+    script: { 4: 'pick-a', 5: 'pick-b', 7: 'refresh', 9: 'fork', 10: 'pick-b' },
+  });
   assert.equal(session.gapUsed, true);
   assert.deepEqual(session.mismatches, []);
+  const reads = session.shownRuns;
+  assert.ok(reads.some((entry) => /^poll 1\.0:B:after2:/.test(entry)), reads.join(' | '));
+  for (const prefix of ['first:B:full', 'pick-a:A:full', 'pick-b:B:full', 'refresh:B:full', 'fork:fork:full']) {
+    assert.ok(reads.some((entry) => entry.startsWith(prefix)), `${prefix} missing in ${reads.join(' | ')}`);
+  }
+  assert.ok(session.pollBytes < session.fullBytes);
 });
