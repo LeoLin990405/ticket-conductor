@@ -62,6 +62,26 @@ export function appliedNotesKey(projectKey) {
   return `${projectKey}#applied`;
 }
 
+/**
+ * Recorded decisions are stored under `<project>#decisions`, not under the
+ * project itself. Same reason as {@link appliedNotesKey}: the project
+ * partition also holds every failure lesson, every lesson version (each
+ * accept, vote or edit is a new row) and every playbook save, and reads
+ * take its newest 50 rows. A decision recorded early was pushed out by
+ * later lesson traffic (PAY, c2748d4e). Only record-decision writes this
+ * partition, so it grows by hand, not by run.
+ *
+ * A value on the existing `projectKey` attribute, like `#applied`. See
+ * `src/memory/decisions.js` for the readers and for how a decision
+ * recorded before this change is moved here.
+ *
+ * @param {string} projectKey
+ * @returns {string}
+ */
+export function decisionsKey(projectKey) {
+  return `${projectKey}#decisions`;
+}
+
 /** Header of the Epic comment that cites the lessons a plan used. */
 export const PLAN_CARD_HEADER = '[Conductor plan]';
 

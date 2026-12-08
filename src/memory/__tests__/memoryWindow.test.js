@@ -19,7 +19,7 @@ import { MEMORY_LIST_CAP } from '../../store/storeCore.js';
 import { resetWorkerTypes } from '../../worker/index.js';
 import { planSplit, recallMemory, recordDecision } from '../../actions/index.js';
 import { loadRun } from '../../resolvers/panelData.js';
-import { appliedNotesKey, buildAppliedText, isAppliedNote } from '../lessonText.js';
+import { appliedNotesKey, buildAppliedText, decisionsKey, isAppliedNote } from '../lessonText.js';
 
 const DECISION = 'A refund is idempotent on the payment id, and a duplicate refund request returns the original ledger line.';
 const QUERY = 'Refunds are idempotent on the payment id.';
@@ -79,10 +79,13 @@ test('a decision cited by more than 50 plans is still recalled and still shapes 
     const draft = (await store.listSteps(next.runId)).find((step) => step.workerType === 'draft-spec');
     assert.match(JSON.stringify(draft.input), new RegExp(`Memory ${memId}`));
 
-    // Where the rows are: the project holds the decision only. The notes,
-    // one per plan, are in their own partition, which recall never reads.
+    // Where the rows are: the project partition is empty. The decision is
+    // under `PAY#decisions` (see decisionSurvival.test.js). The notes, one
+    // per plan, are in their own partition, which recall never reads.
     const project = await store.listMemoriesByProject('PAY', { fresh: true, limit: 1000 });
-    assert.deepEqual(project.map((memory) => memory.memId), [memId]);
+    assert.deepEqual(project.map((memory) => memory.memId), []);
+    const decisions = await store.listMemoriesByProject(decisionsKey('PAY'), { fresh: true, limit: 1000 });
+    assert.deepEqual(decisions.map((memory) => memory.memId), [memId]);
     const notes = await store.listMemoriesByProject(appliedNotesKey('PAY'), { fresh: true, limit: 1000 });
     assert.equal(notes.length, plans + 1);
     assert.ok(notes.every((memory) => isAppliedNote(memory) && memory.memType === 'fact'));
@@ -92,17 +95,29 @@ test('a decision cited by more than 50 plans is still recalled and still shapes 
   }
 });
 
-test('the window is still the newest 50 project rows: 50 newer visible rows still hide an old decision', async () => {
-  // This is the limit that stays. Only rows recall hides were moved.
-  // Decisions, facts and lessons share the 50 slots, newest first.
+test('the window is still the newest 50 project rows for facts and lessons; recorded decisions have their own 50', async () => {
+  // These are the limits that stay. Facts, lessons, lesson versions and
+  // playbooks share the project's 50 newest rows. Recorded decisions moved
+  // to `PAY#decisions`, which holds the 50 newest decisions.
   const store = installTickingStore();
   try {
     const { memId } = await recordDecision({ epicKey: 'PAY-1', projectKey: 'PAY', text: DECISION, type: 'decision' });
+    const oldFact = await store.addMemory({
+      projectKey: 'PAY', scope: 'project', memType: 'fact', text: 'Refunds post to the payment ledger.', sourceIssue: 'PAY-1',
+    });
     for (let index = 0; index < MEMORY_LIST_CAP; index += 1) {
-      await store.addMemory({ projectKey: 'PAY', memType: 'fact', text: `Shipping label fact ${index}`, sourceIssue: 'PAY-2' });
+      await store.addMemory({ projectKey: 'PAY', scope: 'project', memType: 'fact', text: `Shipping label fact ${index}`, sourceIssue: 'PAY-2' });
     }
-    const recalled = await recallMemory({ projectKey: 'PAY', query: QUERY });
-    assert.equal(recalled.memories.some((memory) => memory.memId === memId), false);
+    const recalled = await recallMemory({ projectKey: 'PAY', query: 'Refunds are idempotent on the payment ledger.' });
+    const ids = recalled.memories.map((memory) => memory.memId);
+    assert.ok(ids.includes(memId), 'the decision is read from its own partition');
+    assert.equal(ids.includes(oldFact.memId), false, 'an old fact still leaves the window');
+
+    for (let index = 0; index < MEMORY_LIST_CAP; index += 1) {
+      await recordDecision({ epicKey: 'PAY-2', projectKey: 'PAY', text: `Shipping label decision ${index}`, type: 'decision' });
+    }
+    const after = await recallMemory({ projectKey: 'PAY', query: QUERY });
+    assert.equal(after.memories.some((memory) => memory.memId === memId), false, '50 newer decisions hide it');
   } finally {
     resetStore();
   }
