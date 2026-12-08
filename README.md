@@ -18,15 +18,35 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
 
 </div>
 
+## In 30 seconds
+
+- **What it is.** A Rovo agent and a Forge app that run one Jira Epic as a supervised plan. You
+  ask Ticket Conductor to plan the Epic; it saves up to eight steps and shows a card listing every
+  Jira write the run will make. Only after you confirm a second card does it create one child
+  issue per step, and each step writes its result as a comment on its own child.
+- **Why.** Teams turn an agent off the first time it creates issues nobody expected, posts the
+  same comment twice after a retry, or repeats last sprint's mistake. The gap is trust in what
+  the agent writes, not the model.
+- **What is different.** Splitting an Epic into issues is common; Atlassian's own Work breakdown
+  does it ([`docs/novelty.md`](docs/novelty.md)). Ticket Conductor works on what happens after the
+  split. The agent has no Jira write tool, only seven actions. Every Jira write is an effect row
+  keyed without the attempt number, so a retry cannot post it twice. A plan that makes many
+  changes gets an approval gate that a person releases by moving an issue to Done. A lesson from a
+  failed run, once accepted, changes the next plan. A finished run can be replayed (it writes
+  nothing) or forked from step N.
+
 > [!NOTE]
-> **Current state.** Codegeist 2026 entry. The two agents, seven actions, two queue consumers, the
-> watchdog, the Flight Recorder, and the simulation harness are in this repository. The first live
-> end-to-end runs passed on a development site on 2026-12-03 (see [`docs/milestones.md`](docs/milestones.md)).
-> Production 2.8.0 (deployed 2026-12-06) runs with `CONDUCTOR_LLM=off`, the build judges install.
-> It has no installation yet, and the installation link goes on the Devpost page when it is shared.
-> The panel's plan-row hints and the plain wording of the two Epic comments (steps 5 and 6 below)
-> are on `main` and were checked live on development 5.44.0 on 2026-12-06. Production 2.8.0 does
-> not have them yet.
+> **Current state (main 88454c4).** Codegeist 2026 entry. The two agents, seven actions, two queue
+> consumers, the watchdog, the flight recorder, and the simulation harness are in this repository.
+> The flows below ran live on a development site from 2026-12-03 to 2026-12-08 with the model off;
+> the latest check was development 5.48.0 on 2026-12-08 (run `1508d612`, see
+> [`docs/milestones.md`](docs/milestones.md)). **Production is still 2.8.0** (main 3a5cde8,
+> deployed 2026-12-06), the build judges install. It has no installation yet, and the installation
+> link goes on the Devpost page when it is shared. Production 2.8.0 does **not** have #135 to #157:
+> the plan-row hints, the plain Epic comment wording, the gate note, Refresh following the newest
+> run, the budget line in status replies, a recorded decision under "Context" on the child issue,
+> plan-split reusing accepted lessons only, the watchdog leaving saved-only plans alone, and the
+> memory-window fix. Those are marked † below.
 
 ## ✨ Features
 
@@ -35,18 +55,19 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
 - **One child issue per step.** Each plan step becomes a Jira child issue plus a `step` record in the Custom Entity Store.
 - **Workers are consumers, not agents.** `step-worker` runs on `step-queue` with `timeoutSeconds: 900`; `workerType` picks a handler inside that consumer.
 - **Idempotent Jira writes.** Every create, comment, and transition is an `effect` keyed by `sha256(runId|stepId|kind|discriminator)`; the attempt number is not in the key.
-- **Watchdog.** A `scheduledTrigger` fires every five minutes and, while a run is active, scans on the quarter hour. It requeues a step that missed its deadline or sat queued more than ten minutes, up to three attempts.
+- **Watchdog.** A `scheduledTrigger` fires every five minutes and, while a run is active, scans on the quarter hour. It requeues a step that missed its deadline or sat queued more than ten minutes, up to three attempts. † It leaves a plan that was saved and never dispatched alone (reason `not-dispatched` in [`src/watchdog/watchdog.js`](src/watchdog/watchdog.js)), and writes a retry lesson only for a step a worker had claimed.
 - **Flight recorder.** An append-only `event` entity per run backs dry-run replay against today's Jira and fork-from-step-N.
-- **Memory that reaches the next plan.** A finished run writes one `[Conductor memory]` comment; recalled memories are injected inside a 1,536-byte budget.
-- **Blast-radius preview.** `previewBlastRadius` lists the Jira writes a plan will make, before anything is dispatched.
-- **Simulation-tested.** 69 test files under `node --test`, including in-memory fakes for KVS, queues, Jira REST, Confluence CQL, and `@forge/llm`, with per-scenario KVS byte budgets.
+- **Memory that reaches the next plan.** A finished run writes one `[Conductor memory]` comment; recalled memories are injected inside a 1,536-byte budget. † `plan-split` reuses accepted lessons only, like `recall-memory`, and a recalled decision appears on the draft-spec child comment under the heading "Context" as "Decision recorded for this project: …" (`recalledDecisions` in [`src/worker/sources.js`](src/worker/sources.js)).
+- **Blast-radius preview.** `previewBlastRadius` lists the Jira writes a plan will make, before anything is dispatched. † When the plan has an approval gate, the card names it, the steps that wait for it, and how to approve (`panelModel` in [`src/blast/preview.js`](src/blast/preview.js)).
+- **Simulation-tested.** 82 test files under `node --test`, including in-memory fakes for KVS, queues, Jira REST, Confluence CQL, and `@forge/llm`, with per-scenario KVS byte budgets. On main 4796825 the log records `npm test` at 644 pass, 0 fail.
 
 ## 🧑‍⚖️ Try it (judges)
 
 You need a Jira Cloud site where you are an admin and **Rovo is on**. If the site has no Rovo
 button, Ticket Conductor cannot be called. The app makes no model calls of its own
 (`CONDUCTOR_LLM=off`), so the comments it writes come from your Epic's text, Jira search, and
-fixed checklists.
+fixed checklists. Text marked † is on main and development 5.48.0 but not in production 2.8.0
+yet; until production is redeployed, an install shows the older behaviour there.
 
 1. Install the app from the installation link on the Devpost page. Approve its four scopes:
    `read:jira-work`, `write:jira-work`, `storage:app`, `search:confluence`.
@@ -55,33 +76,53 @@ fixed checklists.
    project the children are Tasks under the Epic, since a subtask cannot sit under an Epic there.
    To use the demo data instead, follow [`demo/seed.md`](demo/seed.md): project `PAY`,
    Epic "Ship payment refunds".
-3. Open the Epic. In the issue's **Agents** menu pick **Ticket Conductor**, or open Rovo chat and
-   pick it there. Ask it to plan the Epic, and say the goal in your own words. It replies with a
-   plan and asks before saving. The agent cannot read a Jira issue, so without your words the
-   goal is the Epic description if it is in the chat, or else the Epic's summary line, and it
-   says so. The prompt tells it never to use a recalled memory as the goal, but that is a prompt
-   rule: in one live check on development it still built the goal from a recalled decision. So
-   read the goal on the **Plan split** card before you confirm. It names a plan as a playbook
-   only when you ask it to save, name, or reuse one.
-4. Accept the two Rovo confirmations: **Plan split** stores the plan, and **Dispatch run** starts
-   it. Nothing is created in Jira before Dispatch.
-5. Open the **Conductor run** panel on the Epic (the apps button under the title). If the plan
-   creates many issues, the run waits on an approval child named "Approve blast radius". Its plan
-   row reads "waits for a person to move PAY-84 to Done", and the steps behind it read "waits for
-   step 6", with your gate's key and step number. Move that issue to Done to let the run continue.
-6. Within about a minute each step has a child issue with one comment. The panel counts them
+3. Open the Epic. Click **Ask Rovo**, click into the agent picker ("Search agents"), and only
+   then type and pick **Ticket Conductor** (the Jira installation's agent). Open the picker
+   before you type: on 2026-12-07 the name typed before the picker opened went to Jira's keyboard
+   shortcuts, which assigned the issue and opened a Create dialog. Do not start from the issue's
+   **Agents** menu: that opens an autonomous agent session that plans by itself and waits for
+   review ([`docs/RECORDING.md`](docs/RECORDING.md), Chat rules).
+4. Ask it to plan, with the goal and the Epic key in your own words, for example "Plan a run for
+   PAY-1. Goal: … Save the plan. Do not start it yet." The agent cannot read a Jira issue, so
+   without your words the goal is the Epic description if it is in the chat, or else the Epic's
+   summary line, and it says so. The prompt tells it never to use a recalled memory as the goal,
+   but that is a prompt rule: in one live check on development it still built the goal from a
+   recalled decision. So read the goal on the **Plan split** card before you confirm. It names a
+   plan as a playbook only when you ask it to save, name, or reuse one.
+5. Accept the two Rovo confirmations: **Plan split** stores the plan, and **Dispatch run** starts
+   it. Nothing is created in Jira before Dispatch. † The save reply relays the stored plan, such
+   as 'Saved 7 steps; the run has not started. Step 6 "Approve blast radius" is an approval gate.
+   Steps 0 to 5 wait for it. …' (`planSavedMessage`; seen live on run `1596e4c0`).
+6. Open the **Conductor run** panel on the Epic (the apps button under the title). A saved plan
+   does not poll, so press **Refresh** after each confirmation. † Refresh loads the newest run on
+   the Epic, and "Runs on this Epic" lists up to 20 runs; a run you pick there stays until you
+   pick another (`pinnedRunAfterPick` in [`src/frontend/poll.js`](src/frontend/poll.js)). The
+   card lists every Jira write. Five or more child issues add an approval child named "Approve
+   blast radius". † The card's gate note has three states, all seen live on run `1596e4c0`: before
+   Dispatch, amber, "… To approve, move its child issue to Done; that issue is created when the
+   run starts."; after Dispatch, amber, "… To approve, move PAY-142 to Done."; after approval,
+   blue, "Step 6 ("Approve blast radius") was approved: PAY-142 was moved to Done, so steps … could
+   start." † The gate's plan row reads "waits for a person to move PAY-84 to Done" and the steps
+   behind it "waits for step 6", with your keys. Move the gate's issue to Done to continue.
+7. Within about a minute each step has a child issue with one comment. The panel counts them
    ("1 of 3 steps done · 1 running · 1 waiting for earlier steps"). When the planned steps are
    done, a summary step is added and the line reads "3 of 3 planned steps done · summary done".
    The panel then shows a **Run finished** banner that names the child issues. The Epic gets a
-   `[Conductor wave]` report ("Wave 1 finished (3 steps).") and a `[Conductor memory]` comment
-   ("Run "Ship payment refunds" completed 3 steps.", named after the Epic). Both list each step in
-   plain words, such as "5 risks to check. First: …". An approval gate is listed as "approved"
-   and not counted.
-7. To see memory reach a later plan, ask Ticket Conductor to remember a decision ("Remember
-   this decision for project PAY: a refund is idempotent on the payment id"). Confirm the
-   **Record decision** card, then ask what the project remembers about refunds. With the model
-   off, a finished run does not save decisions by itself: only `record-decision` and the run's
-   reusable plan (playbook) carry over.
+   `[Conductor wave]` report and a `[Conductor memory]` comment ("Run "Ship payment refunds"
+   completed 3 steps.", named after the Epic). † Both list each step in plain words, such as
+   "5 risks to check. First: …", and an approval gate is listed as "approved" and not counted.
+8. Ask "What is the status of this run?". † The reply carries the budget line the panel badge
+   shows, for example "Run status: running. Within budget: 7 of 8 planned steps · 0 of 28 AI calls
+   · 2 min of 96 min used · About 24 min left (longest chain: steps 6 → 0)." and how to approve
+   a waiting gate (`runStatusMessage`; seen live on run `1596e4c0`).
+9. To see memory reach a later plan, ask Ticket Conductor to remember a decision ("Remember
+   this decision for project PAY: a refund is idempotent on the payment id"), confirm the
+   **Record decision** card, and plan again. † The plan reply quotes the decision, the step it
+   affects gets it as a constraint, and that step's child comment shows it under the heading
+   "Context": "Decision recorded for this project: …" (seen live on run `1508d612`, development
+   5.48.0, 2026-12-08). With the model off, a finished run does not save decisions by itself:
+   only `record-decision` and the run's reusable plan (playbook) carry over. † A plan reuses
+   accepted lessons only; a Proposed lesson does not change it.
 
 What the step comments say with the model off:
 
@@ -90,7 +131,9 @@ What the step comments say with the model off:
 - **Draft spec** takes up to three acceptance criteria from the rules in the Epic description
   (lines with must or should, or a list under "Acceptance criteria").
 - **Check deps** lists blockers first, then work waiting on the Epic, then related links marked
-  not blocking. Its summary ends with "N blocking".
+  not blocking. Its summary ends with "N blocking". † On an issue with no links and no subject
+  word it ends "No dependency is recorded for it in Jira yet." (#151, covered by tests, not yet
+  seen live).
 - **Risk review** and **Test plan** put the Epic's own rules first, list each rule once, and
   fill the rest with general delivery checks.
 - Each comment says where it came from. Research, draft spec, check deps, and the run summary
@@ -248,9 +291,9 @@ endpoint and the JSON-RPC calls, or runs the same four handlers against the in-m
 | Steps | `step-worker` is idempotent per `(stepId, attempt)`; a stale attempt exits without side effects |
 | Dependencies | A step stays `waiting` until every `dependsOn` index is `done`; the watchdog does not scan `waiting` |
 | Effects | `effect-applier` claims a row, applies it, and stores the result; `applied` and `failed` rows never reach Jira again |
-| Watchdog | Attempt < 3 requeues with a new 12-minute deadline; at attempt 3 the step is `failed`, the run `blocked`, and one Epic comment is enqueued |
+| Watchdog | Attempt < 3 requeues with a new 12-minute deadline; at attempt 3 the step is `failed`, the run `blocked`, and one Epic comment is enqueued. † A step whose run is still `planning` is skipped, and the step worker ignores one too |
 | Waves | After wave 1 finishes the lead may spawn a later wave, stop, or pause in `awaiting-review`; caps are 3 waves and 8 steps |
-| Memory | The `summarize` step produces one `[Conductor memory]` Epic comment. With the model on it also stores the run's decisions as `memory` rows the next plan recalls; with it off, rows come from `record-decision` |
+| Memory | The `summarize` step produces one `[Conductor memory]` Epic comment. With the model on it also stores the run's decisions as `memory` rows the next plan recalls; with it off, rows come from `record-decision`. Recall reads a project's 50 newest memory rows. † A plan's citation notes are stored under `<project>#applied` (`appliedNotesKey`), so they no longer push a decision out of that window, and an issue key such as PAY-1 passed as the project is read as PAY (`normalizeProjectKey`) |
 
 Effect and step status values, entity attributes, and the compensating kinds are tabulated in
 [`docs/reference.md`](docs/reference.md).
@@ -294,13 +337,13 @@ npm run lint                # forge lint; needs FORGE_EMAIL and FORGE_API_TOKEN
 - **Byte budgets.** A scenario fails on zero KVS usage or on a cap breach; caps are the measured total plus about 15% in [`tests/simulation/budget.mjs`](tests/simulation/budget.mjs).
 - **CI.** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on push and pull request with Node 22.23.4: unit and module tests, then the simulation scenarios, then `forge lint`.
 - **Lint needs a token.** The CI lint step exits 0 with a message when `FORGE_API_TOKEN` is not configured, so a green run does not always mean the manifest was linted.
-- **Recorded result.** [`docs/milestones.md`](docs/milestones.md) records the M3 exit `npm test` at **384 pass, 1 skipped, 0 fail** on 2026-11-13. That is the repository's own log, not a CI badge.
+- **Recorded result.** [`docs/milestones.md`](docs/milestones.md) records `npm test` at **644 pass, 0 fail** and `npm run test:headroom` at 35 pass with no warning on main 4796825 (2026-12-08). That is the repository's own log, not a CI badge.
 - **Model off by default.** With `CONDUCTOR_LLM=off` every step comment is built from rules. The research, draft-spec, check-deps, and summary comments end with "Source: built-in rules, no model call." (`sourceLine` in [`src/worker/adf.js`](src/worker/adf.js)), and the two checklists name their skill instead. The stored output records this as `generator: "fallback"`, an internal name, not an error. `npm test` mocks `chat` and `list` and never calls the SDK.
 
 ## 🧭 Scope, limits & roadmap
 
-This is a hackathon project, not a product. The boundaries below are the ones the design and the
-tests actually enforce.
+Built for Codegeist 2026 and used end to end on a development site, not yet installed by any team.
+The boundaries below are the ones the design and the tests actually enforce.
 
 | Area | Boundary |
 |---|---|
@@ -312,13 +355,14 @@ tests actually enforce.
 | Agents | Forge has no agent-to-agent call, so workers are queue consumers and are not presented as agents |
 | `rovo:mcp` | Preview, one module per app; external clients are disabled until a site admin enables them |
 | Live evidence | Several scenarios in [`tests/scenarios/`](tests/scenarios) say "not yet run live"; the repo does not claim otherwise |
-| Distribution | Production first deployed 2026-12-03, now 2.8.0 (2026-12-06); sharing is on (Jira). No site has installed it yet, and the installation link is not shared yet; it goes on the Devpost form. No Marketplace publish |
+| Distribution | Production first deployed 2026-12-03, now 2.8.0 (2026-12-06, main 3a5cde8, without #135 to #157); sharing is on (Jira). No site has installed it yet, and the installation link is not shared yet; it goes on the Devpost form. No Marketplace publish |
 
 Roadmap, taken from [`docs/milestones.md`](docs/milestones.md) and [`docs/novelty.md`](docs/novelty.md):
 
 - [x] Run the five adversarial tries in [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) against a live Router (2026-12-04)
 - [x] Enable `rovo:mcp` for one external client and confirm `tools/list` (2026-12-04)
-- [ ] Finish the live end-to-end pass on the demo site (M4). Happy path passed on 2026-12-03
+- [ ] Finish the live end-to-end pass on the demo site (M4). Happy path passed on 2026-12-03; a full dress rehearsal of the recording ran on 2026-12-07, and its defects were fixed in #151 to #157 and checked on development
+- [ ] Deploy main to production so judges get #135 to #157 (the owner's call)
 - [x] `approval` DAG nodes and risk-triggered gates (novelty #5), covered in simulation
 - [x] `result.before` on a transition, so undo can restore the status
 - [ ] `setFields` and `restoreFields` (not in `EFFECT_KINDS`; see [`docs/freeze.md`](docs/freeze.md))
