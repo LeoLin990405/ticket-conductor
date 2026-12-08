@@ -26,7 +26,15 @@ import { pathToFileURL } from 'node:url';
 import { loadRun, loadRunsForIssue } from '../../src/resolvers/panelData.js';
 import { childIssueUpdated } from '../../src/triggers/childIssueUpdated.js';
 import { markActive, shouldScan, SCAN_EVERY_MS } from '../../src/watchdog/gate.js';
-import { initialPollState, nextPollDelayMs, reducePollState } from '../../src/frontend/poll.js';
+import { effectApplierHandler } from '../../src/effects/index.js';
+import {
+  contiguousEventSeq,
+  initialPollState,
+  nextPollDelayMs,
+  reducePollState,
+  withEventPage,
+} from '../../src/frontend/poll.js';
+import { stepWorkerHandler } from '../../src/worker/index.js';
 import { DEMO_KEYS } from './fakes.mjs';
 import { createWorld } from './world.mjs';
 
@@ -179,6 +187,89 @@ export async function measureLiveReads(options = {}) {
 }
 
 /**
+ * JSON copy, the way a value crosses `invoke` between resolver and panel.
+ *
+ * @template T
+ * @param {T} value
+ * @returns {T}
+ */
+function overTheWire(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+/**
+ * Watch one run with the panel open while it moves: plan, dispatch, then
+ * one queue message at a time until both queues are empty. After each
+ * message the panel polls twice over: once the way it polls now (a full
+ * `getRun` for the shown run) and once as a full read on a second panel
+ * that keeps every answer. The first panel sends `afterSeq` the way
+ * `src/frontend/index.jsx` does and merges the page with `withEventPage`.
+ *
+ * Returns the billed bytes of each `getRun` stream and every place the
+ * merged detail differs from the full read (expected: none).
+ *
+ * @param {{extraRuns?: number, gapAt?: number}} [options] `gapAt` drops the
+ *   event with that seq from the held list once, as an index that lags
+ *   would, to show the next poll asks again from the gap.
+ */
+export async function measurePollSession(options = {}) {
+  const { world } = await buildLiveWorld({ extraRuns: options.extraRuns ?? 0 });
+  try {
+    const planned = await world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: 'Refunds that are idempotent on the payment id (watched)',
+      steps: [
+        { title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] },
+        { title: 'Check capture links', workerType: 'check-deps', input: { issueKey: 'PAY-1' }, dependsOn: [] },
+        { title: 'Draft the refund spec', workerType: 'draft-spec', input: 'idempotent on the payment id', dependsOn: [0, 1] },
+      ],
+    });
+    await world.invoke('dispatch-run', { runId: planned.runId });
+    const runId = planned.runId;
+    // First load: always a full read, on both panels.
+    let held = overTheWire(await loadRun(runId));
+    let fullBytes = 0;
+    let pollBytes = 0;
+    let polls = 0;
+    let gapUsed = false;
+    /** @type {string[]} */
+    const mismatches = [];
+    for (let guard = 0; guard < 200; guard += 1) {
+      if (world.bus.ready('effect-queue') > 0) {
+        await effectApplierHandler(world.bus.shift('effect-queue'));
+      } else if (world.bus.ready('step-queue') > 0) {
+        await stepWorkerHandler(world.bus.shift('step-queue'), world.runtime);
+      } else {
+        break;
+      }
+      world.clock.advance(2_000);
+      if (Number.isInteger(options.gapAt) && !gapUsed
+        && held.events.some((event) => event.seq === options.gapAt)) {
+        held = { ...held, events: held.events.filter((event) => event.seq !== options.gapAt) };
+        gapUsed = true;
+      }
+      const afterSeq = contiguousEventSeq(held.events);
+      const page = await measure(world, () => loadRun(runId, afterSeq >= 0 ? { afterSeq } : {}));
+      const full = await measure(world, () => loadRun(runId));
+      pollBytes += page.bytes;
+      fullBytes += full.bytes;
+      polls += 1;
+      held = withEventPage(held, overTheWire(page.result));
+      const expected = overTheWire(full.result);
+      for (const key of new Set([...Object.keys(expected), ...Object.keys(held)])) {
+        if (JSON.stringify(held[key]) !== JSON.stringify(expected[key])) {
+          mismatches.push(`poll ${polls}: ${key}`);
+        }
+      }
+    }
+    return { polls, fullBytes, pollBytes, events: held.events.length, gapUsed, mismatches };
+  } finally {
+    await world.close();
+  }
+}
+
+/**
  * Replay the panel's poll timer (`src/frontend/index.jsx`) without React.
  *
  * The panel re-runs its timer effect only when one of five values changes:
@@ -257,4 +348,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     untilMs: 10 * 60 * 1000,
   });
   console.log(`polls with a change every 20s for 5 minutes: ${busy.length - 1} (last at ${busy.at(-1) / 1000}s)`);
+  const session = await measurePollSession({ extraRuns });
+  console.log(`watched run: ${session.polls} polls, ${session.events} events, getRun full ${session.fullBytes} B, with afterSeq ${session.pollBytes} B (${Math.round(100 * (1 - session.pollBytes / session.fullBytes))}% less), mismatches ${session.mismatches.length}`);
 }

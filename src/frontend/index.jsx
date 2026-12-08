@@ -52,12 +52,14 @@ import { scrubTo } from '../recorder/timeline.js';
 import { graphRowCopy, hasSeveralWaves, layoutDependencyGraph, planRowContext } from './graph.js';
 import {
   RUN_CHOICES_MAX,
+  contiguousEventSeq,
   initialPollState,
   nextPollDelayMs,
   pinnedRunAfterPick,
   pollSnapshot,
   reducePollState,
   runToShow,
+  withEventPage,
 } from './poll.js';
 import {
   awaitingReviewCopy,
@@ -667,6 +669,9 @@ function App() {
   // Only the latest load may update the panel. A slow poll must not
   // overwrite Refresh, and it must not count as another error.
   const loadSeq = useRef(0);
+  // The detail on screen, for the next poll. A poll for the same run sends
+  // the events it already holds as `afterSeq` and merges the new ones.
+  const shownDetail = useRef(null);
 
   const load = useCallback(async (key, preferred, meta) => {
     const seq = loadSeq.current + 1;
@@ -679,6 +684,7 @@ function App() {
       const nextRuns = listed?.runs || [];
       setRuns(nextRuns);
       if (nextRuns.length === 0) {
+        shownDetail.current = null;
         setDetail(null);
         setCursor(0);
         // A poll that recovers clears the warning. Refresh, Retry, and
@@ -697,10 +703,21 @@ function App() {
         return null;
       }
       const wanted = runToShow(nextRuns, preferred);
-      const full = await invoke('getRun', { runId: wanted.runId });
+      // Only a timed poll of the run already on screen asks for new events
+      // only. The first load, Refresh, a picked run, and the reload after
+      // Retry or a lesson change read every event, as before.
+      const held = shownDetail.current;
+      const afterSeq = meta?.scheduledDelayMs && held?.run?.runId === wanted.runId
+        ? contiguousEventSeq(held.events)
+        : -1;
+      const payload = afterSeq >= 0
+        ? { runId: wanted.runId, afterSeq }
+        : { runId: wanted.runId };
+      const full = withEventPage(held, await invoke('getRun', payload));
       if (seq !== loadSeq.current) {
         return full;
       }
+      shownDetail.current = full;
       setDetail(full);
       const length = full?.timeline?.length || 0;
       setCursor(length > 0 ? length - 1 : 0);

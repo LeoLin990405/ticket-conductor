@@ -64,7 +64,9 @@ resolver.define('getRun', async (request) => {
       chaos: null,
     };
   }
-  return loadRun(runId);
+  // A poll passes `afterSeq` to read only the events it does not hold yet.
+  // Refresh and the first load do not, and read everything.
+  return loadRun(runId, { afterSeq: request?.payload?.afterSeq });
 });
 
 resolver.define('retryStep', async (request) => {

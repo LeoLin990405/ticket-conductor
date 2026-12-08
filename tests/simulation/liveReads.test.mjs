@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { POLL_MAX_MS, POLL_MIN_MS } from '../../src/frontend/poll.js';
-import { measureLiveReads, simulatePollLoads } from './liveReads.mjs';
+import { measureLiveReads, measurePollSession, simulatePollLoads } from './liveReads.mjs';
 
 /**
  * Measured on 2026-12-07 (one demo run on PAY-1, no older runs, empty
@@ -71,4 +71,24 @@ test('a run that changes every 20 seconds polls about every 7 seconds', () => {
   });
   // 56 polls over the 5 minutes of changes plus the 90 second quiet tail.
   assert.equal(loads.length - 1, 56);
+});
+
+test('a poll that reads only new events shows the same panel and reads less', async () => {
+  const session = await measurePollSession();
+  assert.deepEqual(session.mismatches, []);
+  assert.ok(session.polls >= 10, `only ${session.polls} polls`);
+  // Measured 2026-12-07: 434197 bytes full, 273221 with afterSeq (37% less).
+  assert.ok(
+    session.pollBytes <= session.fullBytes * 0.7,
+    `afterSeq polls read ${session.pollBytes} of ${session.fullBytes} bytes`,
+  );
+});
+
+test('an event that shows up late is still merged in its place', async () => {
+  // Seq 3 is dropped from the held list once, as if the index had not
+  // returned it yet. The next poll asks again from 3 and the panel ends
+  // up identical to a full read.
+  const session = await measurePollSession({ gapAt: 3 });
+  assert.equal(session.gapUsed, true);
+  assert.deepEqual(session.mismatches, []);
 });
