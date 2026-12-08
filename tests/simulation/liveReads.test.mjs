@@ -52,11 +52,18 @@ test('live read sources stay within their measured cost', async () => {
   assert.equal(byOp['watchdog: idle on-tick pass (gate only)'].ops, 1);
 });
 
-test('a quiet running run polls six times and then the timer stops', () => {
-  // This is the panel as it is today, not a target. The timer effect only
-  // re-runs when a dependency changes; at the 30 second cap nothing does.
+test('a quiet running run backs off to 30 seconds and keeps polling', () => {
+  // Before pollTimerKey counted loads, the timer stopped after the sixth
+  // poll (at 90 s here; seen live on 2026-12-08, run 512d12c7, where the
+  // gate approval did not show up until Refresh).
   const loads = simulatePollLoads({ untilMs: 60 * 60 * 1000 });
-  assert.deepEqual(loads, [0, 2_000, 6_000, 14_000, 30_000, 60_000, 90_000]);
+  assert.deepEqual(loads.slice(0, 8), [0, 2_000, 6_000, 14_000, 30_000, 60_000, 90_000, 120_000]);
+  // 4 polls to reach the cap, then one every 30 s up to the hour.
+  assert.equal(loads.length - 1, 123);
+  assert.equal(loads.at(-1), 60 * 60 * 1000);
+  for (let index = 5; index < loads.length; index += 1) {
+    assert.equal(loads[index] - loads[index - 1], 30_000);
+  }
   assert.equal(POLL_MIN_MS, 2_000);
   assert.equal(POLL_MAX_MS, 30_000);
 });
@@ -72,8 +79,9 @@ test('a run that changes every 20 seconds polls about every 7 seconds', () => {
     changesAtMs: Array.from({ length: 15 }, (_, index) => (index + 1) * 20_000),
     untilMs: 10 * 60 * 1000,
   });
-  // 56 polls over the 5 minutes of changes plus the 90 second quiet tail.
-  assert.equal(loads.length - 1, 56);
+  // 56 polls over the 5 minutes of changes and the first 90 quiet seconds,
+  // then one every 30 s to the 10 minute mark.
+  assert.equal(loads.length - 1, 62);
 });
 
 test('a poll that reads only new events shows the same panel and reads less', async () => {

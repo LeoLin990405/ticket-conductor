@@ -57,6 +57,7 @@ import {
   nextPollDelayMs,
   pinnedRunAfterPick,
   pollSnapshot,
+  pollTimerKey,
   reducePollState,
   runToShow,
   withEventPage,
@@ -797,6 +798,9 @@ function App() {
   // next wait can grow, shrink, or stop. Terminal runs, a plan that
   // is still `planning`, and an Epic with no run return a null delay and
   // this effect does not call the resolver again. Refresh stays a button.
+  // `pollTimerKey` changes after every load, so a quiet run at the 30 second
+  // cap keeps polling (it stopped after six polls before, see poll.js).
+  const timerKey = pollTimerKey(poll);
   useEffect(() => {
     if (!issueKey) {
       return undefined;
@@ -825,7 +829,8 @@ function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [issueKey, load, poll.changed, poll.delayMs, poll.errors, poll.fingerprint, poll.status]);
+    // poll is read through timerKey: every load changes it.
+  }, [issueKey, load, timerKey]);
 
   async function refresh() {
     setError('');

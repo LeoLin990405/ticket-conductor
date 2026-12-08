@@ -32,6 +32,7 @@ import {
   FULL_EVENT_READ_EVERY,
   initialPollState,
   nextPollDelayMs,
+  pollTimerKey,
   pinnedRunAfterPick,
   reducePollState,
   runToShow,
@@ -351,12 +352,12 @@ export async function measurePollSession(options = {}) {
 /**
  * Replay the panel's poll timer (`src/frontend/index.jsx`) without React.
  *
- * The panel re-runs its timer effect only when one of five values changes:
- * status, error count, `changed`, the wait just used, and the fingerprint.
- * This function folds each load into the poll state with the real
- * `reducePollState` and asks the real `nextPollDelayMs` for the next wait,
- * and it stops when React would not re-run the effect (all five values the
- * same as after the previous load). `changesAtMs` are the times, from the
+ * The panel re-runs its timer effect only when `pollTimerKey` changes (the
+ * effect dependency). This function folds each load into the poll state
+ * with the real `reducePollState`, asks the real `nextPollDelayMs` for the
+ * next wait, and stops when React would not re-run the effect (the same key
+ * as after the previous load). Since the key counts loads, that happens
+ * only when the wait is null. `changesAtMs` are the times, from the
  * first load, at which the run's visible snapshot changes.
  *
  * @param {{changesAtMs?: number[], untilMs: number, status?: string}} input
@@ -369,7 +370,7 @@ export function simulatePollLoads(input) {
   /** @type {number[]} */
   const loads = [0];
   let state = reducePollState(initialPollState(), { type: 'snapshot', status, fingerprint: fingerprintAt(0) });
-  let deps = depsOf(state);
+  let deps = pollTimerKey(state);
   let now = 0;
   for (let guard = 0; guard < 100_000; guard += 1) {
     const delay = nextPollDelayMs({
@@ -388,20 +389,13 @@ export function simulatePollLoads(input) {
       fingerprint: fingerprintAt(now),
       scheduledDelayMs: delay,
     });
-    const nextDeps = depsOf(state);
-    // React compares each dependency with Object.is. Same five values:
-    // the effect does not run again, so no new timer is set.
+    const nextDeps = pollTimerKey(state);
+    // React compares each dependency with Object.is. Same key: the effect
+    // does not run again, so no new timer is set.
     if (nextDeps === deps) break;
     deps = nextDeps;
   }
   return loads;
-}
-
-/**
- * @param {ReturnType<typeof initialPollState>} state
- */
-function depsOf(state) {
-  return JSON.stringify([state.status, state.errors, state.changed, state.delayMs, state.fingerprint]);
 }
 
 /**

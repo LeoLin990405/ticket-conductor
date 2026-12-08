@@ -54,6 +54,7 @@ export const POLL_MAX_MS = 30000;
  *   changed: boolean,
  *   errors: number,
  *   delayMs: number|null,
+ *   loads: number,
  * }}
  */
 export function initialPollState() {
@@ -66,6 +67,9 @@ export function initialPollState() {
     changed: false,
     errors: 0,
     delayMs: null,
+    // Loads folded in so far. Only `pollTimerKey` reads it: two polls with
+    // the same status, fingerprint and wait still re-arm the timer.
+    loads: 0,
   };
 }
 
@@ -135,6 +139,7 @@ export function reducePollState(state, event) {
   const source = event && typeof event === 'object' ? event : {};
   const hasDelay = Number.isFinite(source.scheduledDelayMs) && source.scheduledDelayMs > 0;
   const delayMs = hasDelay ? source.scheduledDelayMs : current.delayMs;
+  const loads = (Number.isInteger(current.loads) ? current.loads : 0) + 1;
 
   if (source.type === 'error') {
     return {
@@ -143,6 +148,7 @@ export function reducePollState(state, event) {
       changed: false,
       errors: current.errors + 1,
       delayMs,
+      loads,
     };
   }
 
@@ -159,6 +165,7 @@ export function reducePollState(state, event) {
     changed,
     errors: 0,
     delayMs,
+    loads,
   };
 }
 
@@ -378,4 +385,26 @@ export function eventReadPlan(input) {
   if (count + 1 >= FULL_EVENT_READ_EVERY) return full;
   const afterSeq = contiguousEventSeq(held.events);
   return afterSeq >= 0 ? { afterSeq, pollsSinceFull: count + 1 } : full;
+}
+
+/**
+ * The poll timer's effect dependency (`src/frontend/index.jsx`). The panel
+ * sets the next timer only when this key changes, so it must change after
+ * every load. Status, errors, `changed`, the wait and the fingerprint alone
+ * do not: a quiet active run at {@link POLL_MAX_MS} repeats all five, and
+ * the timer stopped after the sixth poll (seen live on 2026-12-08). The load
+ * count makes every load re-arm it.
+ *
+ * @param {ReturnType<typeof initialPollState>} state
+ * @returns {string}
+ */
+export function pollTimerKey(state) {
+  return JSON.stringify([
+    state.status,
+    state.errors,
+    state.changed,
+    state.delayMs,
+    state.fingerprint,
+    state.loads,
+  ]);
 }
