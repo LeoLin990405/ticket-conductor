@@ -139,11 +139,14 @@ const COSTS = [
   { name: 'failed run, new message', rows: 1, cycle: (store, clock, index) => failureRun(store, clock, index) },
   {
     name: 'failed run + lesson accepted',
-    rows: 2,
+    // Was 2. The accept moves the replaced Proposed version to
+    // `PAY#history` (historyKey), so only the new version stays.
+    rows: 1,
     cycle: async (store, clock, index) => acceptNewest(store, clock, (await failureRun(store, clock, index)).lessonId),
   },
   { name: 'playbook saved', rows: 1, cycle: (store, clock, index) => savePlaybook(store, clock, index) },
-  { name: 'failed run + accept + playbook', rows: 3, cycle: busyCycle },
+  // Was 3, for the same reason.
+  { name: 'failed run + accept + playbook', rows: 2, cycle: busyCycle },
 ];
 
 /** Cycle in which a decision in the project partition leaves the window. */
@@ -193,7 +196,9 @@ test('a recorded decision survives three times the busy cycles that used to push
       await busyCycle(store, clock, index);
       await assertDecisionReadable(store, memId, `cycle ${index + 1}`);
     }
-    assert.ok((await projectRowCount(store)) >= cycles * 3);
+    // Replaced lesson versions now leave the project partition, so each
+    // busy cycle adds 2 rows there, not 3.
+    assert.ok((await projectRowCount(store)) >= cycles * 2);
 
     // Lessons tab still lists every failure lesson head it can read.
     const lessons = await listLessons({ projectKey: 'PAY' }, { store, now: clock });
