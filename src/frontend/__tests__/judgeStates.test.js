@@ -364,6 +364,26 @@ test('the progress line counts planned steps and names the summary apart', () =>
     ], 'running'),
     '0 of 1 planned step done · 1 running · summary waits for the steps',
   );
+  // The run is done and the summary step is queued behind nothing. It read
+  // "summary waits for the steps" with every step done (seen live on
+  // 2026-12-08, run 52cf7743, development 5.51.0).
+  assert.equal(
+    runProgressCopy([
+      { status: 'done', workerType: 'research' },
+      { status: 'done', workerType: 'draft-spec' },
+      { status: 'queued', workerType: 'summarize' },
+    ], 'done'),
+    '2 of 2 planned steps done · summary about to start',
+  );
+  // A queued summary with a planned step still open keeps the old clause.
+  assert.equal(
+    runProgressCopy([
+      { status: 'done', workerType: 'research' },
+      { status: 'waiting', workerType: 'draft-spec' },
+      { status: 'queued', workerType: 'summarize' },
+    ], 'running'),
+    '1 of 2 planned steps done · 1 waiting for earlier steps · summary waits for the steps',
+  );
 });
 
 test('a finished fork counts only the child issues it made and names the copied ones apart', async () => {

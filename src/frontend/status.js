@@ -1285,8 +1285,24 @@ export function runProgressCopy(steps, runStatus) {
   if (forApproval > 0) parts.push(`${forApproval} waiting for approval`);
   if (waiting > 0) parts.push(`${waiting} waiting for earlier steps`);
   if (stopped > 0) parts.push(`${stopped} stopped`);
-  if (summary) parts.push(SUMMARY_CLAUSE[summary.status] || 'summary waits for the steps');
+  if (summary) parts.push(summaryClause(summary.status, done === list.length));
   return parts.join(' · ');
+}
+
+/**
+ * The summary step's clause. A queued summary with every planned step done
+ * is next in line, so it reads "about to start", the words a queued step
+ * gets above. The state machine marks the run done and then queues the
+ * summary, so the panel sees this between the two. It read "summary waits
+ * for the steps" there (seen live on 2026-12-08, run 52cf7743).
+ *
+ * @param {string|undefined} status
+ * @param {boolean} plannedDone Every planned step is done.
+ * @returns {string}
+ */
+function summaryClause(status, plannedDone) {
+  if (status === 'queued' && plannedDone) return 'summary about to start';
+  return SUMMARY_CLAUSE[status] || 'summary waits for the steps';
 }
 
 /**
