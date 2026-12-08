@@ -36,6 +36,7 @@ import { listProjectWithDecisions, moveRecordedDecisions } from './decisions.js'
 import { looksLikeJql } from '../worker/sources.js';
 import { stripInstruction } from '../skills/procedures.js';
 import {
+  historyKey,
   GLOBAL_PROJECT_KEY,
   LESSON_STATUSES,
   RECALL_BUDGET_BYTES,
@@ -205,11 +206,89 @@ async function loadPools(store, projectKey, options = {}) {
   const project = options.decisions
     ? await listProjectWithDecisions(store, projectKey, listOptions)
     : await store.listMemoriesByProject(projectKey, listOptions);
-  if (projectKey === GLOBAL_PROJECT_KEY) {
-    return project;
+  const keys = projectKey === GLOBAL_PROJECT_KEY ? [projectKey] : [projectKey, GLOBAL_PROJECT_KEY];
+  const global = projectKey === GLOBAL_PROJECT_KEY
+    ? []
+    : await store.listMemoriesByProject(GLOBAL_PROJECT_KEY, listOptions);
+  if (!options.history) {
+    return project.concat(global);
   }
-  const global = await store.listMemoriesByProject(GLOBAL_PROJECT_KEY, listOptions);
-  return project.concat(global);
+  // Replay only: replaced lesson versions (`historyKey`), shown under the
+  // pool they came from. Rows still in a pool are not read twice.
+  const seen = new Set(project.concat(global).map((memory) => memory.memId));
+  const history = [];
+  for (const key of keys) {
+    const rows = await store.listMemoriesByProject(historyKey(key), listOptions);
+    for (const memory of rows) {
+      if (seen.has(memory.memId)) continue;
+      seen.add(memory.memId);
+      history.push({ ...memory, projectKey: key });
+    }
+  }
+  return project.concat(global, history);
+}
+
+/**
+ * Lesson versions still in a pool that a newer version already replaced.
+ * They were written before `historyKey` existed. The next lesson write
+ * moves up to this many of them, so one write never turns into a long
+ * migration.
+ *
+ * @constant {number}
+ */
+const HISTORY_MOVES_PER_WRITE = 10;
+
+/**
+ * Move one replaced lesson version to its pool's history partition.
+ * Same memId, same fields, `supersededBy` set: one write, like the
+ * in-place update it replaces. Returns false when the move failed; the
+ * caller then marks the row in place so the chain stays right.
+ *
+ * @param {import('../store/types.js').Store} store
+ * @param {object} memory The replaced version, as read from its pool.
+ * @param {string} byMemId The version that replaced it.
+ * @returns {Promise<boolean>}
+ */
+async function moveToHistory(store, memory, byMemId) {
+  try {
+    await store.addMemory({
+      memId: memory.memId,
+      projectKey: historyKey(memory.projectKey),
+      scope: memory.scope,
+      memType: memory.memType,
+      text: memory.text,
+      sourceIssue: memory.sourceIssue,
+      runId: memory.runId,
+      validUntil: typeof memory.validUntil === 'number' ? memory.validUntil : 0,
+      supersededBy: byMemId,
+      createdAt: memory.createdAt,
+    });
+    return true;
+  } catch (error) {
+    console.warn(`[memory] could not move lesson version ${memory.memId} to ${historyKey(memory.projectKey)}; it stays in its pool`, error instanceof Error ? error.message : error);
+    return false;
+  }
+}
+
+/**
+ * Move lesson versions that were replaced before `historyKey` existed out
+ * of the pools a lesson write just read. Best effort and bounded
+ * ({@link HISTORY_MOVES_PER_WRITE}); a failed move leaves the row where it
+ * was for the next write.
+ *
+ * @param {import('../store/types.js').Store} store
+ * @param {object[]} memories Rows the write read with `fresh: true`.
+ * @returns {Promise<number>}
+ */
+async function moveReplacedVersions(store, memories) {
+  let moved = 0;
+  for (const memory of memories) {
+    if (moved >= HISTORY_MOVES_PER_WRITE) break;
+    if (!memory.supersededBy || !parseLesson(memory)) continue;
+    if (typeof memory.projectKey !== 'string' || memory.projectKey.includes('#')) continue;
+    if (await moveToHistory(store, memory, memory.supersededBy)) moved += 1;
+  }
+  return moved;
 }
 
 /**
@@ -344,7 +423,14 @@ async function writeVersion(params) {
     createdAt,
   });
   if (previous) {
-    await store.supersedeMemory(previous.memId, memory.memId);
+    // The replaced version leaves the pool's 50-row window (`historyKey`).
+    // If that write fails it is marked in place, as before.
+    const moved = typeof previous.projectKey === 'string' && !previous.projectKey.includes('#')
+      ? await moveToHistory(store, previous, memory.memId)
+      : false;
+    if (!moved) {
+      await store.supersedeMemory(previous.memId, memory.memId);
+    }
   }
   return memory;
 }
@@ -407,8 +493,10 @@ export async function addLesson(input, deps) {
   const revive = head && isExpired(head, byId, now);
   const createdAt = stampAfter(now, memories);
   // The version below takes a slot in the project window. Move an old
-  // recorded decision out of it first (memory/decisions.js).
+  // recorded decision out of it first (memory/decisions.js), and old
+  // replaced lesson versions (`historyKey`).
   await moveRecordedDecisions(store, placement.projectKey, memories);
+  await moveReplacedVersions(store, memories);
   const envelope = {
     v: 1,
     dedupeKey,
@@ -510,6 +598,7 @@ async function versionFrom(input, deps, change) {
   }
   const createdAt = stampAfter(now, memories);
   await moveRecordedDecisions(store, head.projectKey, memories);
+  await moveReplacedVersions(store, memories);
   const placement = {
     projectKey: head.projectKey,
     storeScope: head.scope === 'epic' ? 'epic' : 'project',
@@ -722,7 +811,8 @@ export async function lessonsAt(input, deps) {
     throw new StoreValidationError('lessonsAt asOf must be an epoch-millisecond number');
   }
   const store = resolveStore(deps);
-  const memories = await loadPools(store, projectKey);
+  // Replay needs the versions a later version replaced (`historyKey`).
+  const memories = await loadPools(store, projectKey, { history: true });
   const byId = indexById(memories);
   const query = typeof input.query === 'string' ? input.query : '';
   /** @type {object[]} */

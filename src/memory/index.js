@@ -54,6 +54,7 @@ import {
   RECALL_BUDGET_BYTES,
   activeAt,
   defaultConfidence,
+  historyKey,
   isHiddenFromRecall,
   lessonSummary,
   parseLesson,
@@ -797,6 +798,20 @@ export function createMemoryService(options = {}) {
       ? []
       : await store.listMemoriesByProject(GLOBAL_PROJECT_KEY);
     const memories = projectMemories.concat(globalMemories);
+    // A replay (`asOf`) also reads the lesson versions a later version
+    // replaced. They live under `<pool>#history` (historyKey), outside the
+    // 50-row window that plans read.
+    if (asOf !== undefined) {
+      const seen = new Set(memories.map((memory) => memory.memId));
+      const pools = projectKey === GLOBAL_PROJECT_KEY ? [projectKey] : [projectKey, GLOBAL_PROJECT_KEY];
+      for (const pool of pools) {
+        for (const memory of await store.listMemoriesByProject(historyKey(pool))) {
+          if (seen.has(memory.memId)) continue;
+          seen.add(memory.memId);
+          memories.push({ ...memory, projectKey: pool });
+        }
+      }
+    }
     const byId = new Map(memories.map((memory) => [memory.memId, memory]));
     const nowMs = now();
 

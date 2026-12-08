@@ -82,6 +82,30 @@ export function decisionsKey(projectKey) {
   return `${projectKey}#decisions`;
 }
 
+/**
+ * Lesson versions that a newer version replaced are stored under
+ * `<project>#history`, not under the project itself.
+ *
+ * Why: every accept, reject, vote, edit, or repeat of the same failure
+ * writes a new lesson version, and the old one used to stay in the
+ * project partition with `supersededBy` set. Reads take the newest
+ * `MEMORY_LIST_CAP` (50) rows of that partition, so old versions pushed
+ * live lessons out. Seen live on PAY, development 5.54.0, 2026-12-08:
+ * twelve rejects in a row made three older lessons drop off the Lessons
+ * tab. Only the replay read (`lessonsAt`) needs old versions, and it reads
+ * this partition too.
+ *
+ * A value on the existing `projectKey` attribute, like `#applied` and
+ * `#decisions`. Moving a row keeps its `memId` and `createdAt`; it is one
+ * write, the same as the in-place `supersededBy` update it replaces.
+ *
+ * @param {string} projectKey
+ * @returns {string}
+ */
+export function historyKey(projectKey) {
+  return `${projectKey}#history`;
+}
+
 /** Header of the Epic comment that cites the lessons a plan used. */
 export const PLAN_CARD_HEADER = '[Conductor plan]';
 

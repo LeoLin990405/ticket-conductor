@@ -141,11 +141,17 @@ test('edit and downvote keep history and replay reads the version that held then
   assert.equal(dropped.votes < 1, true);
   const stillThere = await listLessons({ projectKey: 'PAY' }, deps(store, clock));
   assert.ok(stillThere.some((lesson) => lesson.lessonId === dropped.lessonId));
+  // The replaced version is kept, not deleted. It now lives under
+  // `PAY#history` (historyKey) so it does not take a slot in the project's
+  // 50-row window; replay reads it from there.
   assert.equal(
     (await store.listMemoriesByProject('PAY')).some((memory) => memory.memId === first.lessonId),
-    true,
-    'the original lesson row is expired by a successor, not deleted',
+    false,
+    'the original lesson row left the project window',
   );
+  const kept = (await store.listMemoriesByProject('PAY#history')).find((memory) => memory.memId === first.lessonId);
+  assert.ok(kept, 'the original lesson row is expired by a successor, not deleted');
+  assert.ok(kept.supersededBy, 'it points at its successor');
 
   const replay = await recall({
     projectKey: 'PAY',
