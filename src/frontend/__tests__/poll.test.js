@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   POLL_MAX_MS,
   POLL_MIN_MS,
+  PLANNING_FOLLOW_POLLS,
   initialPollState,
   isPollActive,
   nextPollDelayMs,
@@ -97,7 +98,9 @@ test('a failed load at the cap re-arms the timer too', () => {
 });
 
 test('terminal runs, planning, and an empty epic stop polling', () => {
-  for (const status of ['done', 'blocked', 'failed', 'planning', null]) {
+  // A planning run's short watch after a load is its own test below; here
+  // it is the same as a terminal run once that watch is used up.
+  for (const status of ['done', 'blocked', 'failed', null]) {
     const state = reducePollState(initialPollState(), {
       type: 'snapshot',
       status,
@@ -236,13 +239,15 @@ test('a run that becomes active after the first load starts polling', () => {
     status: 'planning',
     fingerprint: 'plan',
   });
-  assert.equal(nextPollDelayMs(state), null);
+  // The saved plan gets its short watch (PLANNING_FOLLOW_POLLS).
+  assert.equal(nextPollDelayMs(state), POLL_MIN_MS);
 
   state = reducePollState(state, {
     type: 'snapshot',
     status: 'running',
     fingerprint: 'go',
   });
+  assert.equal(state.planningPolls, 0);
   assert.equal(state.changed, true);
   assert.equal(nextPollDelayMs(state), POLL_MIN_MS);
 
@@ -253,6 +258,52 @@ test('a run that becomes active after the first load starts polling', () => {
     scheduledDelayMs: POLL_MIN_MS,
   });
   assert.equal(nextPollDelayMs(state), null);
+});
+
+test('a saved plan is watched for about 30 seconds after a load the person started', () => {
+  // Seen live on 2026-12-08, run 841b2397: Refresh two seconds after the
+  // Dispatch run card loaded the run while it was still planning, and the
+  // panel stayed on the saved plan until a second Refresh.
+  assert.equal(PLANNING_FOLLOW_POLLS, 4);
+  let state = reducePollState(initialPollState(), { type: 'snapshot', status: 'planning', fingerprint: 'plan' });
+  const waits = [];
+  for (let guard = 0; guard < 10; guard += 1) {
+    const delay = nextPollDelayMs(state);
+    if (delay == null) break;
+    waits.push(delay);
+    state = reducePollState(state, { type: 'snapshot', status: 'planning', fingerprint: 'plan', scheduledDelayMs: delay });
+  }
+  assert.deepEqual(waits, [2_000, 4_000, 8_000, 16_000]);
+  assert.equal(state.planningPolls, 0);
+
+  // Refresh starts the watch again at 2 s, even after a 16 s wait.
+  state = reducePollState(state, { type: 'snapshot', status: 'planning', fingerprint: 'plan' });
+  assert.equal(nextPollDelayMs(state), POLL_MIN_MS);
+
+  // A plan shown after a quiet run at the cap also starts at 2 s.
+  let after = reducePollState(initialPollState(), { type: 'snapshot', status: 'running', fingerprint: 'a' });
+  after = reducePollState(after, { type: 'snapshot', status: 'running', fingerprint: 'a', scheduledDelayMs: POLL_MAX_MS });
+  after = reducePollState(after, { type: 'snapshot', status: 'planning', fingerprint: 'other plan' });
+  assert.equal(nextPollDelayMs(after), POLL_MIN_MS);
+
+  // The run starts during the watch: it polls as an active run from then on.
+  state = reducePollState(state, { type: 'snapshot', status: 'planning', fingerprint: 'plan', scheduledDelayMs: POLL_MIN_MS });
+  state = reducePollState(state, { type: 'snapshot', status: 'running', active: true, fingerprint: 'go', scheduledDelayMs: 4_000 });
+  assert.equal(state.changed, true);
+  assert.equal(state.planningPolls, 0);
+  assert.equal(nextPollDelayMs(state), POLL_MIN_MS);
+
+  // A failed poll during the watch stops it; Refresh shows the error.
+  let failing = reducePollState(initialPollState(), { type: 'snapshot', status: 'planning', fingerprint: 'plan' });
+  failing = reducePollState(failing, { type: 'error', scheduledDelayMs: POLL_MIN_MS });
+  assert.equal(nextPollDelayMs(failing), null);
+
+  // Without the count (an older caller) a planning run stops at once.
+  assert.equal(nextPollDelayMs({ status: 'planning', previousDelayMs: POLL_MIN_MS }), null);
+  // The count never makes another status poll.
+  for (const status of ['done', 'blocked', 'failed', null]) {
+    assert.equal(nextPollDelayMs({ status, planningPolls: 4 }), null, String(status));
+  }
 });
 
 test('the poll fingerprint ignores order and follows visible why text', () => {

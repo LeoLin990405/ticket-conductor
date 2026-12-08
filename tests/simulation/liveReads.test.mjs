@@ -69,9 +69,18 @@ test('a quiet running run backs off to 30 seconds and keeps polling', () => {
 });
 
 test('a finished run does not poll at all', () => {
-  for (const status of ['done', 'blocked', 'failed', 'planning']) {
+  for (const status of ['done', 'blocked', 'failed']) {
     assert.deepEqual(simulatePollLoads({ status, untilMs: 60 * 60 * 1000 }), [0]);
   }
+});
+
+test('a saved plan polls four times in 30 seconds after a load, then stops', () => {
+  // Before, a planning run never polled, and a Refresh pressed just before
+  // the run started left the panel on the saved plan (run 841b2397).
+  assert.deepEqual(
+    simulatePollLoads({ status: 'planning', untilMs: 60 * 60 * 1000 }),
+    [0, 2_000, 6_000, 14_000, 30_000],
+  );
 });
 
 test('a run that changes every 20 seconds polls about every 7 seconds', () => {

@@ -1209,7 +1209,7 @@ export function runStageCopy(detail) {
     return {
       appearance: 'information',
       title: 'Plan saved, not started',
-      body: `${planned} saved. ${written} Check the preview below, then confirm the Dispatch run card in Rovo (or ask Ticket Conductor to start the run). This panel does not refresh by itself until the run starts, so press Refresh after you confirm.`,
+      body: `${planned} saved. ${written} Check the preview below, then confirm the Dispatch run card in Rovo (or ask Ticket Conductor to start the run). Press Refresh after you confirm. For about 30 seconds after each Refresh the panel checks by itself whether the run has started.`,
     };
   }
   if (run?.status === 'done') {

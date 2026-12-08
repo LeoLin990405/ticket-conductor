@@ -378,6 +378,7 @@ export function simulatePollLoads(input) {
       consecutiveErrors: state.errors,
       changed: state.changed,
       previousDelayMs: state.delayMs,
+      planningPolls: state.planningPolls,
     });
     if (delay == null) break;
     now += delay;
