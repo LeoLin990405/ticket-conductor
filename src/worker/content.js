@@ -553,17 +553,33 @@ function unionCriteria(planCriteria, modelCriteria) {
  * line is left, so a spec with nothing else still names what it is for.
  * Two lines that differ only in "refund"/"refunds" count as one rule.
  *
+ * The agent sometimes copies a recalled decision into the step input
+ * itself, with a label of its own: "Constraint: Applied decision — Refunds
+ * are idempotent …" (PAY, run 1508d612) or "Constraint: An invoice CSV
+ * export only lists accounts …" (TMG-5, run 88735d8c, development 5.58.0),
+ * which became criterion 1 with its label. The label is not part of the
+ * rule (`stripAgentLabel`), and a line that says what a recalled decision
+ * says is left out: the decision is already in the Context section, the
+ * same rule as for the recall lines plan-split adds.
+ *
  * @param {string} ownText The step's input text, or '' when the plan gave none.
  * @param {string[]} epicRules Rule sentences of the Epic, in the Epic's order.
  * @param {string} stepText Step title and description, to rank the Epic rules.
  * @param {number} max
  * @param {string} [goal] The run goal, without the agent's instruction.
+ * @param {string[]} [decisions] Texts of the decisions recalled for this step.
  * @returns {string[]}
  */
-export function stepCriteria(ownText, epicRules, stepText, max = 3, goal = '') {
+export function stepCriteria(ownText, epicRules, stepText, max = 3, goal = '', decisions = []) {
+  const decided = decisions
+    .flatMap((text) => String(text || '').split(/(?<=[.!?])\s+/))
+    .map(ruleKey)
+    .filter(Boolean);
   // `rulesOnly`: a step input with no rule in it ("POST /refunds.") adds
   // nothing here. Its words still rank the Epic rules below.
-  const own = ownText ? goalRequirements(ownText, max, { rulesOnly: true }) : [];
+  const own = (ownText ? goalRequirements(ownText, max + decided.length, { rulesOnly: true }) : [])
+    .map(stripAgentLabel)
+    .filter((sentence) => sentence && !decided.includes(ruleKey(sentence)));
   // relevantRequirements sorts by score before it cuts to k and then puts
   // the cut back in goal order, so growing k walks the list best first.
   /** @type {string[]} */
@@ -587,6 +603,42 @@ export function stepCriteria(ownText, epicRules, stepText, max = 3, goal = '') {
     chosen.push(sentence);
   }
   return chosen.length > 0 ? chosen : goalLines.slice(0, Math.min(1, max));
+}
+
+/**
+ * Labels the agent puts before a rule it copied into a step input. Only at
+ * the start of a line, and repeated ("Constraint: Applied decision — ").
+ *
+ * @constant {RegExp}
+ */
+const AGENT_LABEL = /^\s*(?:constraints?|applied decision|recorded decision|decision|requirement|rule)\s*(?::|—|–|-)\s*/i;
+
+/**
+ * @param {string} sentence
+ * @returns {string}
+ */
+export function stripAgentLabel(sentence) {
+  let text = String(sentence || '');
+  for (let guard = 0; guard < 3 && AGENT_LABEL.test(text); guard += 1) {
+    text = text.replace(AGENT_LABEL, '');
+  }
+  text = text.trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+}
+
+/**
+ * One rule for comparing a criterion with a decision sentence: no label,
+ * case, spacing, closing punctuation or plural "s".
+ *
+ * @param {string} sentence
+ * @returns {string}
+ */
+function ruleKey(sentence) {
+  return singular(stripAgentLabel(sentence))
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[\s.!?;:,]+$/, '')
+    .trim();
 }
 
 /**
@@ -674,6 +726,7 @@ export async function composeDraft(step, ctx) {
       `${step.title} ${description}`,
       3,
       goal,
+      decisions,
     );
   const criteria = planCriteria.length > 0 ? planCriteria : goalCriteria;
   const context = [typeof input.context === 'string' ? input.context : '', decisionText]
