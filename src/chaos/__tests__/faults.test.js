@@ -17,7 +17,8 @@ import {
   resetEffectDependencies,
 } from '../../effects/index.js';
 import { loadRun } from '../../resolvers/panelData.js';
-import { readChaosCounters } from '../../run/budget.js';
+import { resetEffectMetrics } from '../../effects/metrics.js';
+import { readChaosCounters, readStoredEffectDeduped } from '../../run/budget.js';
 import { readChaosState } from '../state.js';
 import { createMemoryStore, resetStore, setStore } from '../../store/index.js';
 import { createWatchdog } from '../../watchdog/index.js';
@@ -464,6 +465,8 @@ test('a duplicate delivery that meets a row still applying is dropped and heals 
       healed: 1,
       duplicateWrites: 0,
     });
+    // The drop counts as a skipped duplicate too (run 1145aa59 showed 0).
+    assert.equal(readStoredEffectDeduped((await store.getRun(run.runId)).budget), 1);
 
     // A closed gate takes the same branch and writes nothing.
     const plain = await seedStep(store, 'research');
@@ -477,8 +480,11 @@ test('a duplicate delivery that meets a row still applying is dropped and heals 
     }, { store, queue: plainQueue, env: {} });
     await store.updateEffect(plainKey.requestKey, { status: 'applying' });
     await effectApplierHandler(plainQueue.events[0], { store, queue: plainQueue, requestJira, env: {}, logger: null });
-    assert.equal(Object.hasOwn((await store.getRun(plain.run.runId)).budget, 'chaos'), false);
+    const plainBudget = (await store.getRun(plain.run.runId)).budget;
+    assert.equal(Object.hasOwn(plainBudget, 'chaos'), false);
+    assert.equal(Object.hasOwn(plainBudget, 'effects'), false);
   } finally {
+    resetEffectMetrics();
     resetEffectDependencies();
     resetStore();
   }
