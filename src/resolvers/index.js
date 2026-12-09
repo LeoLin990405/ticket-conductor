@@ -9,11 +9,6 @@
 
 import resolverModule from '@forge/resolver';
 
-import { deadlineFor } from '../run/stateMachine.js';
-import {
-  getStep,
-  updateStep,
-} from '../store/index.js';
 import { lessonOp } from '../memory/lessons.js';
 import { forkRun } from '../recorder/fork.js';
 import { replayRun } from '../recorder/replay.js';
@@ -24,6 +19,7 @@ import {
   loadRun,
   loadRunsForIssue,
   panelErrorMessage,
+  retryStoppedStep,
 } from './panelData.js';
 import { pushWithRetry } from '../platform/queuePushRetry.js';
 
@@ -69,32 +65,13 @@ resolver.define('getRun', async (request) => {
   return loadRun(runId, { afterSeq: request?.payload?.afterSeq });
 });
 
-resolver.define('retryStep', async (request) => {
-  const stepId = request?.payload?.stepId;
-  if (typeof stepId !== 'string' || stepId.length === 0) {
-    return { ok: false, error: PANEL_ERRORS.noStep };
-  }
-  const step = await getStep(stepId);
-  if (!step) {
-    return { ok: false, error: PANEL_ERRORS.stepGone };
-  }
-  if (step.status !== 'failed' && step.status !== 'blocked') {
-    return { ok: false, error: PANEL_ERRORS.notStopped };
-  }
-  const attempt = step.attempt + 1;
-  const updated = await updateStep(stepId, {
-    status: 'queued',
-    attempt,
-    deadlineAt: deadlineFor(Date.now()),
-    error: undefined,
-  });
-  const { Queue } = await import('@forge/events');
-  const queue = new Queue({ key: 'step-queue' });
-  await pushWithRetry(() => queue.push({
-    body: { runId: step.runId, stepId: step.stepId, attempt },
-  }), { label: 'step-queue' });
-  return { ok: true, step: updated };
-});
+resolver.define('retryStep', async (request) => retryStoppedStep(request?.payload?.stepId, {
+  pushStep: async (body) => {
+    const { Queue } = await import('@forge/events');
+    const queue = new Queue({ key: 'step-queue' });
+    await pushWithRetry(() => queue.push({ body }), { label: 'step-queue' });
+  },
+}));
 
 resolver.define('lessonOp', async (request) => {
   const payload = request?.payload;

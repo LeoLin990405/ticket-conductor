@@ -57,6 +57,10 @@ test('the resolver keeps its seven frozen names and the {ok, error} shape', () =
   for (const gone of ["'stepId is required'", "'step not found'", "'only a failed or blocked step can be retried'", "'runId is required'", "'lesson op payload is required'"]) {
     assert.ok(!source.includes(gone), gone);
   }
-  assert.match(source, /error: PANEL_ERRORS\.notStopped/);
+  // Retry step's checks moved to `retryStoppedStep` in panelData.js, which
+  // a test can drive without `@forge/resolver` (retryReopens.test.js).
+  const panelSource = readFileSync(new URL('../panelData.js', import.meta.url), 'utf8');
+  assert.match(source, /retryStoppedStep\(request\?\.payload\?\.stepId/);
+  assert.match(panelSource, /error: PANEL_ERRORS\.notStopped/);
   assert.match(source, /error: panelErrorMessage\(error\)/);
 });
