@@ -572,6 +572,18 @@ export function createEffectApplier(deps = {}) {
       // Another invocation already claimed this row. Leave it alone. The
       // watchdog turns a stale `applying` row back into `retrying`.
       if (effect.status === 'applying') {
+        // A duplicate fault's extra delivery can land while the first one is
+        // still calling Jira, because Forge runs queue consumers at once.
+        // It is dropped here without a Jira call, which is the recovery
+        // too. Live on development 5.62.0 (run 845cc376, 2026-12-09) the
+        // drill's duplicate took this path and never counted as healed;
+        // the simulator's queue delivers one message at a time, so it
+        // always reached the `applied` branch above. Only a key with a
+        // fired duplicate fault heals; a closed gate skips the await.
+        const faultEnv = faultEnvironment(deps);
+        if (isFaultInjectionEnabled(faultEnv)) {
+          await safeChaos(logger, () => recordDuplicateHealed(store, effect, faultEnv));
+        }
         return effect;
       }
       if (effect.status !== 'pending' && effect.status !== 'retrying') {
