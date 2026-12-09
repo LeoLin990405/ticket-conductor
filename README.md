@@ -36,12 +36,12 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
   nothing) or forked from step N.
 
 > [!NOTE]
-> **Current state (main ce8e6ae).** Codegeist 2026 entry. The two agents, seven actions, two queue
+> **Current state (main 886e757).** Codegeist 2026 entry. The two agents, seven actions, two queue
 > consumers, the watchdog, the flight recorder, and the simulation harness are in this repository.
 > The flows below ran live on a development site from 2026-12-03 to 2026-12-09 with the model off;
 > the last checks were the chaos drill (run `1145aa59`) and undo on 2026-12-09 (see
-> [`docs/milestones.md`](docs/milestones.md)). **Production is 2.9.0** (main ce8e6ae, deployed
-> 2026-12-09), the build judges install, the same code as development 5.67.0. It has no production
+> [`docs/milestones.md`](docs/milestones.md)). **Production is 2.10.0** (main 886e757, deployed
+> 2026-12-09), the build judges install, the same code as development 5.70.0. It has no production
 > installation yet, and the installation link goes on the Devpost page when it is shared.
 
 ## ✨ Features
@@ -55,7 +55,7 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
 - **Flight recorder.** An append-only `event` entity per run backs dry-run replay against today's Jira and fork-from-step-N.
 - **Memory that reaches the next plan.** A finished run writes one `[Conductor memory]` comment; recalled memories are injected inside a 1,536-byte budget. `plan-split` reuses accepted lessons only, like `recall-memory`, and a recalled decision appears on the draft-spec child comment under the heading "Context" as "Decision recorded for this project: …" (`recalledDecisions` in [`src/worker/sources.js`](src/worker/sources.js)).
 - **Blast-radius preview.** `previewBlastRadius` lists the Jira writes a plan will make, before anything is dispatched. When the plan has an approval gate, the card names it, the steps that wait for it, and how to approve (`panelModel` in [`src/blast/preview.js`](src/blast/preview.js)).
-- **Simulation-tested.** 93 test files under `src/` and `tests/`, run by `node --test`, including in-memory fakes for KVS, queues, Jira REST, Confluence CQL, and `@forge/llm`, with per-scenario KVS byte budgets. On main 6b4f718 the log records `npm test` at 694 pass, 0 fail.
+- **Simulation-tested.** 95 test files under `src/` and `tests/`, run by `node --test`, including in-memory fakes for KVS, queues, Jira REST, Confluence CQL, and `@forge/llm`, with per-scenario KVS byte budgets. On main 886e757 the log records `npm test` at 702 pass, 0 fail.
 
 ## 🧑‍⚖️ Try it (judges)
 
@@ -243,7 +243,7 @@ forge tunnel                                                                    
 
 > [!WARNING]
 > **Production is the owner's.** Each production deploy needs the owner's word; the first was on
-> 2026-12-03 so judges get an installation link, and the latest is 2.9.0 on 2026-12-09 (main ce8e6ae).
+> 2026-12-03 so judges get an installation link, and the latest is 2.10.0 on 2026-12-09 (main 886e757).
 > Production runs with `CONDUCTOR_LLM=off` and `CONDUCTOR_APP_ENV=production`, and has no
 > `DEV_WEBTRIGGER_SECRET`. Agents still deploy to
 > development only, as [`docs/AGENTS-PROTOCOL.md`](docs/AGENTS-PROTOCOL.md) says.
@@ -335,7 +335,7 @@ npm run lint                # forge lint; needs FORGE_EMAIL and FORGE_API_TOKEN
 - **Byte budgets.** A scenario fails on zero KVS usage or on a cap breach; caps are the measured total plus about 15% in [`tests/simulation/budget.mjs`](tests/simulation/budget.mjs).
 - **CI.** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on push and pull request with Node 22.23.4: unit and module tests, then the simulation scenarios, then `forge lint`.
 - **Lint needs a token.** The CI lint step exits 0 with a message when `FORGE_API_TOKEN` is not configured, so a green run does not always mean the manifest was linted.
-- **Recorded result.** [`docs/milestones.md`](docs/milestones.md) records `npm test` at **694 pass, 0 fail** and `npm run test:headroom` at 35 pass with no warning on main 6b4f718 (2026-12-09). That is the repository's own log, not a CI badge.
+- **Recorded result.** [`docs/milestones.md`](docs/milestones.md) records `npm test` at **702 pass, 0 fail** and `npm run test:headroom` at 35 pass with no warning on main 886e757 (2026-12-09). That is the repository's own log, not a CI badge.
 - **Model off by default.** With `CONDUCTOR_LLM=off` every step comment is built from rules. The research, draft-spec, check-deps, and summary comments end with "Source: built-in rules, no model call." (`sourceLine` in [`src/worker/adf.js`](src/worker/adf.js)), and the two checklists name their skill instead. The stored output records this as `generator: "fallback"`, an internal name, not an error. `npm test` mocks `chat` and `list` and never calls the SDK.
 
 ## 🧭 Scope, limits & roadmap
@@ -353,14 +353,14 @@ The boundaries below are the ones the design and the tests actually enforce.
 | Agents | Forge has no agent-to-agent call, so workers are queue consumers and are not presented as agents |
 | `rovo:mcp` | Preview, one module per app; external clients are disabled until a site admin enables them |
 | Live evidence | Several scenarios in [`tests/scenarios/`](tests/scenarios) say "not yet run live"; the repo does not claim otherwise |
-| Distribution | Production first deployed 2026-12-03, now 2.9.0 (2026-12-09, main ce8e6ae); sharing is on (Jira). No site has installed production yet, and the installation link is not shared yet; it goes on the Devpost form. No Marketplace publish |
+| Distribution | Production first deployed 2026-12-03, now 2.10.0 (2026-12-09, main 886e757); sharing is on (Jira). No site has installed production yet, and the installation link is not shared yet; it goes on the Devpost form. No Marketplace publish |
 
 Roadmap, taken from [`docs/milestones.md`](docs/milestones.md) and [`docs/novelty.md`](docs/novelty.md):
 
 - [x] Run the five adversarial tries in [`tests/scenarios/06-adversarial-tries.md`](tests/scenarios/06-adversarial-tries.md) against a live Router (2026-12-04)
 - [x] Enable `rovo:mcp` for one external client and confirm `tools/list` (2026-12-04)
 - [ ] Finish the live end-to-end pass on the demo site (M4). Happy path passed on 2026-12-03; a full dress rehearsal of the recording ran on 2026-12-07, and its defects were fixed in #151 to #179 and checked on development
-- [x] Deploy main to production so judges get #135 to #182 (2.9.0, 2026-12-09)
+- [x] Deploy main to production so judges get #135 to #188 (2.10.0, 2026-12-09)
 - [x] `approval` DAG nodes and risk-triggered gates (novelty #5), covered in simulation
 - [x] `result.before` on a transition, so undo can restore the status
 - [ ] `setFields` and `restoreFields` (not in `EFFECT_KINDS`; see [`docs/freeze.md`](docs/freeze.md))
