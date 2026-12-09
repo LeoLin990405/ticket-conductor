@@ -580,6 +580,11 @@ export function createEffectApplier(deps = {}) {
         // the simulator's queue delivers one message at a time, so it
         // always reached the `applied` branch above. Only a key with a
         // fired duplicate fault heals; a closed gate skips the await.
+        // The drop is a dedupe like the two other drops in this handler.
+        // Run 1145aa59 (5.63.0) showed "0 duplicates skipped" above
+        // "3 recovered" because this branch did not count it. The heal
+        // write carries the tally; a closed gate keeps it in process memory.
+        noteEffectDeduped(effect.runId);
         const faultEnv = faultEnvironment(deps);
         if (isFaultInjectionEnabled(faultEnv)) {
           await safeChaos(logger, () => recordDuplicateHealed(store, effect, faultEnv));
