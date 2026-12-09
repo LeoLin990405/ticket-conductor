@@ -55,7 +55,7 @@ The step-by-step for the filming days (2026-12-14 and 2026-12-15) is [docs/RECOR
 Open decisions that change shots on this page, as of 2026-12-06:
 
 - The Epic for the empty panel. Runs stay in the app's storage after Jira issues are deleted, so PAY-1 and PAY-2 will always list runs.
-- The chaos proof. Since #179 the armed faults are stored on the run, so the worker and the applier can see them, but the proof has not run on the site. If the counters stay at zero, the chaos shot and its narration sentence need replacing.
+- The chaos proof. Since #179 the armed faults are stored on the run. On 2026-12-09 run `1145aa59` on the development site showed the shot's line, "3 faults injected, 3 recovered automatically, 0 duplicate Jira writes", about 17 minutes after dispatch (docs/RECORDING.md decision 2). If the counters stay at zero on the day, the chaos shot and its narration sentence need replacing.
 - Undo and the chaos proof need CONDUCTOR_APP_ENV and the fault flag set on development and a development deploy, done by the owner.
 
 ## Shot list
