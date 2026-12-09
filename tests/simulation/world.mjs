@@ -43,7 +43,6 @@ import { resetStore, setStore, createForgeStore, storeIsInstalled } from '../../
 import { hasCachedLlmModel, resetLlmCache } from '../../src/worker/llm.js';
 import { listWorkerTypes, resetWorkerTypes, stepWorkerHandler } from '../../src/worker/index.js';
 import { hasSkillModel, resetSkillModel } from '../../src/skills/index.js';
-import { faultInjectionResidue, resetFaultInjection } from '../../src/chaos/faults.js';
 import { childIssueUpdated } from '../../src/triggers/childIssueUpdated.js';
 import { createWatchdog } from '../../src/watchdog/index.js';
 
@@ -132,8 +131,8 @@ const BUILTIN_WORKERS = Object.freeze([
 function assertNoScenarioResidue() {
   /** @type {string[]} */
   const problems = [];
-  const faults = faultInjectionResidue();
-  if (faults) problems.push(`fault injection (${faults})`);
+  // Armed chaos faults are stored on their run in the world's own store
+  // (src/chaos/state.js), so they cannot leak into the next world.
   const effects = leftoverEffectDependencies();
   if (effects.length > 0) problems.push(`effect dependencies (${effects.join(', ')})`);
   if (storeIsInstalled()) problems.push('store singleton');
@@ -160,7 +159,6 @@ export async function createWorld(options = {}) {
   // that is the first caller in a fresh process starts from the same
   // baseline as a world that followed a careful close().
   assertNoScenarioResidue();
-  resetFaultInjection();
   const seed = loadSeed();
   const clock = createClock();
   const bus = createQueueBus(clock);
@@ -409,7 +407,6 @@ export async function createWorld(options = {}) {
       };
     },
     async close() {
-      resetFaultInjection();
       resetWorkerTypes();
       resetLocks();
       resetStore();

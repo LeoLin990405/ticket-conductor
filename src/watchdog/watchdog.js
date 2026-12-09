@@ -510,10 +510,11 @@ export function createWatchdog(dependencies) {
       };
     }
 
-    // A kill leaves the step `running` with no new status. The marker is
-    // process memory from the worker. A stuck step that was not killed
-    // does not match, and a closed gate does not enter this block, so a
-    // normal retry does not read the run again.
+    // A kill leaves the step `running` with no new status. Its `fired`
+    // entry is on the run (chaos/state.js), written by the worker's
+    // function. A stuck step that was not killed does not match and writes
+    // nothing. A closed gate does not enter this block, so a normal retry
+    // does not read the run again.
     if (isFaultInjectionEnabled(env)) {
       const healed = await safeChaos(logger, () => recordKillHealed(store, step, env));
       if (healed) runCache.delete(step.runId);

@@ -239,7 +239,7 @@ Scenarios: `run-budget` and `critical-path`.
 
 ## 10. Chaos and self-heal
 
-Novelty #7. `injectFault` in `src/chaos/faults.js` arms one of `FAULT_TYPES`: `kill-worker`, `duplicate-effect`, `jira-429`. The schedule is process memory. It is not a run attribute, and `getRunStatus` does not return it.
+Novelty #7. `injectFault` in `src/chaos/faults.js` arms one of `FAULT_TYPES`: `kill-worker`, `duplicate-effect`, `jira-429`, for one run. The armed faults and the fired ones are stored on the run they are for, in `run.budget.chaos` (`updateChaosState` in `src/chaos/state.js`), so the step worker, the effect applier and the watchdog, which are other Forge functions than the webtrigger, see them. Until 2026-12-09 the schedule was process memory (docs/chaos-proof.md). `getRunStatus` returns only the three counters.
 
 `isFaultInjectionEnabled` is the gate. It is true only for `CONDUCTOR_FAULT_INJECTION=simulation` together with `CONDUCTOR_SIMULATION=1` (or `true`), or for `CONDUCTOR_FAULT_INJECTION=development` together with `CONDUCTOR_APP_ENV=development`. An app env of `production`, `staging`, or `prod` is closed before the mode is read, so a copied variable cannot arm a fault there. A closed gate returns `{armed: false, reason: 'disabled'}` and does not store the spec.
 
@@ -251,7 +251,7 @@ What each fault does, and the heal that matches it:
 - `duplicate-effect`. A second `effect-queue` message for the same request key. The applier drops it because the row is already `applied`. Jira runs once. That drop is the heal. chaos.duplicateWrites stays 0 on this path.
 - `jira-429`. The applier returns one 429. The existing retry applies the effect. That apply is the heal. retryAfterSeconds on the fault is 0–60. The queue cap is still 900.
 
-Counters are `bumpChaosCounter` in `src/chaos/counters.js`, stored on `run.budget` as chaos with injected, healed, and duplicateWrites. The object is omitted until a counter moves, and only while the gate is open. `readChaosCounters` returns zeros when the key is absent. `injected` counts a fault that fired. `healed` counts the matching recovery. duplicateWrites counts a Jira mutation that completed twice for one request key. `chaosSummary` is the one panel line, shown only when a counter has moved.
+Counters are stored on `run.budget` as chaos with injected, healed, and duplicateWrites, next to the `armed` and `fired` lists. Taking a fault (`takeKillWorker`, `takeDuplicateEffect`, `takeJira429`) moves injected in the same write; `recordKillHealed`, `recordDuplicateHealed` and `recordJiraWrite` in `src/chaos/counters.js` move healed and duplicateWrites. The object is omitted until a fault is armed, and only while the gate is open. `readChaosCounters` returns zeros when the key is absent. `injected` counts a fault that fired. `healed` counts the matching recovery. duplicateWrites counts a Jira mutation that completed twice for one request key. `chaosSummary` is the one panel line, shown only when a counter has moved.
 
 `maybeReviewWave` does not read these counters. A kill leaves the step `running`, so the review waits. The watchdog retry appends `step.retried` and `watchdog.self-heal`. At two stalls it also appends `replan`. That event does not by itself change the next `spawn`, `stop`, or `ask`.
 

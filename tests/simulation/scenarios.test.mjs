@@ -22,11 +22,11 @@ import test from 'node:test';
 import { defaultStepsJson } from '../../src/actions/handoff.js';
 import {
   FAULT_INJECTION_ENV,
-  faultInjectionResidue,
   injectFault,
-  resetFaultInjection,
   SIMULATION_ENV,
 } from '../../src/chaos/faults.js';
+import { readChaosState } from '../../src/chaos/state.js';
+import { readChaosCounters } from '../../src/run/budget.js';
 import { accountPreviewWrites, isRollbackResidue, planCompensations, plannedRequestKey, previewBlastRadius } from '../../src/blast/preview.js';
 import { RETRY_BASE_SECONDS } from '../../src/effects/applier.js';
 import { effectApplierHandler, enqueueCompensations } from '../../src/effects/index.js';
@@ -2755,7 +2755,12 @@ testSerial('chaos counters record one duplicate and one heal on the run', async 
 
     // After the plan, before dispatch. The first push is the child issue.
     // A second message for that same request key is the injected fault.
-    assert.equal(injectFault({ type: 'duplicate-effect' }, world.env).armed, true);
+    // The fault is stored on the run, so any function that holds the run
+    // id sees it. Arming writes `armed` but moves no counter.
+    assert.equal((await injectFault({ type: 'duplicate-effect', runId: planned.runId }, world.env, world.store)).armed, true);
+    const armedRun = await world.store.getRun(planned.runId);
+    assert.deepEqual(armedRun.budget.chaos.armed, [{ id: 'fault-1', type: 'duplicate-effect' }]);
+    assert.deepEqual(readChaosCounters(armedRun.budget), { injected: 0, healed: 0, duplicateWrites: 0 });
     const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
     assert.equal(dispatched.ok, true, dispatched.error);
     await world.drain();
@@ -2764,7 +2769,15 @@ testSerial('chaos counters record one duplicate and one heal on the run', async 
     assert.equal(status.run.status, 'done');
     assert.deepEqual(status.run.budget.chaos, { injected: 1, healed: 1, duplicateWrites: 0 });
     const stored = await world.store.getRun(planned.runId);
-    assert.deepEqual(stored.budget.chaos, { injected: 1, healed: 1, duplicateWrites: 0 });
+    assert.deepEqual(readChaosCounters(stored.budget), { injected: 1, healed: 1, duplicateWrites: 0 });
+    // The fault left `armed` and is recorded as fired and healed, with the
+    // one Jira write of the duplicated key.
+    const state = readChaosState(stored.budget);
+    assert.deepEqual(state.armed, []);
+    assert.equal(state.fired.length, 1);
+    assert.equal(state.fired[0].type, 'duplicate-effect');
+    assert.equal(state.fired[0].healed, true);
+    assert.equal(state.fired[0].writes, 1);
     assert.equal(world.jira.mutationsOf('createIssue').length, 1);
     const panel = await loadRun(planned.runId);
     assert.deepEqual(panel.chaos, status.run.budget.chaos);
@@ -2822,9 +2835,10 @@ testSerial('chaos proof heals a kill, a duplicate, and a 429 in one run', async 
     // Arm after the plan and before dispatch. A fault with no target would
     // hit whichever hook ran first, and the 429 and the duplicate would
     // land on the same child issue.
-    assert.equal(injectFault({ type: 'duplicate-effect', requestKey: childKey }, world.env).armed, true);
-    assert.equal(injectFault({ type: 'jira-429', requestKey: commentKey }, world.env).armed, true);
-    assert.equal(injectFault({ type: 'kill-worker', stepId }, world.env).armed, true);
+    const arm = async (spec) => (await injectFault({ ...spec, runId: planned.runId }, world.env, world.store)).armed;
+    assert.equal(await arm({ type: 'duplicate-effect', requestKey: childKey }), true);
+    assert.equal(await arm({ type: 'jira-429', requestKey: commentKey }), true);
+    assert.equal(await arm({ type: 'kill-worker', stepId }), true);
 
     const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
     assert.equal(dispatched.ok, true, dispatched.error);
@@ -2896,7 +2910,17 @@ testSerial('chaos proof heals a kill, a duplicate, and a 429 in one run', async 
     const status = await world.invoke('get-run-status', { runId: planned.runId });
     assert.equal(status.run.status, 'done');
     assert.deepEqual(status.run.budget.chaos, { injected: 3, healed: 3, duplicateWrites: 0 });
-    assert.deepEqual(finished.budget.chaos, status.run.budget.chaos);
+    assert.deepEqual(readChaosCounters(finished.budget), status.run.budget.chaos);
+    const drill = readChaosState(finished.budget);
+    assert.deepEqual(drill.armed, []);
+    assert.deepEqual(
+      drill.fired.map((fault) => [fault.type, fault.key, fault.healed === true, fault.writes ?? 0]),
+      [
+        ['duplicate-effect', childKey, true, 1],
+        ['kill-worker', stepId, true, 0],
+        ['jira-429', commentKey, true, 1],
+      ],
+    );
 
     const steps = await world.store.listSteps(planned.runId);
     const step = steps.find((item) => item.stepId === stepId);
@@ -2978,15 +3002,17 @@ testSerial('a 429 Retry-After is waited out and the effect counters match', asyn
       kind: 'comment',
       discriminator: 'research-comment',
     });
-    assert.equal(injectFault({
+    assert.equal((await injectFault({
       type: 'duplicate-effect',
+      runId: planned.runId,
       requestKey: childKey,
-    }, world.env).armed, true);
-    assert.equal(injectFault({
+    }, world.env, world.store)).armed, true);
+    assert.equal((await injectFault({
       type: 'jira-429',
+      runId: planned.runId,
       requestKey: commentKey,
       retryAfterSeconds,
-    }, world.env).armed, true);
+    }, world.env, world.store)).armed, true);
 
     const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
     assert.equal(dispatched.ok, true, dispatched.error);
@@ -3737,29 +3763,36 @@ testSerial('a research step suggests a likely owner from Jira assignees', async 
   }
 });
 
-testSerial('a reset fault schedule starts the next id at fault-1', async () => {
-  // The id counter is process memory, the same way the armed list is.
-  // This case runs in the serial queue, in whatever order the harness
-  // picked, and the previous scenario's close() must already have left
-  // the counter at 0. Arming here must not change the next scenario's
-  // first id either.
-  const gate = {
-    [FAULT_INJECTION_ENV]: 'simulation',
-    [SIMULATION_ENV]: '1',
-  };
-  assert.equal(faultInjectionResidue(), null);
+testSerial('armed faults belong to their run: ids start at fault-1 on each run', async () => {
+  // Before, the schedule and its id counter were process memory, shared by
+  // every run in the process and lost on a cold start. They are now on the
+  // run, so each run numbers its own faults and nothing leaks between runs
+  // or worlds.
+  const world = await createWorld({
+    env: {
+      [FAULT_INJECTION_ENV]: 'simulation',
+      [SIMULATION_ENV]: '1',
+    },
+  });
   try {
-    const first = injectFault({ type: 'kill-worker' }, gate);
-    const second = injectFault({ type: 'duplicate-effect' }, gate);
-    assert.equal(first.armed, true);
-    assert.equal(second.armed, true);
-    if (first.armed) assert.equal(first.id, 'fault-1');
-    if (second.armed) assert.equal(second.id, 'fault-2');
-    assert.equal(faultInjectionResidue(), '2 armed, id counter 2');
+    const plan = () => world.invoke('plan-split', {
+      epicKey: DEMO_KEYS.refundsEpic,
+      projectKey: DEMO_KEYS.projectKey,
+      goal: GOAL,
+      steps: [{ title: 'Research refunds', workerType: 'research', input: 'refunds', dependsOn: [] }],
+    });
+    const one = await plan();
+    const two = await plan();
+    const arm = (runId, type) => injectFault({ type, runId }, world.env, world.store);
+    assert.deepEqual(await arm(one.runId, 'kill-worker'), { armed: true, id: 'fault-1', type: 'kill-worker', runId: one.runId });
+    assert.deepEqual(await arm(one.runId, 'duplicate-effect'), { armed: true, id: 'fault-2', type: 'duplicate-effect', runId: one.runId });
+    assert.deepEqual(await arm(two.runId, 'jira-429'), { armed: true, id: 'fault-1', type: 'jira-429', runId: two.runId });
+    assert.equal(readChaosState((await world.store.getRun(two.runId)).budget).armed[0].retryAfterSeconds, 1);
+    assert.deepEqual(await injectFault({ type: 'kill-worker' }, world.env, world.store), { armed: false, reason: 'run-required' });
+    assert.deepEqual(await arm('no-such-run', 'kill-worker'), { armed: false, reason: 'run-not-found' });
   } finally {
-    resetFaultInjection();
+    await world.close();
   }
-  assert.equal(faultInjectionResidue(), null);
 });
 
 // Register the queued scenarios now that every testSerial call has run.

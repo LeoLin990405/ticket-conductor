@@ -49,6 +49,7 @@
  */
 
 import { MAX_STEPS, MAX_WAVES } from './digest.js';
+import { MAX_ARMED_FAULTS, MAX_FIRED_FAULTS, readArmedFault, readFiredFault } from '../chaos/shape.js';
 
 /**
  * How long one step may run before the watchdog retries it.
@@ -152,7 +153,10 @@ export function readChaosCounters(budget) {
  * that built the object by hand.
  *
  * @param {unknown} budget
- * @returns {{injected: number, healed: number, duplicateWrites: number}|null}
+ * The drill's `armed` and `fired` lists (chaos/state.js) are copied too, so
+ * a step-count or elapsed write does not drop a fault that is still armed.
+ *
+ * @returns {Record<string, unknown>|null}
  */
 function copyStoredChaos(budget) {
   if (!budget || typeof budget !== 'object' || Array.isArray(budget)) return null;
@@ -166,11 +170,17 @@ function copyStoredChaos(budget) {
     if (!Number.isInteger(value) || /** @type {number} */ (value) < 0) return null;
     copied[field] = /** @type {number} */ (value);
   }
-  return {
+  /** @type {Record<string, unknown>} */
+  const next = {
     injected: copied.injected,
     healed: copied.healed,
     duplicateWrites: copied.duplicateWrites,
   };
+  const armed = Array.isArray(record.armed) ? record.armed.map(readArmedFault).filter(Boolean) : [];
+  const fired = Array.isArray(record.fired) ? record.fired.map(readFiredFault).filter(Boolean) : [];
+  if (armed.length > 0) next.armed = armed.slice(-MAX_ARMED_FAULTS);
+  if (fired.length > 0) next.fired = fired.slice(-MAX_FIRED_FAULTS);
+  return next;
 }
 
 /**

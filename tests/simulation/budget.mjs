@@ -93,14 +93,24 @@ export const KVS_BUDGETS = Object.freeze({
   // Measured reads 170410, writes 61121 on 2026-11-09. One duplicate fault,
   // one heal, the child issue created once. The status calls list effects,
   // and the heal write carries `budget.effects.deduped`.
-  'chaos-counters': { reads: 196_000, writes: 71_000 },
+  // Measured reads 183175, writes 60334 on 2026-12-09, after the drill
+  // state moved onto the run (src/chaos/state.js): arming and every take
+  // and heal read the run, and with the gate open each Jira write reads it
+  // once to see whether the drill watches that key. Development and the
+  // simulator only; a closed gate reads nothing more. Cap moved from
+  // 196,000 to keep ~85% headroom.
+  'chaos-counters': { reads: 216_000, writes: 71_000 },
   // Measured reads 280602, writes 80138 on 2026-11-09. Kill, duplicate, and
   // 429 in one run. The comment retry waits on Retry-After: 1. Status calls
   // list effects. The duplicate's heal write stores the dedupe tally.
-  'chaos-proof': { reads: 323_000, writes: 93_000 },
+  // Measured reads 304131, writes 82322 on 2026-12-09 with the drill state
+  // on the run (see chaos-counters). Caps moved from 323,000 / 93,000.
+  'chaos-proof': { reads: 358_000, writes: 97_000 },
   // Measured reads 267717, writes 70880 on 2026-11-09. One research step,
   // a duplicate child issue, and a comment 429 with Retry-After 30.
-  'effect-throughput': { reads: 308_000, writes: 82_000 },
+  // Measured reads 285886, writes 71654 on 2026-12-09 with the drill state
+  // on the run (see chaos-counters). Caps moved from 308,000 / 82,000.
+  'effect-throughput': { reads: 336_000, writes: 84_500 },
   // Measured reads 147835, writes 66225 on 2026-11-10. One child, two
   // comment parts, one POST, then undo. Other scenarios did not move.
   'comment-batching': { reads: 171_000, writes: 77_000 },

@@ -26,6 +26,7 @@ import {
   ValueTooLargeError,
 } from './errors.js';
 import { applyRunBudget, countAddedWorkSteps, initialRunBudget } from '../run/budget.js';
+import { MAX_ARMED_FAULTS, MAX_FIRED_FAULTS, readArmedFault, readFiredFault } from '../chaos/shape.js';
 import {
   EFFECT_KINDS,
   EFFECT_STATUSES,
@@ -298,19 +299,28 @@ function validateRunBudget(value) {
   ]) {
     assertInteger(budget[field], `run.budget.${field}`, { min: 0 });
   }
-  // Optional. A run that has not fired a fault omits `chaos`, so the stored
-  // row is the same size as before this object existed. When it is present
-  // it is the three proof counters and nothing else.
+  // Optional. A run with no fault drill omits `chaos`, so the stored row is
+  // the same size as before this object existed. When it is present it is
+  // the three proof counters, plus the drill's `armed` and `fired` lists
+  // (chaos/state.js) while a drill is on.
   if (budget.chaos !== undefined) {
     const chaos = assertPlainObject(budget.chaos, 'run.budget.chaos');
-    const allowed = new Set(['injected', 'healed', 'duplicateWrites']);
+    const counters = ['injected', 'healed', 'duplicateWrites'];
+    const lists = { armed: [readArmedFault, MAX_ARMED_FAULTS], fired: [readFiredFault, MAX_FIRED_FAULTS] };
     for (const key of Object.keys(chaos)) {
-      if (!allowed.has(key)) {
+      if (!counters.includes(key) && !Object.hasOwn(lists, key)) {
         throw new StoreValidationError(`run.budget.chaos.${key} is not a chaos counter`);
       }
     }
-    for (const field of allowed) {
+    for (const field of counters) {
       assertInteger(chaos[field], `run.budget.chaos.${field}`, { min: 0 });
+    }
+    for (const [field, [read, max]] of Object.entries(lists)) {
+      if (chaos[field] === undefined) continue;
+      const items = chaos[field];
+      if (!Array.isArray(items) || items.length > max || items.some((item) => read(item) === null)) {
+        throw new StoreValidationError(`run.budget.chaos.${field} must be a list of at most ${max} faults`);
+      }
     }
   }
   // Optional. Omitted until a dedupe tally piggybacks on a budget write.
