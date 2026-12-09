@@ -326,7 +326,7 @@ export function resolveResearchJql(step, ctx) {
   const input = asRecord(step.input);
   if (typeof step.input === 'string') {
     if (looksLikeJql(step.input)) {
-      return step.input;
+      return cleanResearchJql(step.input);
     }
     // A recalled memory line appended to a text input is not search words.
     // Without one, the input is used as before.
@@ -335,17 +335,73 @@ export function resolveResearchJql(step, ctx) {
       return defaultResearchJql(ctx.run, { ...step, title: step.input });
     }
     if (split.text && looksLikeJql(split.text)) {
-      return split.text;
+      return cleanResearchJql(split.text);
     }
     return defaultResearchJql(ctx.run, split.text ? { ...step, title: split.text } : step);
   }
   if (typeof input.jql === 'string' && input.jql.length > 0) {
-    return input.jql;
+    return cleanResearchJql(input.jql);
   }
   if (typeof input.query === 'string' && input.query.length > 0) {
-    return input.query;
+    return cleanResearchJql(input.query);
   }
   return defaultResearchJql(ctx.run, step);
+}
+
+/**
+ * A label the agent puts before a decision it copies into a step input,
+ * after the end of a sentence: ". Constraint: …", "; Decision — …", or on a
+ * new line. The same words as `AGENT_LABEL` in content.js.
+ *
+ * @constant {RegExp}
+ */
+const JQL_AGENT_TAIL = /(?:[.;]\s*|\n\s*)(?:constraints?|applied decision|recorded decision|decision|requirement|rule)\s*(?::|—|–)/gi;
+
+/**
+ * True when `index` is inside a double-quoted JQL string.
+ *
+ * @param {string} text
+ * @param {number} index
+ * @returns {boolean}
+ */
+function insideQuotes(text, index) {
+  let inside = false;
+  for (let at = 0; at < index; at += 1) {
+    if (text[at] === '\\') {
+      at += 1;
+    } else if (text[at] === '"') {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/**
+ * The JQL a research step runs, without what the plan or the agent added
+ * after it.
+ *
+ * Live on development 5.68.0 (run a991ae7d, TMG-1, 2026-12-09) the agent
+ * sent the input "project = TMG AND issuetype = Epic ORDER BY created DESC.
+ * Constraint: An invoice CSV export only lists accounts …", the recalled
+ * decision copied onto the only step. Jira answered HTTP 400 ("Expecting
+ * either 'ASC' or 'DESC' but got 'DESC.'"), which is not retried, and the
+ * run was blocked. A decision is context for a step, not a search clause,
+ * so it is dropped here: recall lines the plan appended, an agent-labelled
+ * sentence after the query (outside quotes), and a full stop or semicolon
+ * at the end. A query that is wrong on its own stays wrong.
+ *
+ * @param {string} jql
+ * @returns {string}
+ */
+export function cleanResearchJql(jql) {
+  let text = splitRecallLines(String(jql ?? '')).text;
+  for (const match of text.matchAll(JQL_AGENT_TAIL)) {
+    if (!insideQuotes(text, match.index)) {
+      text = text.slice(0, match.index);
+      break;
+    }
+  }
+  return text.trim().replace(/[\s.;]+$/, '').trim();
 }
 
 /**
