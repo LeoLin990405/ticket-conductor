@@ -294,15 +294,6 @@ export function setEffectQueue(queue) {
   configureEffects({ queue });
 }
 
-/**
- * Convenience setter used by tests that only replace the Jira request function.
- *
- * @param {Function} requestJira
- * @returns {void}
- */
-export function setRequestJira(requestJira) {
-  configureEffects({ requestJira });
-}
 
 /**
  * Persist an effect if its request key is new, and push it to `effect-queue`

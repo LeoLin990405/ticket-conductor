@@ -58,10 +58,12 @@ function count(value) {
 }
 
 /**
+ * A string with at least one character. Shared by the other chaos modules.
+ *
  * @param {unknown} value
  * @returns {value is string}
  */
-function nonEmpty(value) {
+export function nonEmpty(value) {
   return typeof value === 'string' && value.length > 0;
 }
 

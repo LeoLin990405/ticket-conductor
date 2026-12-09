@@ -34,7 +34,7 @@
  * @module chaos/faults
  */
 
-import { MAX_ARMED_FAULTS } from './shape.js';
+import { MAX_ARMED_FAULTS, nonEmpty } from './shape.js';
 import { updateChaosState } from './state.js';
 
 /** Forge variable / simulator env. Value is `simulation` or `development`. */
@@ -96,14 +96,6 @@ export function isFaultInjectionEnabled(env = process.env) {
     return appEnv === 'development';
   }
   return false;
-}
-
-/**
- * @param {unknown} value
- * @returns {value is string}
- */
-function nonEmpty(value) {
-  return typeof value === 'string' && value.length > 0;
 }
 
 /**

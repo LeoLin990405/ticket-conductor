@@ -28,6 +28,7 @@
  */
 
 import { isFaultInjectionEnabled } from './faults.js';
+import { nonEmpty } from './shape.js';
 import { updateChaosState } from './state.js';
 
 /**
@@ -50,14 +51,6 @@ export async function safeChaos(logger, task) {
     }
     return null;
   }
-}
-
-/**
- * @param {unknown} value
- * @returns {value is string}
- */
-function nonEmpty(value) {
-  return typeof value === 'string' && value.length > 0;
 }
 
 /**

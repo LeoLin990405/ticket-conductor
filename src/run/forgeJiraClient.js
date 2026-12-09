@@ -183,11 +183,3 @@ export async function getForgeJiraClient() {
   return cachedClient;
 }
 
-/**
- * Reset the memoised client. Only used by tests that mock `@forge/api`.
- *
- * @returns {void}
- */
-export function resetForgeJiraClient() {
-  cachedClient = null;
-}
