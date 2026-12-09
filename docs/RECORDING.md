@@ -20,16 +20,17 @@ Markers used below:
 
 These block a shot or change it. They are the owner's call. Nothing on this page decides them.
 
-1. **The panel on PAY-1 can no longer be empty.** `loadRunsForIssue` lists runs by the Epic key from the app's storage (`listRunsByEpic`, up to 20). Deleting Jira issues does not remove runs, and the app has no delete path for them. PAY-1 has about a dozen runs and PAY-2 has two, so the "Empty panel" shot cannot be filmed on either. Options:
+1. **Decided 2026-12-09: option (a), the recording Epic is PAY-188.** The panel on PAY-1 can no longer be empty. `loadRunsForIssue` lists runs by the Epic key from the app's storage (`listRunsByEpic`, up to 20). Deleting Jira issues does not remove runs, and the app has no delete path for them. PAY-1 has about a dozen runs and PAY-2 has two, so the "Empty panel" shot cannot be filmed on either. Options:
    - (a) Create one new Epic for the whole recording, with the `epic-refunds` summary and description from [demo/seed.json](../demo/seed.json), and record every PAY-1 shot on it. Its key replaces PAY-1 in every chat line below. Whether to move PAY-3 to PAY-6 under it (so research and check-deps find them) is part of the same decision.
    - (b) Film the empty panel on an Epic of a fresh site where the app was never run, and the rest on PAY-1. The cut then changes site once.
    - (c) Drop the empty-panel picture and open on the Rovo chat. That changes the shot list and the narration ("The Run panel is empty"), so VIDEO.md would need an edit and a new seconds total.
    Recommendation: (a). It is one issue, it is reversible, and every later shot starts from a clean "Runs on this Epic" list.
+   **Done on 2026-12-09 (owner's choice (a)).** PAY-188 is an Epic in PAY with PAY-1's summary ("Ship payment refunds"), description and labels, and the same Relates link to PAY-2, so a check-deps step on it reads 1 linked issue, as on PAY-1. PAY-3 to PAY-6 stay under PAY-1: the research lines search `labels = refunds`, not the Epic's children. The `refunds` label was removed from PAY-1, so that search returns PAY-2 to PAY-5 and PAY-188, and a run on PAY-188 leaves PAY-188 itself out; PAY-1 would otherwise show as related work. **Run nothing on PAY-188 before shot 1**: any saved plan puts it under "Runs on this Epic" for good.
 2. **The chaos proof ran live on 2026-12-09; the recording run still needs procedure C.** Until #179 (main 24c505c, development 5.60.0, 2026-12-09) the armed faults and their heal marks were process memory, and the webtrigger that arms a fault, the step worker, the effect applier and the watchdog are four Forge functions, so the drill could not work on the site (docs/chaos-proof.md). They are now stored on the run (`run.budget.chaos`, `src/chaos/state.js`), which every one of those functions reads; the owner waived the freeze rule against a new key inside an `any` value for this ("豁免并合并", 2026-12-09). The simulator and the unit tests pass with a fault armed in one module instance and fired and healed in others. **Live drills on TMG-1, 2026-12-09:** run `7b4e2b24` armed nothing (the calling terminal had no secret or URL set). Run `845cc376` (5.62.0, child TMG-11) read "3 faults injected, 2 recovered automatically, 0 duplicate Jira writes": the watchdog retried the killed step and the 429 healed, but the duplicate's second delivery arrived while the first was still `applying`, was dropped without a Jira call, and was not counted (fixed in #181). Run `1145aa59` (5.63.0, child TMG-12) read "Fault drill: 3 faults injected, 3 recovered automatically, 0 duplicate Jira writes." and Done; the duplicate and the 429 healed within a minute of dispatch and the watchdog retried the killed step at 09:45 UTC, about 17 minutes after it started. Procedure C is still the owner's, because only the owner's terminal has the webtrigger secret. If the counters stay at zero after the step has started, the fallback is still the stuck-step self-heal (procedure D), which changes the narration line about three injected faults: a VIDEO.md edit that needs the owner's word.
-3. **Undo and the chaos proof need two development variables, which are not set now.** The undo body refuses unless CONDUCTOR_APP_ENV is `development` (`devDispatchWebtrigger`). The fault gate needs CONDUCTOR_APP_ENV `development` and CONDUCTOR_FAULT_INJECTION `development` (`isFaultInjectionEnabled`). The status log entry "2026-12-05 to 2026-12-10 items, run 2026-12-04" in [docs/milestones.md](milestones.md) says `forge variables list` then showed only CONDUCTOR_LLM=off on development. Both were set on 2026-12-09 for the live drill in item 2 and unset again the same day (development 5.64.0), so the gate is closed and the undo body refuses until procedure A sets them again. Variables apply only after a deploy, so procedure A ends with a development deploy by the owner.
+3. **Undo and the chaos proof need two development variables. Only CONDUCTOR_APP_ENV is set now.** The undo body refuses unless CONDUCTOR_APP_ENV is `development` (`devDispatchWebtrigger`). The fault gate needs CONDUCTOR_APP_ENV `development` and CONDUCTOR_FAULT_INJECTION `development` (`isFaultInjectionEnabled`). The status log entry "2026-12-05 to 2026-12-10 items, run 2026-12-04" in [docs/milestones.md](milestones.md) says `forge variables list` then showed only CONDUCTOR_LLM=off on development. Both were set on 2026-12-09 for the live drill in item 2 and unset again the same day (development 5.64.0), so the gate is closed. CONDUCTOR_APP_ENV `development` was set again later on 2026-12-09 for the undo check (development 5.67.0), so the undo body works and the fault gate stays closed until procedure A sets CONDUCTOR_FAULT_INJECTION. Variables apply only after a deploy, so procedure A ends with a development deploy by the owner.
 4. **The narration says "use the starter Plan and run this Epic".** A bare starter lets the agent pick the goal and the steps, and it asks for Dispatch right away (see Chat rules). The lines below name the steps instead. A click on the chip sends "Plan and run this Epic" at once, with nothing typed after it (seen live on development 5.45.0, 2026-12-07, run `20ac6882`). In that try the agent did not use the Epic's summary line: the Plan split card read the goal "Implement idempotent refunds in the payment service" and five steps it made up, chained so that each waits for the one before, plus an approval gate. Neither the card, the panel heading nor the Rovo reply carried a "Plan and run this Epic:" prefix. So either type the starter text yourself and keep typing the rest of the line into the same box, or change that narration sentence later.
 5. **The live-test issues PAY-21 and PAY-46 change the runs.** PAY-21 ("unknown dependency", under PAY-1) makes the lead spawn a wave-2 step. PAY-46 ("needs a decision", under PAY-2) can make the lead pause for review if research lists it. No shot in VIDEO.md needs either, so the cleanup list marks both for removal. If they stay, expect an extra step or a pause (see the gate shots).
-6. **The assignee hint may name you.** The seed issues have no assignee, so `routingHintSentence` falls back to the reporter, usually the person who created the issues. Decide before 12-14 whether your display name may be on camera.
+6. **The assignee hint may name you. Decided 2026-12-09: the owner's name may be on camera.** The seed issues have no assignee, so `routingHintSentence` falls back to the reporter, usually the person who created the issues. Decide before 12-14 whether your display name may be on camera.
 
 ## Pre-flight, every recording day and after every development deploy
 
@@ -69,23 +70,23 @@ Learned on 2026-12-06 (status log, "Router goal fix, checked live").
 - **Open the agent picker before you type.** On 2026-12-07, "Ticket Conductor" typed while the picker had not opened went to Jira's keyboard shortcuts: it assigned PAY-1 to the person typing and opened a Create dialog. Click "Rovo", click into "Search agents", then type. Click into the chat box before you send a line. If it happens anyway, close the dialogs without creating anything and set the assignee back to Unassigned.
 - **Refresh follows the newest run.** Since #153, Refresh loads the newest run on the Epic without a page reload: after Plan split, after Dispatch, and after a new failing run (seen live on main b92b452, 2026-12-07). A run picked under "Runs on this Epic" stays on the panel until you pick another or reload the page. Before #153, Refresh kept the run already shown.
 - **Jira's floating "N new comments" button can cover the panel.** Click it away, or reload the page, before you film a panel shot.
-- **Open a new chat each recording day.** Older chats on PAY-1 still hold unconfirmed Plan split cards. Never confirm one of them.
+- **Open a new chat each recording day.** Older chats on PAY-1 and PAY-188 may hold unconfirmed Plan split cards. Never confirm one of them.
 - **The agent cannot read the Epic.** It sees the key and the summary line only. A bare "Plan and run this Epic." is meant to make the goal the summary line, but on 2026-12-06 the agent still built the goal from a recalled decision on PAY-1 and, before the router example was removed, used another Epic's title. So every planning line below states the goal and the Epic key, and you read the goal on the Plan split card before you confirm it. If it is not the goal you typed, Cancel and send "Use exactly this goal: …". The owner decided on 2026-12-06 to keep it this way: `plan-split` does not read the Epic during the freeze.
 - **A goal that matches a saved playbook exactly is replaced by that playbook's steps.** On 2026-12-06 the goal "Ship payment refunds" seeded the saved playbook `payment-refunds-ship` (six steps plus the gate) instead of the five steps typed. The goal below does not match a known playbook.
-- **Name the steps.** "Plan a run for PAY-1 with N steps: 1) … (research), 2) …" gives a predictable plan. Say which step waits for which. Step 1 in the chat is step 0 on the panel; the panel and Fork run use the panel numbers.
+- **Name the steps.** "Plan a run for PAY-188 with N steps: 1) … (research), 2) …" gives a predictable plan. Say which step waits for which. Step 1 in the chat is step 0 on the panel; the panel and Fork run use the panel numbers.
 - **Save first when the card is the shot.** The agent dispatches straight away when the message asks to run. "Save the plan. Do not start it yet." keeps the run in planning, so the blast card can be filmed before any Jira write. "Start the run." then dispatches.
 - **Confirm the Rovo cards on camera.** `plan-split` shows a Plan split card and `dispatch-run` shows a Dispatch run card. If you press Cancel, the agent answers in text and does not offer the card again in that turn.
 - **Five or more child issues insert an approval gate** (`BLAST_THRESHOLD` is 5, one point per child). The gate is approved by moving its child issue to Done. There is no Approve button.
 - **A paused run is answered on the Epic.** If the run lozenge reads "Needs your input", comment `conductor continue` or `conductor stop` on the Epic.
 - **Use one goal for every refunds plan.** Lessons match on shared words with the goal, and the lesson shots depend on that. The goal below is new wording on purpose: a saved playbook seeds a plan whose goal matches its own exactly, and the goals of the playbooks saved on PAY before 12-06 are not recorded.
 
-The goal used in every PAY-1 line below:
+The goal used in every PAY-188 line below:
 
 ```text
 Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line.
 ```
 
-If option (a) above is chosen, replace PAY-1 with the new Epic's key in every line.
+Option (a) was chosen, so every line below names PAY-188. In the Expect and Seen live notes, PAY-1 is the Epic of the earlier live runs: on the day read PAY-188 there (for example "1 linked issue on PAY-188").
 
 ## Shoot order
 
@@ -126,7 +127,7 @@ Send each line as one message. Paste it rather than typing it: typing "POST /ref
 **L1**, three steps, saved:
 
 ```text
-Plan a run for PAY-1 with 3 steps. Goal: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line. Steps: 1) Find refund work already on this Epic (research), input: project = PAY AND labels = refunds ORDER BY created ASC. 2) Draft the refund API (draft-spec), input: POST /refunds. The idempotency key is the payment id. Step 2 waits for step 1. 3) Check the payment capture dependency (check-deps), input: Refunds require a captured payment. Name the blocking issue in PAY. Step 3 starts with the run. Save the plan. Do not start it yet.
+Plan a run for PAY-188 with 3 steps. Goal: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line. Steps: 1) Find refund work already on this Epic (research), input: project = PAY AND labels = refunds ORDER BY created ASC. 2) Draft the refund API (draft-spec), input: POST /refunds. The idempotency key is the payment id. Step 2 waits for step 1. 3) Check the payment capture dependency (check-deps), input: Refunds require a captured payment. Name the blocking issue in PAY. Step 3 starts with the run. Save the plan. Do not start it yet.
 ```
 
 **L2**, dispatch the saved plan:
@@ -138,7 +139,7 @@ Start the run.
 **L3**, one step that fails, saved and started. Type it in a new chat:
 
 ```text
-Plan a run for PAY-1 with 1 step. Goal: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line. Step: 1) Search refunds with a broken query (research), input exactly: project = PAY AND AND labels = refunds. Save the plan and start it.
+Plan a run for PAY-188 with 1 step. Goal: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line. Step: 1) Search refunds with a broken query (research), input exactly: project = PAY AND AND labels = refunds. Save the plan and start it.
 ```
 
 The input is a JQL syntax error on purpose. The earlier input `project = PAY AND demofield = 1` does not fail: Jira's `/rest/api/3/search/jql` answers HTTP 200 with no issues for an unknown field, an unknown status value, a bad date and an unknown project, and HTTP 400 only for a syntax error. Seen live on development 5.45.0, 2026-12-07: the `demofield` line finished as run `551b647a` ("No related issues found for "Search refunds with a broken query"."), and the line above failed as run `f0c1363b`.
@@ -146,7 +147,7 @@ The input is a JQL syntax error on purpose. The earlier input `project = PAY AND
 **L4**, the six seed steps, saved:
 
 ```text
-Plan a run for PAY-1 with 6 steps. Goal: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line. No step waits for another. Steps: 1) Find refund work already on this Epic (research), input: project = PAY AND labels = refunds ORDER BY created ASC. 2) Draft the refund API (draft-spec), input: POST /refunds. The idempotency key is the payment id. A partial refund cannot exceed the captured amount. 3) Check the payment capture dependency (check-deps), input: Refunds require a captured payment. Name the blocking issue in PAY. 4) Draft the ledger rule (draft-spec), input: One ledger line per successful refund. A duplicate request returns the original line. 5) Check the duplicate webhook bug (check-deps), input: refund.succeeded delivered twice must keep the original ledger line. 6) List decisions to remember (research), input: Idempotency on the payment id, partial refunds, webhook delivery, and the capture dependency. Save the plan. Do not start it yet.
+Plan a run for PAY-188 with 6 steps. Goal: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line. No step waits for another. Steps: 1) Find refund work already on this Epic (research), input: project = PAY AND labels = refunds ORDER BY created ASC. 2) Draft the refund API (draft-spec), input: POST /refunds. The idempotency key is the payment id. A partial refund cannot exceed the captured amount. 3) Check the payment capture dependency (check-deps), input: Refunds require a captured payment. Name the blocking issue in PAY. 4) Draft the ledger rule (draft-spec), input: One ledger line per successful refund. A duplicate request returns the original line. 5) Check the duplicate webhook bug (check-deps), input: refund.succeeded delivered twice must keep the original ledger line. 6) List decisions to remember (research), input: Idempotency on the payment id, partial refunds, webhook delivery, and the capture dependency. Save the plan. Do not start it yet.
 ```
 
 **L5**, status (the starter chip of the same name works too):
@@ -158,19 +159,19 @@ Show the status of this run
 **L6**, one research step for the chaos run, saved:
 
 ```text
-Plan a run for PAY-1 with 1 step. Goal: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line. Step: 1) Find refund work already on this Epic (research), input: project = PAY AND labels = refunds ORDER BY created ASC. Save the plan. Do not start it yet.
+Plan a run for PAY-188 with 1 step. Goal: Refunds are idempotent on the payment id, with one ledger line and a webhook that keeps the original line. Step: 1) Find refund work already on this Epic (research), input: project = PAY AND labels = refunds ORDER BY created ASC. Save the plan. Do not start it yet.
 ```
 
 **L7**, a named playbook run, saved and started:
 
 ```text
-Plan a run for PAY-1 with 2 steps and save it as a playbook named refund-checks. Goal: Check the refund API against the capture dependency. Steps: 1) Draft the refund API (draft-spec), input: POST /refunds. The idempotency key is the payment id. 2) Check the payment capture dependency (check-deps), input: Refunds require a captured payment. Name the blocking issue in PAY. Step 2 waits for step 1. Save the plan and start it.
+Plan a run for PAY-188 with 2 steps and save it as a playbook named refund-checks. Goal: Check the refund API against the capture dependency. Steps: 1) Draft the refund API (draft-spec), input: POST /refunds. The idempotency key is the payment id. 2) Check the payment capture dependency (check-deps), input: Refunds require a captured payment. Name the blocking issue in PAY. Step 2 waits for step 1. Save the plan and start it.
 ```
 
 **L8**, reuse the playbook, saved:
 
 ```text
-Plan a run for PAY-1 from the playbook refund-checks. Save the plan. Do not start it yet.
+Plan a run for PAY-188 from the playbook refund-checks. Save the plan. Do not start it yet.
 ```
 
 `refund-checks` is a new name. Playbooks saved on PAY before 12-06 (`refund-shipping` in the 12-05 to 12-10 entry) are not reused unless named.
@@ -258,6 +259,7 @@ Plan a run for PAY-1 from the playbook refund-checks. Save the plan. Do not star
 
 - **Off chat.** Procedure B on R1, dry run first, then the real call. Caption the shot "Development site only".
 - **Expect.** On the board: R1's children Done with the label `conductor-rolled-back` (`CLOSE_STATUS_NAME`, `ROLLBACK_LABEL`), their step comments gone. The Epic status is unchanged, because no step in R1 moved it. The issues stay. The fork's copied steps point at the same children, so they show as closed too.
+- **Seen live** on run `1145aa59` (TMG-1, development 5.67.0, 2026-12-09, procedure B): see the note there.
 
 ### 12. Accept the lesson (10 s)
 
@@ -377,6 +379,8 @@ Expect `"ok": true`, `"dryRun": true`, and a `compensations` list of closeIssue 
 ```
 
 Expect `"queued"` equal to the number of compensations. A second real call queues nothing new. Wait for the effect queue to apply them (refresh the board), then film.
+
+Seen live on 2026-12-09 (development 5.67.0, owner's go-ahead) on run `1145aa59`, TMG-1. The dry run listed three `recordRemovedComment` and one `closeIssue`, with `"cannotUndo": []` and `"irreversible": ["closed-child-remains", "kvs-memory-kept", "flight-recorder-append-only"]`. The real call answered `"queued": 4, "created": 4`. Read back through the Jira REST API afterwards: TMG-12 Done, resolution Done, label `conductor-rolled-back`, no comments; the run's two report comments on TMG-1 gone and the earlier runs' comments kept. A second real call was not tried live.
 
 ### C. Arm the chaos faults (shot 14)
 
