@@ -64,6 +64,23 @@ function stepDependsOn(step) {
  * @param {Record<string, any>} step
  * @returns {string}
  */
+/** Longest upstream result quoted in a brief. @constant {number} */
+const UPSTREAM_CHARS = 120;
+
+/**
+ * One upstream result on one line, at most UPSTREAM_CHARS characters. A
+ * cut result ends with "…", so it does not read as a whole sentence
+ * ("… PAY-5 Duplicate refund webhook." was the first words of a title).
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function clipUpstream(value) {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  if (text.length <= UPSTREAM_CHARS) return text;
+  return `${text.slice(0, UPSTREAM_CHARS - 1).trimEnd()}…`;
+}
+
 function upstreamLine(step) {
   const context = Array.isArray(step.dependencyContext) ? step.dependencyContext : [];
   if (context.length === 0) return '';
@@ -75,11 +92,7 @@ function upstreamLine(step) {
       : typeof record.result === 'string'
         ? record.result
         : '';
-    const text = String(summary || entry?.title || '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 120);
-    return `${entry?.idx ?? '?'}: ${text}`;
+    return `${entry?.idx ?? '?'}: ${clipUpstream(summary || entry?.title || '')}`;
   }).join('; ');
 }
 
@@ -88,6 +101,22 @@ function upstreamLine(step) {
  * @param {import('../store/types.js').Run|Record<string, any>|null|undefined} run
  * @returns {string}
  */
+/**
+ * End a piece of the objective with one full stop. Text that already ends
+ * with a full stop, question or exclamation mark (also before a closing
+ * quote) keeps its own. Before, an upstream result that ended with a full
+ * stop read `…"Research related issues"..`, and a goal with no full stop
+ * ran into the next sentence ("Goal: Export invoices Depends on steps 0.").
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function endSentence(text) {
+  const trimmed = String(text ?? '').trim();
+  if (!trimmed) return '';
+  return /[.?!…]["'”’)]*$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
 function defaultObjective(step, run) {
   // The playbook name line is a label for memory, not part of the goal.
   // The agent's own instruction ("Plan and run this Epic: …") is not part
@@ -103,9 +132,9 @@ function defaultObjective(step, run) {
   // exclamation mark stays; it only skips the joining full stop.
   if (title && goal) {
     const head = title.replace(/[\s.]+$/, '');
-    return /[?!]$/.test(head) ? `${head} Goal: ${goal}` : `${head}. Goal: ${goal}`;
+    return /[?!]$/.test(head) ? `${head} Goal: ${endSentence(goal)}` : `${head}. Goal: ${endSentence(goal)}`;
   }
-  return title || goal || 'Complete the step.';
+  return endSentence(title || goal) || 'Complete the step.';
 }
 
 /**
@@ -157,10 +186,10 @@ export function buildBrief({ skill, step, run }) {
   const dependsOn = stepDependsOn(step);
   const upstream = upstreamLine(step);
   if (dependsOn.length > 0) {
-    objective += ` Depends on steps ${dependsOn.join(', ')}.`;
+    objective = `${endSentence(objective)} Depends on steps ${dependsOn.join(', ')}.`;
   }
   if (upstream) {
-    objective += ` Upstream: ${upstream}.`;
+    objective = `${endSentence(objective)} Upstream: ${endSentence(upstream)}`;
   }
 
   const requested = asRecord(input.budget);

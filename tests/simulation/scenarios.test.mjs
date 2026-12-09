@@ -35,6 +35,7 @@ import { chaosSummary, effectMetricsSummary, hasChaosActivity, hasEffectMetrics,
 import { acceptLesson, addLesson, listLessons } from '../../src/memory/index.js';
 import { buildPlaybookText, parsePlaybook } from '../../src/memory/playbook.js';
 import { SkillContractError } from '../../src/skills/errors.js';
+import { clipUpstream } from '../../src/skills/brief.js';
 import { DIGEST_BYTE_BUDGET } from '../../src/run/digest.js';
 import {
   RUN_MAX_MODEL_CALLS,
@@ -122,8 +123,7 @@ function upstreamQuote(entry) {
   const output = entry?.output;
   const record = output !== null && typeof output === 'object' ? output : {};
   const summary = typeof record.summary === 'string' ? record.summary : '';
-  const text = summary.replace(/\s+/g, ' ').trim().slice(0, 120);
-  return `${entry?.idx ?? '?'}: ${text}`;
+  return `${entry?.idx ?? '?'}: ${clipUpstream(summary)}`;
 }
 
 /**
