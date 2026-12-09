@@ -20,12 +20,11 @@ Jira 即账本 · 确认后才创建 · Jira 副作用幂等 · Watchdog 自动�
 
 > [!NOTE]
 > **当前状态。** Codegeist 2026 参赛作品。两个 agent、七个 action、两个队列 consumer、Watchdog、
-> Flight Recorder 与模拟测试框架都在本仓库里。首批 live 端到端运行已于 2026-12-03 在一个 development
-> 站点上通过（见 [`docs/milestones.md`](docs/milestones.md)）。production 2.8.0（2026-12-06 部署）
-> 以 `CONDUCTOR_LLM=off` 运行，也就是评委安装的那个构建。目前还没有任何安装，安装链接分享出来后会放在
-> Devpost 页面上。#135 到 #182 的改动（面板计划行的提示、两条 Epic 评论的直白措辞、审批说明、Refresh
-> 跟随最新运行、记录的决策不再被挤出记忆窗口、面板运行后自动更新到总结完成、Memory 标签页按原文显示复用的决策、同样文字的决策只记一次、草稿不把召回的决策当验收标准、混沌演练的故障存到 run 上以便跨 Forge 函数生效并已在线上跑通 3/3 等）已在 `main` 上，最近一次
-> 于 2026-12-09 在 development 5.63.0 上 live 检查过（混沌演练，run `1145aa59`）；main 当前部署在 development 5.65.0；production 2.8.0 还没有这些改动。
+> Flight Recorder 与模拟测试框架都在本仓库里。2026-12-03 到 2026-12-09 期间各流程都在一个 development
+> 站点上 live 跑通过（见 [`docs/milestones.md`](docs/milestones.md)），最后一次是 2026-12-09 的混沌演练
+> （run `1145aa59`）和 undo。production 2.9.0（2026-12-09 从 main ce8e6ae 部署，与 development 5.67.0
+> 同一份代码）以 `CONDUCTOR_LLM=off` 运行，也就是评委安装的那个构建，#135 到 #182 的改动都已在里面。
+> production 目前还没有任何安装，安装链接分享出来后会放在 Devpost 页面上。
 
 ## ✨ 特性
 
@@ -189,7 +188,7 @@ forge tunnel                                                                    
 
 > [!WARNING]
 > **Production 归项目所有者。** 每次 production 部署都需要所有者同意；第一次是 2026-12-03，为了让评委
-> 能拿到安装链接，最近一次是 2026-12-06 的 2.8.0。production 以 `CONDUCTOR_LLM=off` 和
+> 能拿到安装链接，最近一次是 2026-12-09 的 2.9.0（main ce8e6ae）。production 以 `CONDUCTOR_LLM=off` 和
 > `CONDUCTOR_APP_ENV=production` 运行，没有设置
 > `DEV_WEBTRIGGER_SECRET`。agent 仍然只部署到 development，如
 > [`docs/AGENTS-PROTOCOL.md`](docs/AGENTS-PROTOCOL.md) 所述。
@@ -296,7 +295,7 @@ npm run lint                # forge lint；需要 FORGE_EMAIL 与 FORGE_API_TOKE
 | Agent | Forge 没有 agent-to-agent 调用，所以 worker 是队列 consumer，不会被包装成 agent |
 | `rovo:mcp` | Preview，每个 app 一个；外部客户端默认关闭，需站点管理员开启 |
 | 实测证据 | [`tests/scenarios/`](tests/scenarios) 里多个场景标注 "not yet run live"，仓库不会给出相反的说法 |
-| 分发 | production 于 2026-12-03 首次部署，现为 2.8.0（2026-12-06）；Jira 已开启向任何人分享（Sharing with anyone）。还没有站点安装，安装链接也还没分享，之后会填进 Devpost 表单。没有发布到 Marketplace |
+| 分发 | production 于 2026-12-03 首次部署，现为 2.9.0（2026-12-09）；Jira 已开启向任何人分享（Sharing with anyone）。production 还没有站点安装，安装链接也还没分享，之后会填进 Devpost 表单。没有发布到 Marketplace |
 
 路线图来自 [`docs/milestones.md`](docs/milestones.md) 与 [`docs/novelty.md`](docs/novelty.md)：
 

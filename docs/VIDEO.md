@@ -120,7 +120,7 @@ Send all six plan steps from the seed. Six children score 6, which meets `BLAST_
 
 ### Gate stays waiting
 
-`startRun` creates the gate's child with the same child-issue effect as any other step, stores the gate as waiting, and does not push `step-queue`. `isApprovalGate` is that check. A step whose dependsOn lists the gate stays waiting. The watchdog does not scan waiting rows. The step table shows the gate's child key and attempt 0. On the graph, `planRowAfter` gives the gate row "waits for a person to move PAY-84 to Done" with the gate's child key, and each step behind it "waits for step 6", the gate's index. Seen live on development on 2026-12-06 (runs `fb2d88d3` and `8fc9d5d6`); production 2.8.0 does not have these hints yet.
+`startRun` creates the gate's child with the same child-issue effect as any other step, stores the gate as waiting, and does not push `step-queue`. `isApprovalGate` is that check. A step whose dependsOn lists the gate stays waiting. The watchdog does not scan waiting rows. The step table shows the gate's child key and attempt 0. On the graph, `planRowAfter` gives the gate row "waits for a person to move PAY-84 to Done" with the gate's child key, and each step behind it "waits for step 6", the gate's index. Seen live on development on 2026-12-06 (runs `fb2d88d3` and `8fc9d5d6`).
 
 Hover the gate lozenge. Tooltip shows `stepWhy`, the same gate sentence as the banner, clipped to 180 characters. Row order is `layoutDependencyGraph`: depth, then `idx`. Wave, status, and the hover text are not sort keys, so the row stays put when the lozenge changes. While this run is `running`, `nextPollDelayMs` refreshes the panel. Do not hold for the 30 second cap. `planning` does not poll.
 

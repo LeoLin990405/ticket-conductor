@@ -475,9 +475,10 @@ test('devpost draft has the form sections and a blank install link', () => {
 
   assert.match(plain, /verified in the simulation harness/);
   // Honest live status: what ran live, and that the rest has not.
-  // Since 2026-12-09 the chaos proof has run live; undo is what is left.
+  // Since 2026-12-09 the chaos proof and undo have run live too, and the
+  // draft says so rather than claiming more than the development site.
   assert.match(plain, /ran live on a development site/);
-  assert.match(plain, /Undo has not run live yet/);
+  assert.match(plain, /chaos proof and undo ran live on development/);
   assert.match(plain, /CONDUCTOR_LLM/);
   assert.ok(plain.includes('`' + BUDGET_PATH + '`'), `draft dropped ${BUDGET_PATH}`);
   assert.match(plain, /KVS/);
