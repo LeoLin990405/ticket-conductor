@@ -33,7 +33,7 @@
 import { takePendingEffectDeduped, noteEffectDeduped } from '../effects/metrics.js';
 import { withLock } from '../run/locks.js';
 import { applyRunBudget, readStoredEffectDeduped } from '../run/budget.js';
-import { chaosValue, readChaosState } from './shape.js';
+import { chaosValue, nonEmpty, readChaosState } from './shape.js';
 
 export {
   MAX_ARMED_FAULTS,
@@ -46,15 +46,6 @@ export {
 
 /** Tries of one compare-and-swap write before giving up. @constant {number} */
 const WRITE_TRIES = 5;
-
-
-/**
- * @param {unknown} value
- * @returns {value is string}
- */
-function nonEmpty(value) {
-  return typeof value === 'string' && value.length > 0;
-}
 
 /**
  * True for an error the store throws when `expectedUpdatedAt` no longer

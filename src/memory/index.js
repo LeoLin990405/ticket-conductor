@@ -544,20 +544,10 @@ export function setMemoryEffects(effects) {
   return moduleEffects;
 }
 
-/**
- * Drop the module-level WP2 replacement so the lazy import is used again.
- * Mainly useful between tests.
- *
- * @returns {void}
- */
-export function resetMemoryEffects() {
-  moduleEffects = null;
-}
 
 /**
- * Load `src/effects/index.js` on first use. The module does not exist on the
- * WP6-only branch, so it is never imported at module load time and tests
- * always inject a stub.
+ * Load `src/effects/index.js` on first use, not at module load time, so a
+ * test that injects a stub with `setMemoryEffects` never loads it.
  *
  * @returns {Promise<{enqueueEffect: Function}>}
  */
