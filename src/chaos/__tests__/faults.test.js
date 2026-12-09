@@ -429,6 +429,61 @@ test('duplicate-effect delivers one request key twice and Jira writes once', asy
   }
 });
 
+test('a duplicate delivery that meets a row still applying is dropped and heals the fault', async () => {
+  // Live on development 5.62.0 (run 845cc376): the extra delivery arrived
+  // while the first was still calling Jira, so the row was `applying`. It
+  // was dropped without a Jira call, but `healed` did not move.
+  const store = createMemoryStore({ now: () => 1_700_000_000_000 });
+  const { run, step } = await seedStep(store, 'research');
+  const queue = createFakeQueue();
+  let calls = 0;
+  const requestJira = async () => {
+    calls += 1;
+    return jsonResponse({ key: 'PAY-9' });
+  };
+  try {
+    setStore(store);
+    assert.equal((await injectFault({ type: 'duplicate-effect', runId: run.runId }, SIMULATION, store)).armed, true);
+    const queued = await enqueueEffect({
+      runId: run.runId,
+      stepId: step.stepId,
+      kind: 'createIssue',
+      payload: { projectKey: 'PAY', parentKey: 'PAY-1', summary: 'Child', issueType: 'Story' },
+      discriminator: 'child-issue',
+    }, { store, queue, env: SIMULATION });
+    assert.equal(queue.events.length, 2);
+    // The first delivery has claimed the row and is still in Jira.
+    await store.updateEffect(queued.requestKey, { status: 'applying' });
+    const second = await effectApplierHandler(queue.events[1], {
+      store, queue, requestJira, env: SIMULATION, logger: null,
+    });
+    assert.equal(second.status, 'applying');
+    assert.equal(calls, 0);
+    assert.deepEqual(readChaosCounters((await store.getRun(run.runId)).budget), {
+      injected: 1,
+      healed: 1,
+      duplicateWrites: 0,
+    });
+
+    // A closed gate takes the same branch and writes nothing.
+    const plain = await seedStep(store, 'research');
+    const plainQueue = createFakeQueue();
+    const plainKey = await enqueueEffect({
+      runId: plain.run.runId,
+      stepId: plain.step.stepId,
+      kind: 'createIssue',
+      payload: { projectKey: 'PAY', parentKey: 'PAY-1', summary: 'Child', issueType: 'Story' },
+      discriminator: 'child-issue-plain',
+    }, { store, queue: plainQueue, env: {} });
+    await store.updateEffect(plainKey.requestKey, { status: 'applying' });
+    await effectApplierHandler(plainQueue.events[0], { store, queue: plainQueue, requestJira, env: {}, logger: null });
+    assert.equal(Object.hasOwn((await store.getRun(plain.run.runId)).budget, 'chaos'), false);
+  } finally {
+    resetEffectDependencies();
+    resetStore();
+  }
+});
+
 test('jira-429 is returned once and the retry then applies the effect', async () => {
   const store = createMemoryStore({ now: () => 1_700_000_000_000 });
   const { run, step } = await seedStep(store, 'research');
