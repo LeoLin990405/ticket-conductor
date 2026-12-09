@@ -122,6 +122,42 @@ test('draft-spec: a recalled decision is context in plain words, not a criterion
   assert.doesNotMatch(withMemory.output.description, /unknown dependency|linked bugs?\b|needs a decision/i);
 });
 
+test('draft-spec: a decision the agent copied into the input with a label is not a criterion', async () => {
+  // Live, development 5.58.0 (2026-12-09), run 88735d8c on TMG-1: the agent
+  // wrote the recalled decision into the step input itself, "Constraint:
+  // An invoice CSV export only lists …", and TMG-5's first criterion read
+  // "Constraint: An invoice CSV export only lists …", the same rule as the
+  // Context line above it. On PAY the agent wrote "Constraint: Applied
+  // decision — …" (run 1508d612).
+  const steps = await recalledPlan(createMemoryStore());
+  const row = steps.find((step) => step.workerType === 'draft-spec');
+  const typed = `POST /refunds. The idempotency key is the payment id. Constraint: Applied decision — ${DECISION}`;
+  const recallLine = row.input.split('\n').find((line) => line.startsWith('Memory '));
+  const ctx = {
+    run: { runId: 'r1', epicKey: 'PAY-1', projectKey: 'PAY', goal: GOAL },
+    llm: { disabled: true },
+    now: () => 1,
+    loadEpic: async () => ({ summary: PAY1.summary, description: PAY1.description }),
+  };
+  const step = { stepId: 's1', runId: 'r1', idx: 1, attempt: 0, status: 'running', ...row };
+  const plain = await draftSpecWorker(step, ctx);
+  const copied = await draftSpecWorker({ ...step, input: `${typed}\n${recallLine}` }, ctx);
+
+  // The copied words still rank the Epic's rules, so the order may move.
+  // What may not appear: the label, or the decision as a criterion.
+  assert.equal(copied.output.acceptanceCriteria.length, plain.output.acceptanceCriteria.length);
+  for (const line of copied.output.acceptanceCriteria) {
+    assert.doesNotMatch(line, /Constraint|Applied decision/);
+    assert.notEqual(line, DECISION);
+    assert.ok(plain.output.acceptanceCriteria.includes(line) || /^One ledger line|^The webhook|^A partial refund|^A refund is/.test(line), line);
+  }
+  assert.equal(copied.output.context, `Decision recorded for this project: ${DECISION}`);
+
+  // Without a recalled decision the label still goes, and the rule stays.
+  const unrecalled = await draftSpecWorker({ ...step, input: 'Export. Constraint: a partial refund cannot exceed the captured amount.' }, ctx);
+  assert.equal(unrecalled.output.acceptanceCriteria[0], 'A partial refund cannot exceed the captured amount.');
+});
+
 test('draft-spec: a lesson citation line on a text input is dropped from the spec', async () => {
   const lesson = 'Lesson 45848b91-5de7-4fb7-8c8e-77496c26c123 (confidence 0.80, scope project): last run failed on step "x", so moved the check-deps step to the front';
   const step = {
