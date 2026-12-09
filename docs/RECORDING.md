@@ -25,8 +25,8 @@ These block a shot or change it. They are the owner's call. Nothing on this page
    - (b) Film the empty panel on an Epic of a fresh site where the app was never run, and the rest on PAY-1. The cut then changes site once.
    - (c) Drop the empty-panel picture and open on the Rovo chat. That changes the shot list and the narration ("The Run panel is empty"), so VIDEO.md would need an edit and a new seconds total.
    Recommendation: (a). It is one issue, it is reversible, and every later shot starts from a clean "Runs on this Epic" list.
-2. **The chaos proof has never run live.** Until #179 (main 24c505c, development 5.60.0, 2026-12-09) the armed faults and their heal marks were process memory, and the webtrigger that arms a fault, the step worker, the effect applier and the watchdog are four Forge functions, so the drill could not work on the site (docs/chaos-proof.md). They are now stored on the run (`run.budget.chaos`, `src/chaos/state.js`), which every one of those functions reads; the owner waived the freeze rule against a new key inside an `any` value for this ("豁免并合并", 2026-12-09). The simulator and the unit tests pass with a fault armed in one module instance and fired and healed in others. **Not yet run live:** it needs the two variables of item 3 and the webtrigger secret, so procedure C is the owner's. If the counters stay at zero after the step has started, the fallback is still the stuck-step self-heal (procedure D), which changes the narration line about three injected faults: a VIDEO.md edit that needs the owner's word.
-3. **Undo and the chaos proof need two development variables that were not set on 2026-12-04.** The undo body refuses unless CONDUCTOR_APP_ENV is `development` (`devDispatchWebtrigger`). The fault gate needs CONDUCTOR_APP_ENV `development` and CONDUCTOR_FAULT_INJECTION `development` (`isFaultInjectionEnabled`). The status log entry "2026-12-05 to 2026-12-10 items, run 2026-12-04" in [docs/milestones.md](milestones.md) says `forge variables list` then showed only CONDUCTOR_LLM=off on development; nothing later says they were set. Variables apply only after a deploy, so procedure A ends with a development deploy by the owner.
+2. **The chaos proof ran live on 2026-12-09; the recording run still needs procedure C.** Until #179 (main 24c505c, development 5.60.0, 2026-12-09) the armed faults and their heal marks were process memory, and the webtrigger that arms a fault, the step worker, the effect applier and the watchdog are four Forge functions, so the drill could not work on the site (docs/chaos-proof.md). They are now stored on the run (`run.budget.chaos`, `src/chaos/state.js`), which every one of those functions reads; the owner waived the freeze rule against a new key inside an `any` value for this ("豁免并合并", 2026-12-09). The simulator and the unit tests pass with a fault armed in one module instance and fired and healed in others. **Live drills on TMG-1, 2026-12-09:** run `7b4e2b24` armed nothing (the calling terminal had no secret or URL set). Run `845cc376` (5.62.0, child TMG-11) read "3 faults injected, 2 recovered automatically, 0 duplicate Jira writes": the watchdog retried the killed step and the 429 healed, but the duplicate's second delivery arrived while the first was still `applying`, was dropped without a Jira call, and was not counted (fixed in #181). Run `1145aa59` (5.63.0, child TMG-12) read "Fault drill: 3 faults injected, 3 recovered automatically, 0 duplicate Jira writes." and Done; the duplicate and the 429 healed within a minute of dispatch and the watchdog retried the killed step at 09:45 UTC, about 17 minutes after it started. Procedure C is still the owner's, because only the owner's terminal has the webtrigger secret. If the counters stay at zero after the step has started, the fallback is still the stuck-step self-heal (procedure D), which changes the narration line about three injected faults: a VIDEO.md edit that needs the owner's word.
+3. **Undo and the chaos proof need two development variables, which are not set now.** The undo body refuses unless CONDUCTOR_APP_ENV is `development` (`devDispatchWebtrigger`). The fault gate needs CONDUCTOR_APP_ENV `development` and CONDUCTOR_FAULT_INJECTION `development` (`isFaultInjectionEnabled`). The status log entry "2026-12-05 to 2026-12-10 items, run 2026-12-04" in [docs/milestones.md](milestones.md) says `forge variables list` then showed only CONDUCTOR_LLM=off on development. Both were set on 2026-12-09 for the live drill in item 2 and unset again the same day (development 5.64.0), so the gate is closed and the undo body refuses until procedure A sets them again. Variables apply only after a deploy, so procedure A ends with a development deploy by the owner.
 4. **The narration says "use the starter Plan and run this Epic".** A bare starter lets the agent pick the goal and the steps, and it asks for Dispatch right away (see Chat rules). The lines below name the steps instead. A click on the chip sends "Plan and run this Epic" at once, with nothing typed after it (seen live on development 5.45.0, 2026-12-07, run `20ac6882`). In that try the agent did not use the Epic's summary line: the Plan split card read the goal "Implement idempotent refunds in the payment service" and five steps it made up, chained so that each waits for the one before, plus an approval gate. Neither the card, the panel heading nor the Rovo reply carried a "Plan and run this Epic:" prefix. So either type the starter text yourself and keep typing the rest of the line into the same box, or change that narration sentence later.
 5. **The live-test issues PAY-21 and PAY-46 change the runs.** PAY-21 ("unknown dependency", under PAY-1) makes the lead spawn a wave-2 step. PAY-46 ("needs a decision", under PAY-2) can make the lead pause for review if research lists it. No shot in VIDEO.md needs either, so the cleanup list marks both for removal. If they stay, expect an extra step or a pause (see the gate shots).
 6. **The assignee hint may name you.** The seed issues have no assignee, so `routingHintSentence` falls back to the reporter, usually the person who created the issues. Decide before 12-14 whether your display name may be on camera.
@@ -279,7 +279,7 @@ Plan a run for PAY-1 from the playbook refund-checks. Save the plan. Do not star
 - **Chat.** L6 (confirm Plan split only), then procedure C off camera, then L2. This is R3. Caption "Development site only".
 - **Expect, card before dispatch.** "This run will make 1 new child issue, 2 comments (1 only if the run finishes), no status changes, and no field edits. The lead also posts one progress comment on the Epic for each wave."
 - **Expect, header line.** `chaosSummary`: "Fault drill: 3 faults injected, 3 recovered automatically, 0 duplicate Jira writes." It appears only once a counter has moved. The kill heals when the watchdog retries the step, 12 to about 27 minutes after it started. Cut across that wait.
-- **Unverified live.** See decision 2: since #179 the faults are stored on R3, and the simulator shows this exact line (scenario `chaos-proof`), but no live drill has run. Check the counters off camera with the status body in procedure C before you wait.
+- **Seen live.** The header line above, word for word, on run `1145aa59` (development 5.63.0, 2026-12-09, decision 2), with the run Done and one child issue. On that run the line above it read "Jira changes: 4 written, 0 duplicates skipped, 1 retried.": the dropped duplicate was not counted as skipped. Since #182 it is, so expect "1 duplicate skipped" (not seen live). Check the counters off camera with the status body in procedure C before you wait.
 
 ### 15. Named playbook (12 s)
 
@@ -310,7 +310,17 @@ forge variables set -e development CONDUCTOR_APP_ENV development
 forge variables set -e development CONDUCTOR_FAULT_INJECTION development
 ```
 
-If DEV_WEBTRIGGER_SECRET is missing, set it again with the documented form in [docs/reference.md](reference.md) (`forge variables set -e development --encrypt …`). Never set any of these three outside development.
+DEV_WEBTRIGGER_SECRET was set again on 2026-12-09, because nobody had kept the earlier value and an encrypted variable cannot be read back (neither `forge variables list` nor the developer console shows it). If you no longer have that value either, make a new one in the terminal you will call from; it never leaves that terminal and Forge:
+
+```bash
+export DEV_WEBTRIGGER_SECRET=$(openssl rand -hex 24)
+```
+
+```bash
+printf %s "$DEV_WEBTRIGGER_SECRET" | forge variables set -e development --encrypt --read-secret-value DEV_WEBTRIGGER_SECRET
+```
+
+Keep a copy in a password manager (`printf %s "$DEV_WEBTRIGGER_SECRET" | pbcopy`). Never set any of these three outside development.
 
 Variables apply only after a deploy:
 
@@ -320,13 +330,19 @@ forge deploy -e development
 
 Then run the pre-flight again. CONDUCTOR_LLM must still read `off`.
 
-The webtrigger URL. `forge webtrigger list -e development` shows an existing one; otherwise:
+The webtrigger URL belongs to one installation: each site's install has its own URL and its own storage, so a URL from another site arms nothing on PAY. Put the demo site's URL straight into the terminal without printing it:
+
+```bash
+export WEBTRIGGER_URL=$(forge webtrigger list -e development -s one-atlas-wbha.atlassian.net -p Jira -f dev-dispatch --json --non-interactive 2>/dev/null | grep -o 'https://[^"]*' | head -1)
+```
+
+Check that both are set (lengths only; the secret made above is 48 characters): `echo ${#WEBTRIGGER_URL} ${#DEV_WEBTRIGGER_SECRET}`. If the list is empty, create one:
 
 ```bash
 forge webtrigger create -e development -s one-atlas-wbha.atlassian.net -p jira -f dev-dispatch
 ```
 
-In the terminal you call from, read both values without echoing them:
+If you kept the secret and the URL somewhere instead, read both into the terminal you call from without echoing them (paste the value on the empty line after each command, then press Return):
 
 ```bash
 read -rs DEV_WEBTRIGGER_SECRET && export DEV_WEBTRIGGER_SECRET
@@ -385,6 +401,8 @@ Each should answer `{"armed": true, "id": "fault-1", "type": "…", "runId": "R3
 ```
 
 `run.budget.chaos` should list the three faults under `armed` before L2, and after the step has started `injected` should move and the faults move to `fired`. If `armed` is still full after the step has started, the fault did not reach the worker: decision 2's fallback.
+
+On run `1145aa59` the duplicate and the 429 both fired on the run's first Jira write, the child issue, and were `healed` with `writes: 1` within a minute; the kill stayed unhealed until the watchdog's next full scan (:00, :15, :30, :45), so for most of the wait the panel reads "3 faults injected, 2 recovered automatically". That is expected, not the fallback.
 
 ### D. Stuck step (optional; fallback for decision 2)
 

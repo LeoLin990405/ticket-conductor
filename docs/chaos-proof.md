@@ -12,7 +12,7 @@ The owner chose option 6 below and waived the freeze rule against a new key insi
 - A closed gate reads and writes nothing more. Every simulation scenario without the gate has the same KVS totals as before; the three drill scenarios read more and their caps moved.
 - `faultBoundary.test.js` now shows a fault armed in one module instance fired once in another and healed in a third.
 
-**Not verified live.** The drill needs `CONDUCTOR_FAULT_INJECTION=development`, `CONDUCTOR_APP_ENV=development` and the webtrigger secret (RECORDING.md procedure C, the owner's). The rest of this page is the analysis of the old code at `bb80c2c`.
+**Verified live on 2026-12-09.** With `CONDUCTOR_FAULT_INJECTION=development` and `CONDUCTOR_APP_ENV=development` set on development and the faults armed through the webtrigger (RECORDING.md procedure C), run `845cc376` on TMG-1 (5.62.0) fired all three faults across functions: the watchdog healed the kill and the 429 healed, but the duplicate's second delivery met the row while it was still `applying` and was not counted as healed (#181 fixed that). Run `1145aa59` (5.63.0) then read "Fault drill: 3 faults injected, 3 recovered automatically, 0 duplicate Jira writes." with one child issue (TMG-12) and the run Done. On that run the same drop was missing from "duplicates skipped" (#182 fixed that; not seen live). Both variables were unset again the same day (5.64.0). The rest of this page is the analysis of the old code at `bb80c2c`.
 
 ## Short answer
 
