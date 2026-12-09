@@ -25,7 +25,7 @@ These block a shot or change it. They are the owner's call. Nothing on this page
    - (b) Film the empty panel on an Epic of a fresh site where the app was never run, and the rest on PAY-1. The cut then changes site once.
    - (c) Drop the empty-panel picture and open on the Rovo chat. That changes the shot list and the narration ("The Run panel is empty"), so VIDEO.md would need an edit and a new seconds total.
    Recommendation: (a). It is one issue, it is reversible, and every later shot starts from a clean "Runs on this Epic" list.
-2. **The chaos proof has never run live.** `injectFault` keeps the armed faults in process memory (`src/chaos/faults.js`: "A cold start forgets it"). The fault is armed by the `dev-dispatch` webtrigger, and it fires inside the step worker and the effect applier, which are different Forge functions. Whether the worker ever sees a fault armed by the webtrigger is **unknown**. The heal side has the same gap: a kill is remembered in the step worker and claimed by the watchdog, and a duplicate is remembered where the effect is queued and claimed in the effect applier, each a different Forge function (`src/chaos/faults.js`, `src/chaos/counters.js`; code reading of 2026-12-09, not run live). So even a fault that fires may never count as healed. If the counters stay at zero, the shot cannot be filmed as written. Fallback: film the stuck-step self-heal instead (procedure D) and change the narration line about three injected faults. That is a VIDEO.md edit and needs the owner's word.
+2. **The chaos proof has never run live.** Until #179 (main 24c505c, development 5.60.0, 2026-12-09) the armed faults and their heal marks were process memory, and the webtrigger that arms a fault, the step worker, the effect applier and the watchdog are four Forge functions, so the drill could not work on the site (docs/chaos-proof.md). They are now stored on the run (`run.budget.chaos`, `src/chaos/state.js`), which every one of those functions reads; the owner waived the freeze rule against a new key inside an `any` value for this ("豁免并合并", 2026-12-09). The simulator and the unit tests pass with a fault armed in one module instance and fired and healed in others. **Not yet run live:** it needs the two variables of item 3 and the webtrigger secret, so procedure C is the owner's. If the counters stay at zero after the step has started, the fallback is still the stuck-step self-heal (procedure D), which changes the narration line about three injected faults: a VIDEO.md edit that needs the owner's word.
 3. **Undo and the chaos proof need two development variables that were not set on 2026-12-04.** The undo body refuses unless CONDUCTOR_APP_ENV is `development` (`devDispatchWebtrigger`). The fault gate needs CONDUCTOR_APP_ENV `development` and CONDUCTOR_FAULT_INJECTION `development` (`isFaultInjectionEnabled`). The status log entry "2026-12-05 to 2026-12-10 items, run 2026-12-04" in [docs/milestones.md](milestones.md) says `forge variables list` then showed only CONDUCTOR_LLM=off on development; nothing later says they were set. Variables apply only after a deploy, so procedure A ends with a development deploy by the owner.
 4. **The narration says "use the starter Plan and run this Epic".** A bare starter lets the agent pick the goal and the steps, and it asks for Dispatch right away (see Chat rules). The lines below name the steps instead. A click on the chip sends "Plan and run this Epic" at once, with nothing typed after it (seen live on development 5.45.0, 2026-12-07, run `20ac6882`). In that try the agent did not use the Epic's summary line: the Plan split card read the goal "Implement idempotent refunds in the payment service" and five steps it made up, chained so that each waits for the one before, plus an approval gate. Neither the card, the panel heading nor the Rovo reply carried a "Plan and run this Epic:" prefix. So either type the starter text yourself and keep typing the rest of the line into the same box, or change that narration sentence later.
 5. **The live-test issues PAY-21 and PAY-46 change the runs.** PAY-21 ("unknown dependency", under PAY-1) makes the lead spawn a wave-2 step. PAY-46 ("needs a decision", under PAY-2) can make the lead pause for review if research lists it. No shot in VIDEO.md needs either, so the cleanup list marks both for removal. If they stay, expect an extra step or a pause (see the gate shots).
@@ -279,7 +279,7 @@ Plan a run for PAY-1 from the playbook refund-checks. Save the plan. Do not star
 - **Chat.** L6 (confirm Plan split only), then procedure C off camera, then L2. This is R3. Caption "Development site only".
 - **Expect, card before dispatch.** "This run will make 1 new child issue, 2 comments (1 only if the run finishes), no status changes, and no field edits. The lead also posts one progress comment on the Epic for each wave."
 - **Expect, header line.** `chaosSummary`: "Fault drill: 3 faults injected, 3 recovered automatically, 0 duplicate Jira writes." It appears only once a counter has moved. The kill heals when the watchdog retries the step, 12 to about 27 minutes after it started. Cut across that wait.
-- **Unverified.** See decision 2. Check the counters off camera with the status body in procedure C before you wait.
+- **Unverified live.** See decision 2: since #179 the faults are stored on R3, and the simulator shows this exact line (scenario `chaos-proof`), but no live drill has run. Check the counters off camera with the status body in procedure C before you wait.
 
 ### 15. Named playbook (12 s)
 
@@ -364,27 +364,27 @@ Expect `"queued"` equal to the number of compensations. A second real call queue
 
 ### C. Arm the chaos faults (shot 14)
 
-After L6 is saved and before L2. Three calls, one body each:
+After L6 is saved and before L2. The Rovo reply to L6 gives the run id: that is R3. Since #179 every body names R3, because the fault is stored on that run. Three calls, one body each:
 
 ```json
-{"injectFault": {"type": "kill-worker"}}
+{"injectFault": {"type": "kill-worker", "runId": "R3-RUN-ID"}}
 ```
 
 ```json
-{"injectFault": {"type": "duplicate-effect"}}
+{"injectFault": {"type": "duplicate-effect", "runId": "R3-RUN-ID"}}
 ```
 
 ```json
-{"injectFault": {"type": "jira-429"}}
+{"injectFault": {"type": "jira-429", "runId": "R3-RUN-ID"}}
 ```
 
-Each should answer `{"armed": true, "id": "fault-…", "type": "…"}`. With no stepId or requestKey field in the body, each fault fires on the first matching step or write, so start R3 straight away and start nothing else meanwhile. Check the counters without filming:
+Each should answer `{"armed": true, "id": "fault-1", "type": "…", "runId": "R3-RUN-ID"}` (ids fault-1 to fault-3). `{"armed": false, "reason": "run-required"}` means the body has no runId, `"run-not-found"` a wrong one, `"disabled"` a closed gate. With no stepId or requestKey field, each fault fires on the first matching step or write of R3 only, so other runs are not touched. Then send L2. Check the counters without filming:
 
 ```json
 {"runId": "R3-RUN-ID", "statusOnly": true}
 ```
 
-`run.budget.chaos` should move above zero within a few minutes. If it stays at zero after the step has started, the fault did not reach the worker: decision 2's fallback.
+`run.budget.chaos` should list the three faults under `armed` before L2, and after the step has started `injected` should move and the faults move to `fired`. If `armed` is still full after the step has started, the fault did not reach the worker: decision 2's fallback.
 
 ### D. Stuck step (optional; fallback for decision 2)
 

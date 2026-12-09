@@ -2,6 +2,18 @@
 
 Answers [RECORDING.md](RECORDING.md) "Open decisions" item 2. Read from `main` at `bb80c2c`. The pinning test is [`src/chaos/__tests__/faultBoundary.test.js`](../src/chaos/__tests__/faultBoundary.test.js).
 
+## Resolved by #179 (2026-12-09)
+
+The owner chose option 6 below and waived the freeze rule against a new key inside an `any` value ("豁免并合并"). On `main` 24c505c, development 5.60.0:
+
+- `injectFault` needs a `runId` and stores the fault on that run, `run.budget.chaos.armed` (`src/chaos/state.js`).
+- `takeKillWorker`, `takeDuplicateEffect` and `takeJira429` read the run they work on, move the fault to `run.budget.chaos.fired` and count `injected` in one write with `expectedUpdatedAt`, retried on a conflict. Two functions that try at once cannot both fire it. Forge KVS has no transaction here, so the compare is a read then a conditional write; a race inside that gap is still possible, and the in-process `chaos:<runId>` lock covers only one container.
+- `recordKillHealed` (watchdog), `recordDuplicateHealed` and `recordJiraWrite` (applier) heal from `fired`, so they no longer need the memory of the function where the fault fired. `duplicateWrites` watches only the request keys a fault fired on.
+- A closed gate reads and writes nothing more. Every simulation scenario without the gate has the same KVS totals as before; the three drill scenarios read more and their caps moved.
+- `faultBoundary.test.js` now shows a fault armed in one module instance fired once in another and healed in a third.
+
+**Not verified live.** The drill needs `CONDUCTOR_FAULT_INJECTION=development`, `CONDUCTOR_APP_ENV=development` and the webtrigger secret (RECORDING.md procedure C, the owner's). The rest of this page is the analysis of the old code at `bb80c2c`.
+
 ## Short answer
 
 - **In the same invocation: never.** The `injectFault` body returns before `dev-dispatch` can plan or dispatch anything. The code and a test both show this.
