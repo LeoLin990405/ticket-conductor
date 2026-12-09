@@ -13,6 +13,7 @@ import { panelModel, planCardFromSteps, previewBlastRadius } from '../blast/prev
 import { combineEffectMetrics } from '../effects/metrics.js';
 import { readChaosCounters, readRunBudget } from '../run/budget.js';
 import { budgetAsOf, resolveScheduleNow, scheduleFor } from '../run/criticalPath.js';
+import { deadlineFor } from '../run/stateMachine.js';
 
 const { getRun, listRunsByEpic, listSteps } = store;
 
@@ -235,4 +236,48 @@ export function panelErrorMessage(error) {
   if (/stepIdx \S+ is not a step on run/.test(message)) return PANEL_ERRORS.notAStep;
   if (/runId is required/.test(message)) return PANEL_ERRORS.noRun;
   return message;
+}
+
+/**
+ * The panel's Retry step: put a failed or blocked step back on the queue
+ * and reopen its run.
+ *
+ * `blocked` is terminal for the state machine, so a late report cannot
+ * reopen a finished run (`recomputeRunStatusUnlocked`). Before, Retry step
+ * re-queued the step and left the run `blocked`: live on development 5.69.0
+ * (run a991ae7d, TMG-1, 2026-12-09) the retried research step finished,
+ * but the run stayed Blocked with "The run stopped before a step reported
+ * why", no summary step and no report. A person pressing Retry is the
+ * decision to go on, so the run goes back to `running`, only if it is still
+ * `blocked` (a compare on the status, like the lead's resume). If another
+ * step is still failed, the next step report blocks the run again.
+ *
+ * @param {unknown} stepId
+ * @param {{pushStep: (body: {runId: string, stepId: string, attempt: number}) => Promise<void>, now?: number}} deps
+ * @returns {Promise<{ok: true, step: any, reopened: boolean}|{ok: false, error: string}>}
+ */
+export async function retryStoppedStep(stepId, deps) {
+  if (typeof stepId !== 'string' || stepId.length === 0) {
+    return { ok: false, error: PANEL_ERRORS.noStep };
+  }
+  const step = await store.getStep(stepId);
+  if (!step) {
+    return { ok: false, error: PANEL_ERRORS.stepGone };
+  }
+  if (step.status !== 'failed' && step.status !== 'blocked') {
+    return { ok: false, error: PANEL_ERRORS.notStopped };
+  }
+  const attempt = step.attempt + 1;
+  const updated = await store.updateStep(stepId, {
+    status: 'queued',
+    attempt,
+    deadlineAt: deadlineFor(deps.now ?? Date.now()),
+    error: undefined,
+  });
+  // Before the push, so the worker's report finds a running run. If the
+  // push then fails, the step is queued under a running run, and the
+  // watchdog re-queues a step that sat queued past its deadline.
+  const reopened = await store.updateRun(step.runId, { status: 'running' }, { expectedStatus: 'blocked' });
+  await deps.pushStep({ runId: step.runId, stepId: step.stepId, attempt });
+  return { ok: true, step: updated, reopened: Boolean(reopened) };
 }
