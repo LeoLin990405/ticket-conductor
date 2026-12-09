@@ -45,6 +45,7 @@ import {
 } from './comment.js';
 import { scoreMemory } from './scoring.js';
 import {
+  findSameDecision,
   listProjectWithDecisions,
   moveRecordedDecisions,
   storageKeyFor,
@@ -161,7 +162,10 @@ const DEFAULT_RECALL_K = 5;
 
 /**
  * @typedef {object} RecordResult
- * @property {string} memId New memory ID.
+ * @property {string} memId New memory ID, or the existing decision's ID
+ *   when `alreadyRecorded` is true.
+ * @property {boolean} [alreadyRecorded] True when the project already had
+ *   a live decision with the same text, so nothing was written.
  */
 
 /**
@@ -952,6 +956,14 @@ export function createMemoryService(options = {}) {
     if (storageKey === projectKey) {
       const rows = await store.listMemoriesByProject(projectKey, { fresh: true });
       await moveRecordedDecisions(store, projectKey, rows);
+    } else {
+      // The same decision recorded again (a repeated Rovo call, or the
+      // user confirming the card twice) would be a second row that recall
+      // quotes next to the first. Return the live one instead.
+      const same = await findSameDecision(store, projectKey, { text, scope, now: now() });
+      if (same) {
+        return { memId: same.memId, alreadyRecorded: true };
+      }
     }
     const memory = await store.addMemory({
       projectKey: storageKey,

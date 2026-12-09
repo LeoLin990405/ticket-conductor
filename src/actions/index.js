@@ -705,12 +705,20 @@ export async function recordDecision(payload) {
     throw new StoreValidationError(`type is required. ${REQUIRED_HINTS.type}`);
   }
   const projectKey = projectKeyFrom({ ...source, epicKey });
-  const { memId } = await record({
+  const { memId, alreadyRecorded } = await record({
     projectKey,
     epicKey,
     text,
     type,
   });
+  if (alreadyRecorded) {
+    return {
+      ok: true,
+      memId,
+      alreadyRecorded: true,
+      message: `${projectKey} already has this decision with the same text, so nothing new was saved. Plans keep using the one already recorded.`,
+    };
+  }
   return { ok: true, memId };
 }
 

@@ -114,6 +114,50 @@ export async function listProjectWithDecisions(store, projectKey, options) {
 }
 
 /**
+ * Text compared for a repeated decision: case, runs of spaces, and the
+ * closing punctuation do not count. Different words are a different
+ * decision, even when they mean the same.
+ *
+ * @param {unknown} text
+ * @returns {string}
+ */
+export function decisionTextKey(text) {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[\s.!?;:,]+$/, '')
+    .trim();
+}
+
+/**
+ * A live recorded decision of this project with the same text and scope,
+ * or null. Reads the decisions partition and the project partition, where
+ * a decision from before the decisions partition may still be (two fresh
+ * queries). A superseded or expired decision does not count, so the same
+ * text can be recorded again after it lapsed.
+ *
+ * @param {import('../store/types.js').Store} store
+ * @param {string} projectKey
+ * @param {{text: string, scope?: string, now: number}} wanted
+ * @returns {Promise<object|null>}
+ */
+export async function findSameDecision(store, projectKey, wanted) {
+  const key = decisionTextKey(wanted.text);
+  if (!key) {
+    return null;
+  }
+  const scope = wanted.scope ?? 'project';
+  const rows = await listProjectWithDecisions(store, projectKey, { fresh: true });
+  return rows.find((memory) => (
+    isRecordedDecision(memory)
+    && !memory.supersededBy
+    && (memory.scope ?? 'project') === scope
+    && !(typeof memory.validUntil === 'number' && memory.validUntil !== 0 && memory.validUntil <= wanted.now)
+    && decisionTextKey(memory.text) === key
+  )) ?? null;
+}
+
+/**
  * Move recorded decisions that are still in the project partition to the
  * decisions partition. Call it with the fresh rows a write path has just
  * read, before it adds its own row. Returns how many rows moved. With
