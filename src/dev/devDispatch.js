@@ -7,8 +7,8 @@
  * Body: {"runId": "..."} → startRun, then returns the run and its steps.
  * Body: {"plan": {epicKey, goal, stepsJson}} → planSplit first, then dispatch.
  * Add "statusOnly": true to only read the run.
- * Body: {"injectFault": {"type": "kill-worker"|"duplicate-effect"|"jira-429"}}
- * arms one chaos fault and returns. It does not plan or dispatch. The secret
+ * Body: {"injectFault": {"type": "kill-worker"|"duplicate-effect"|"jira-429", "runId": "..."}}
+ * arms one chaos fault on that run and returns. It does not plan or dispatch. The secret
  * is not enough: the simulation or development fault flag must also be set,
  * and production or staging (`CONDUCTOR_APP_ENV`) is refused.
  * Body: {"undoRun": {"runId": "...", "dryRun": false}} plans the compensating
@@ -43,8 +43,12 @@ export async function devDispatchWebtrigger(request) {
     // a production or staging install that somehow has the secret cannot
     // arm a kill, a duplicate, or a 429. The reply is the gate result.
     // This branch does not plan or dispatch.
+    // The fault is stored on the run named by `injectFault.runId` (a saved
+    // plan, before dispatch), so the step worker, the effect applier and
+    // the watchdog, which are other Forge functions, see it.
     if (body.injectFault && typeof body.injectFault === 'object' && !Array.isArray(body.injectFault)) {
-      return reply(200, injectFault(body.injectFault, process.env));
+      const { getStore } = await import('../store/index.js');
+      return reply(200, await injectFault(body.injectFault, process.env, getStore()));
     }
     if (body.inspectEffects === true) {
       const { getStore } = await import('../store/index.js');

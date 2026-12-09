@@ -17,6 +17,8 @@ import {
   resetEffectDependencies,
 } from '../../effects/index.js';
 import { loadRun } from '../../resolvers/panelData.js';
+import { readChaosCounters } from '../../run/budget.js';
+import { readChaosState } from '../state.js';
 import { createMemoryStore, resetStore, setStore } from '../../store/index.js';
 import { createWatchdog } from '../../watchdog/index.js';
 import {
@@ -30,7 +32,6 @@ import {
   FAULT_INJECTION_ENV,
   injectFault,
   isFaultInjectionEnabled,
-  resetFaultInjection,
   SIMULATION_ENV,
   takeJira429,
   takeKillWorker,
@@ -175,22 +176,24 @@ test('fault injection is inert when the simulation or development flag is absent
   const store = createMemoryStore({ now: () => 1_700_000_000_000 });
   const { run, step } = await seedStep(store, 'research');
   // Ask for every fault. The closed gate must not store them.
-  assert.deepEqual(injectFault({ type: 'kill-worker', stepId: step.stepId }, {}), {
+  assert.deepEqual(await injectFault({ type: 'kill-worker', runId: run.runId, stepId: step.stepId }, {}, store), {
     armed: false,
     reason: 'disabled',
   });
-  assert.deepEqual(injectFault({ type: 'duplicate-effect' }, {}), {
+  assert.deepEqual(await injectFault({ type: 'duplicate-effect', runId: run.runId }, {}, store), {
     armed: false,
     reason: 'disabled',
   });
-  assert.deepEqual(injectFault({ type: 'jira-429' }, {}), {
+  assert.deepEqual(await injectFault({ type: 'jira-429', runId: run.runId }, {}, store), {
     armed: false,
     reason: 'disabled',
   });
-  // A fault armed for the simulator must not be consumed by a production env.
-  assert.equal(injectFault({ type: 'kill-worker', stepId: step.stepId }, SIMULATION).armed, true);
-  assert.equal(takeKillWorker(step, { [APP_ENV]: 'production' }), null);
-  assert.ok(takeKillWorker(step, SIMULATION));
+  // A fault armed for the simulator must not be consumed by a production
+  // env. Another run, so this one stays without a chaos object.
+  const armedRun = await seedStep(store, 'research');
+  assert.equal((await injectFault({ type: 'kill-worker', runId: armedRun.run.runId, stepId: armedRun.step.stepId }, SIMULATION, store)).armed, true);
+  assert.equal(await takeKillWorker(store, armedRun.step, { [APP_ENV]: 'production' }), null);
+  assert.ok(await takeKillWorker(store, armedRun.step, SIMULATION));
 
   const harness = workerDeps(store, {});
   const finished = await stepWorkerHandler(
@@ -233,12 +236,11 @@ test('fault injection is inert when the simulation or development flag is absent
     assert.equal(queued.created, true);
     // The disabled duplicate request did not add a second message.
     assert.equal(queue.events.length, 1);
-    assert.equal(takeJira429(queued.requestKey, {}), null);
+    assert.equal(await takeJira429(store, run.runId, queued.requestKey, {}), null);
     assert.equal(Object.hasOwn((await store.getRun(run.runId)).budget, 'chaos'), false);
   } finally {
     resetEffectDependencies();
     resetStore();
-    resetFaultInjection();
   }
 
   const restore = withProcessEnv({ DEV_WEBTRIGGER_SECRET: 'test-secret' });
@@ -276,11 +278,14 @@ test('fault injection is inert when the simulation or development flag is absent
       [FAULT_INJECTION_ENV]: 'development',
       [APP_ENV]: 'development',
     });
+    const devStore = createMemoryStore({ now: () => 1_700_000_000_000 });
+    setStore(devStore);
     try {
+      const target = await seedStep(devStore, 'research');
       const armed = await devDispatchWebtrigger({
         headers: { 'x-dev-secret': 'test-secret' },
         body: JSON.stringify({
-          injectFault: { type: 'duplicate-effect' },
+          injectFault: { type: 'duplicate-effect', runId: target.run.runId },
           runId: 'does-not-exist',
         }),
       });
@@ -288,13 +293,23 @@ test('fault injection is inert when the simulation or development flag is absent
       const parsed = JSON.parse(armed.body);
       assert.equal(parsed.armed, true);
       assert.equal(parsed.type, 'duplicate-effect');
+      assert.equal(parsed.runId, target.run.runId);
+      // Stored on the run, where another Forge function can read it.
+      assert.deepEqual(readChaosState((await devStore.getRun(target.run.runId)).budget).armed, [
+        { id: 'fault-1', type: 'duplicate-effect' },
+      ]);
+      // Without a runId nothing is armed.
+      const missing = await devDispatchWebtrigger({
+        headers: { 'x-dev-secret': 'test-secret' },
+        body: JSON.stringify({ injectFault: { type: 'kill-worker' } }),
+      });
+      assert.deepEqual(JSON.parse(missing.body), { armed: false, reason: 'run-required' });
     } finally {
       restoreDev();
-      resetFaultInjection();
+      resetStore();
     }
   } finally {
     restore();
-    resetFaultInjection();
   }
 });
 
@@ -304,7 +319,7 @@ test('kill-worker stops the step after evidence is read and before effects are q
   const harness = workerDeps(store, SIMULATION);
   try {
     assert.equal(
-      injectFault({ type: 'kill-worker', stepId: step.stepId }, SIMULATION).armed,
+      (await injectFault({ type: 'kill-worker', runId: run.runId, stepId: step.stepId }, SIMULATION, store)).armed,
       true,
     );
     const killed = await stepWorkerHandler(
@@ -320,7 +335,7 @@ test('kill-worker stops the step after evidence is read and before effects are q
     assert.equal(stored.status, 'running');
     assert.equal(stored.attempt, 0);
     assert.equal(stored.output, undefined);
-    assert.deepEqual((await store.getRun(run.runId)).budget.chaos, {
+    assert.deepEqual(readChaosCounters((await store.getRun(run.runId)).budget), {
       injected: 1,
       healed: 0,
       duplicateWrites: 0,
@@ -330,7 +345,7 @@ test('kill-worker stops the step after evidence is read and before effects are q
     // first kill was consumed and did not leak.
     const again = await seedStep(store, 'research');
     const devHarness = workerDeps(store, DEVELOPMENT);
-    assert.equal(injectFault({ type: 'kill-worker' }, DEVELOPMENT).armed, true);
+    assert.equal((await injectFault({ type: 'kill-worker', runId: again.run.runId }, DEVELOPMENT, store)).armed, true);
     const devKilled = await stepWorkerHandler(
       { body: { runId: again.run.runId, stepId: again.step.stepId, attempt: 0 } },
       devHarness.deps,
@@ -339,13 +354,12 @@ test('kill-worker stops the step after evidence is read and before effects are q
     assert.equal(devKilled.at, 'after-evidence');
     assert.equal(devHarness.effects.length, 0);
     assert.equal((await store.getStep(again.step.stepId)).status, 'running');
-    assert.deepEqual((await store.getRun(again.run.runId)).budget.chaos, {
+    assert.deepEqual(readChaosCounters((await store.getRun(again.run.runId)).budget), {
       injected: 1,
       healed: 0,
       duplicateWrites: 0,
     });
   } finally {
-    resetFaultInjection();
     resetWorkerTypes();
   }
 });
@@ -361,7 +375,7 @@ test('duplicate-effect delivers one request key twice and Jira writes once', asy
   };
   try {
     setStore(store);
-    assert.equal(injectFault({ type: 'duplicate-effect' }, SIMULATION).armed, true);
+    assert.equal((await injectFault({ type: 'duplicate-effect', runId: run.runId }, SIMULATION, store)).armed, true);
     const queued = await enqueueEffect({
       runId: run.runId,
       stepId: step.stepId,
@@ -397,7 +411,7 @@ test('duplicate-effect delivers one request key twice and Jira writes once', asy
     assert.equal(second.requestKey, first.requestKey);
     assert.equal(calls.length, 1);
     const stored = await store.getRun(run.runId);
-    const counters = stored.budget.chaos;
+    const counters = readChaosCounters(stored.budget);
     assert.deepEqual(counters, { injected: 1, healed: 1, duplicateWrites: 0 });
     // The heal write already updates the budget. The dedupe tally rides
     // on that write. It is not a second KVS update.
@@ -412,7 +426,6 @@ test('duplicate-effect delivers one request key twice and Jira writes once', asy
   } finally {
     resetEffectDependencies();
     resetStore();
-    resetFaultInjection();
   }
 });
 
@@ -437,7 +450,7 @@ test('jira-429 is returned once and the retry then applies the effect', async ()
   try {
     setStore(store);
     assert.equal(
-      injectFault({ type: 'jira-429', retryAfterSeconds: 2 }, SIMULATION).armed,
+      (await injectFault({ type: 'jira-429', runId: run.runId, retryAfterSeconds: 2 }, SIMULATION, store)).armed,
       true,
     );
     const { requestKey } = await enqueueEffect({
@@ -478,7 +491,7 @@ test('jira-429 is returned once and the retry then applies the effect', async ()
     assert.deepEqual(applied.result, { commentId: '10003' });
     assert.equal(calls.length, 1);
     assert.equal((await store.getStep(step.stepId)).status, 'queued');
-    assert.deepEqual((await store.getRun(run.runId)).budget.chaos, {
+    assert.deepEqual(readChaosCounters((await store.getRun(run.runId)).budget), {
       injected: 1,
       healed: 1,
       duplicateWrites: 0,
@@ -486,7 +499,6 @@ test('jira-429 is returned once and the retry then applies the effect', async ()
   } finally {
     resetEffectDependencies();
     resetStore();
-    resetFaultInjection();
   }
 });
 
@@ -506,7 +518,7 @@ test('a worker that skips the checkpoint is still killed before its effects are 
   const { run, step } = await seedStep(store, 'chaos-probe');
   const harness = workerDeps(store, SIMULATION);
   try {
-    injectFault({ type: 'kill-worker', stepId: step.stepId }, SIMULATION);
+    await injectFault({ type: 'kill-worker', runId: run.runId, stepId: step.stepId }, SIMULATION, store);
     const killed = await stepWorkerHandler(
       { body: { runId: run.runId, stepId: step.stepId, attempt: 0 } },
       harness.deps,
@@ -515,7 +527,7 @@ test('a worker that skips the checkpoint is still killed before its effects are 
     assert.equal(killed.at, 'before-effects');
     assert.equal(harness.effects.length, 0);
     assert.equal((await store.getStep(step.stepId)).status, 'running');
-    assert.deepEqual((await store.getRun(run.runId)).budget.chaos, {
+    assert.deepEqual(readChaosCounters((await store.getRun(run.runId)).budget), {
       injected: 1,
       healed: 0,
       duplicateWrites: 0,
@@ -523,7 +535,6 @@ test('a worker that skips the checkpoint is still killed before its effects are 
   } finally {
     unregisterWorkerType('chaos-probe');
     resetWorkerTypes();
-    resetFaultInjection();
   }
 });
 
@@ -540,7 +551,7 @@ test('watchdog retry heals a kill and does not count a normal stuck step', async
   /** @type {object[]} */
   const pushes = [];
   try {
-    assert.equal(injectFault({ type: 'kill-worker', stepId: step.stepId }, SIMULATION).armed, true);
+    assert.equal((await injectFault({ type: 'kill-worker', runId: run.runId, stepId: step.stepId }, SIMULATION, store)).armed, true);
     const killed = await stepWorkerHandler(
       { body: { runId: run.runId, stepId: step.stepId, attempt: 0 } },
       harness.deps,
@@ -567,7 +578,7 @@ test('watchdog retry heals a kill and does not count a normal stuck step', async
     assert.equal(summary.retriedSteps.length, 2);
     assert.equal(summary.errors.length, 0);
     assert.equal(pushes.length, 2);
-    assert.deepEqual((await store.getRun(run.runId)).budget.chaos, {
+    assert.deepEqual(readChaosCounters((await store.getRun(run.runId)).budget), {
       injected: 1,
       healed: 1,
       duplicateWrites: 0,
@@ -577,7 +588,6 @@ test('watchdog retry heals a kill and does not count a normal stuck step', async
     assert.equal((await store.getStep(other.step.stepId)).attempt, 1);
   } finally {
     resetWorkerTypes();
-    resetFaultInjection();
   }
 });
 
@@ -626,15 +636,39 @@ test('a second Jira write increments duplicateWrites only while the gate is open
     assert.equal(Object.hasOwn((await store.getRun(run.runId)).budget, 'chaos'), false);
 
     calls = 0;
-    resetFaultInjection();
+    // Gate open. The drill watches only the request keys a fault fired on
+    // (chaos/state.js `fired`), so a key no fault touched does not grow
+    // the run even when it is written twice.
+    const untouched = await seedStep(store, 'research');
+    const untouchedQueue = createFakeQueue();
+    const plain = await enqueueEffect({
+      ...effectInput,
+      runId: untouched.run.runId,
+      stepId: untouched.step.stepId,
+      discriminator: 'child-issue-untouched',
+    }, { store, queue: untouchedQueue, env: SIMULATION });
+    const applyUntouched = () => effectApplierHandler(untouchedQueue.events[0], {
+      store, queue: untouchedQueue, requestJira, env: SIMULATION, logger: null,
+    });
+    await applyUntouched();
+    await store.updateEffect(plain.requestKey, { status: 'pending' });
+    await applyUntouched();
+    assert.equal(calls, 2);
+    assert.equal(Object.hasOwn((await store.getRun(untouched.run.runId)).budget, 'chaos'), false);
+
+    // A key a duplicate fault fired on is watched: its second completed
+    // mutation is a duplicate write.
+    calls = 0;
     const open = await seedStep(store, 'research');
     const openQueue = createFakeQueue();
+    assert.equal((await injectFault({ type: 'duplicate-effect', runId: open.run.runId }, SIMULATION, store)).armed, true);
     const queued = await enqueueEffect({
       ...effectInput,
       runId: open.run.runId,
       stepId: open.step.stepId,
       discriminator: 'child-issue-open',
     }, { store, queue: openQueue, env: SIMULATION });
+    assert.equal(openQueue.events.length, 2);
     await effectApplierHandler(openQueue.events[0], {
       store,
       queue: openQueue,
@@ -643,9 +677,15 @@ test('a second Jira write increments duplicateWrites only while the gate is open
       logger: null,
     });
     assert.equal(calls, 1);
-    assert.equal(Object.hasOwn((await store.getRun(open.run.runId)).budget, 'chaos'), false);
+    assert.deepEqual(readChaosCounters((await store.getRun(open.run.runId)).budget), {
+      injected: 1,
+      healed: 0,
+      duplicateWrites: 0,
+    });
+    // Re-open the row, as a lost status write would, so the duplicate
+    // delivery reaches Jira instead of being dropped.
     await store.updateEffect(queued.requestKey, { status: 'pending' });
-    await effectApplierHandler(openQueue.events[0], {
+    await effectApplierHandler(openQueue.events[1], {
       store,
       queue: openQueue,
       requestJira,
@@ -653,14 +693,14 @@ test('a second Jira write increments duplicateWrites only while the gate is open
       logger: null,
     });
     assert.equal(calls, 2);
-    assert.deepEqual((await store.getRun(open.run.runId)).budget.chaos, {
-      injected: 0,
+    assert.deepEqual(readChaosCounters((await store.getRun(open.run.runId)).budget), {
+      injected: 1,
       healed: 0,
       duplicateWrites: 1,
     });
+    assert.equal(readChaosState((await store.getRun(open.run.runId)).budget).fired[0].writes, 2);
   } finally {
     resetEffectDependencies();
     resetStore();
-    resetFaultInjection();
   }
 });

@@ -23,7 +23,7 @@
  * @module effects/applier
  */
 
-import { recordDuplicateHealed, recordFaultInjected, recordJiraWrite, safeChaos } from '../chaos/counters.js';
+import { recordDuplicateHealed, recordJiraWrite, safeChaos } from '../chaos/counters.js';
 import { isFaultInjectionEnabled, jira429Response, takeJira429 } from '../chaos/faults.js';
 import { recordEvent } from '../recorder/log.js';
 import { getStore } from '../store/index.js';
@@ -284,16 +284,11 @@ function faultEnvironment(deps) {
 function guardJira429(requestJira, env, requestKey, runId, store, logger) {
   if (!isFaultInjectionEnabled(env)) return requestJira;
   return async (path, init) => {
-    const fault = takeJira429(requestKey, env);
+    // Taking the fault counts it as injected, before the 429 is returned,
+    // so a retry cannot see the effect retrying with `injected` still 0.
+    // The heal is the later apply that succeeds (`recordJiraWrite`).
+    const fault = await safeChaos(logger, () => takeJira429(store, runId, requestKey, env));
     if (!fault) return requestJira(path, init);
-    // The 429 is the injection. The heal is the later apply that succeeds.
-    // Count before returning so a retry cannot observe the effect as
-    // retrying with `injected` still at 0.
-    await safeChaos(logger, () => recordFaultInjected(store, {
-      runId,
-      requestKey,
-      kind: 'jira-429',
-    }, env));
     return jira429Response(fault.retryAfterSeconds ?? 1);
   };
 }

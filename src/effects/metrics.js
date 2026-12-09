@@ -10,7 +10,7 @@
  * to write nothing: the redelivery scenario checks that the KVS write
  * counter stays at 0. The count therefore lives in this process until a
  * run-budget write that is already happening can carry it. The chaos heal
- * is that write. `bumpChaosCounter` folds the pending tally into
+ * is that write. `updateChaosState` folds the pending tally into
  * `run.budget.effects.deduped` and clears the process map. A closed fault
  * gate never does that write, so an ordinary at-least-once redelivery
  * stays at 0 KVS write bytes and the tally is visible only in the process

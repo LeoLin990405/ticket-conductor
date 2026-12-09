@@ -10,11 +10,12 @@
  *   The existing retry path treats 429 as retryable. This module does not
  *   change the retry delay.
  *
- * The schedule lives in this process only. It is not a Forge entity, not a
- * KVS key, and not a run attribute. A cold start forgets it. Which kill,
- * duplicate, or 429 is still waiting to heal is the same kind of memory:
- * the counters themselves are written onto `run.budget.chaos` by
- * `chaos/counters.js` when one of them moves.
+ * A fault is armed for one run and stored on that run
+ * (`run.budget.chaos.armed`, chaos/state.js). The `dev-dispatch` webtrigger
+ * arms it; the step worker, the effect applier and the watchdog are other
+ * Forge functions, and each reads the run it is working on. Before
+ * 2026-12-09 the schedule was this module's memory, which another
+ * function's process never saw (docs/chaos-proof.md).
  *
  * The gate is closed unless the caller passes an environment that is
  * explicitly the simulator or the Forge development environment:
@@ -27,11 +28,14 @@
  *
  * `CONDUCTOR_APP_ENV=production` or `staging` closes the gate even when the
  * other variables are present. With the gate closed, `injectFault` stores
- * nothing and the three hooks return without changing the worker, the queue,
- * or the Jira client.
+ * nothing, and the hooks return before they read the run, so a production
+ * worker, queue push or Jira call reads and writes no more than before.
  *
  * @module chaos/faults
  */
+
+import { MAX_ARMED_FAULTS } from './shape.js';
+import { updateChaosState } from './state.js';
 
 /** Forge variable / simulator env. Value is `simulation` or `development`. */
 export const FAULT_INJECTION_ENV = 'CONDUCTOR_FAULT_INJECTION';
@@ -55,208 +59,6 @@ export const FAULT_TYPES = Object.freeze([
   'duplicate-effect',
   'jira-429',
 ]);
-
-/**
- * One armed fault waiting for the matching hook.
- *
- * @typedef {object} ArmedFault
- * @property {string} id
- * @property {'kill-worker'|'duplicate-effect'|'jira-429'} type
- * @property {string} [stepId] Kill only this step. Omit to kill the next one.
- * @property {string} [requestKey] Duplicate or 429 only this effect. Omit for the next one.
- * @property {number} [retryAfterSeconds] `Retry-After` header on an injected 429. Default 1.
- */
-
-/** @type {ArmedFault[]} */
-let pending = [];
-
-let sequence = 0;
-
-/**
- * Outstanding kills, keyed by step id. The watchdog claims the entry when
- * it retries that step. A cold start forgets it, same as the schedule.
- *
- * @type {Map<string, string>}
- */
-const killedSteps = new Map();
-
-/**
- * Request keys whose extra queue message has not been dropped yet.
- * The value is the run the counter belongs to.
- *
- * @type {Map<string, string>}
- */
-const duplicateKeys = new Map();
-
-/**
- * Request keys that were answered with an injected 429 and have not yet
- * been applied on the retry.
- *
- * @type {Map<string, string>}
- */
-const rateLimitKeys = new Map();
-
-/**
- * Request keys that already completed one Jira mutation while the gate
- * was open. A second successful mutation of the same key is a duplicate
- * write. The set is process memory. It is not a KVS row.
- *
- * @type {Set<string>}
- */
-const writtenKeys = new Set();
-
-/**
- * Drop every armed fault, every heal marker, and the id counter.
- * Tests and the simulator call this when a world closes so one scenario
- * cannot leak into the next. The id counter is process memory, same as
- * the schedule. Leaving it to climb made the next scenario's first fault
- * id depend on how many faults the earlier scenarios had armed.
- *
- * @returns {void}
- */
-export function resetFaultInjection() {
-  pending = [];
-  sequence = 0;
-  killedSteps.clear();
-  duplicateKeys.clear();
-  rateLimitKeys.clear();
-  writtenKeys.clear();
-}
-
-/**
- * What the last scenario left in the in-process schedule.
- * `null` means the next scenario starts from an empty schedule and
- * `fault-1`. The simulator checks this before it builds a world, so a
- * missed `close()` fails the next scenario instead of changing its ids.
- *
- * @returns {string|null}
- */
-export function faultInjectionResidue() {
-  const parts = [];
-  if (pending.length > 0) parts.push(`${pending.length} armed`);
-  if (killedSteps.size > 0) parts.push(`${killedSteps.size} kill marker(s)`);
-  if (duplicateKeys.size > 0) parts.push(`${duplicateKeys.size} duplicate marker(s)`);
-  if (rateLimitKeys.size > 0) parts.push(`${rateLimitKeys.size} rate-limit marker(s)`);
-  if (writtenKeys.size > 0) parts.push(`${writtenKeys.size} written key(s)`);
-  if (sequence !== 0) parts.push(`id counter ${sequence}`);
-  return parts.length === 0 ? null : parts.join(', ');
-}
-
-/**
- * @param {unknown} value
- * @returns {value is string}
- */
-function nonEmpty(value) {
-  return typeof value === 'string' && value.length > 0;
-}
-
-/**
- * Remember a kill so the watchdog can count the retry as a heal.
- * A closed gate stores nothing.
- *
- * @param {string} stepId
- * @param {string} runId
- * @param {Record<string, string|undefined>} [env]
- * @returns {boolean} True when the marker was stored.
- */
-export function rememberKill(stepId, runId, env = process.env) {
-  if (!isFaultInjectionEnabled(env)) return false;
-  if (!nonEmpty(stepId) || !nonEmpty(runId)) return false;
-  killedSteps.set(stepId, runId);
-  return true;
-}
-
-/**
- * Take the kill marker for one step. A closed gate returns null and
- * leaves the marker, so a later open gate can still heal it.
- *
- * @param {string} stepId
- * @param {Record<string, string|undefined>} [env]
- * @returns {string|null} Run id the kill was recorded against.
- */
-export function claimKillHeal(stepId, env = process.env) {
-  if (!isFaultInjectionEnabled(env)) return null;
-  if (!nonEmpty(stepId) || !killedSteps.has(stepId)) return null;
-  const runId = killedSteps.get(stepId) ?? null;
-  killedSteps.delete(stepId);
-  return runId;
-}
-
-/**
- * Remember a duplicate push so the applier can count the drop as a heal.
- *
- * @param {string} requestKey
- * @param {string} runId
- * @param {Record<string, string|undefined>} [env]
- * @returns {boolean}
- */
-export function rememberDuplicate(requestKey, runId, env = process.env) {
-  if (!isFaultInjectionEnabled(env)) return false;
-  if (!nonEmpty(requestKey) || !nonEmpty(runId)) return false;
-  duplicateKeys.set(requestKey, runId);
-  return true;
-}
-
-/**
- * @param {string} requestKey
- * @param {Record<string, string|undefined>} [env]
- * @returns {string|null}
- */
-export function claimDuplicateHeal(requestKey, env = process.env) {
-  if (!isFaultInjectionEnabled(env)) return null;
-  if (!nonEmpty(requestKey) || !duplicateKeys.has(requestKey)) return null;
-  const runId = duplicateKeys.get(requestKey) ?? null;
-  duplicateKeys.delete(requestKey);
-  return runId;
-}
-
-/**
- * Remember an injected 429 so the successful retry can count as a heal.
- *
- * @param {string} requestKey
- * @param {string} runId
- * @param {Record<string, string|undefined>} [env]
- * @returns {boolean}
- */
-export function rememberRateLimit(requestKey, runId, env = process.env) {
-  if (!isFaultInjectionEnabled(env)) return false;
-  if (!nonEmpty(requestKey) || !nonEmpty(runId)) return false;
-  rateLimitKeys.set(requestKey, runId);
-  return true;
-}
-
-/**
- * @param {string} requestKey
- * @param {Record<string, string|undefined>} [env]
- * @returns {string|null}
- */
-export function claimRateLimitHeal(requestKey, env = process.env) {
-  if (!isFaultInjectionEnabled(env)) return null;
-  if (!nonEmpty(requestKey) || !rateLimitKeys.has(requestKey)) return null;
-  const runId = rateLimitKeys.get(requestKey) ?? null;
-  rateLimitKeys.delete(requestKey);
-  return runId;
-}
-
-/**
- * Note one successful Jira mutation for a request key.
- *
- * The first success returns false. A later success for the same key
- * returns true: that is a duplicate write. A closed gate returns false
- * and does not remember the key, so production applies do not accumulate
- * anything in this process.
- *
- * @param {string} requestKey
- * @param {Record<string, string|undefined>} [env]
- * @returns {boolean} True when this key was already written once.
- */
-export function rememberJiraWrite(requestKey, env = process.env) {
-  if (!isFaultInjectionEnabled(env)) return false;
-  if (!nonEmpty(requestKey)) return false;
-  if (writtenKeys.has(requestKey)) return true;
-  writtenKeys.add(requestKey);
-  return false;
-}
 
 /**
  * @param {Record<string, string|undefined>|null|undefined} env
@@ -297,15 +99,28 @@ export function isFaultInjectionEnabled(env = process.env) {
 }
 
 /**
- * Arm one fault. A closed gate returns `{armed: false, reason: 'disabled'}`
- * and does not store the spec, including when the type is unknown. Callers
- * cannot probe the feature by its error text while the flag is off.
- *
- * @param {any} spec `{type, stepId?, requestKey?, retryAfterSeconds?}`
- * @param {Record<string, string|undefined>} [env]
- * @returns {{armed: false, reason: string}|{armed: true, id: string, type: string}}
+ * @param {unknown} value
+ * @returns {value is string}
  */
-export function injectFault(spec, env = process.env) {
+function nonEmpty(value) {
+  return typeof value === 'string' && value.length > 0;
+}
+
+/**
+ * Arm one fault on a run. A closed gate returns `{armed: false, reason:
+ * 'disabled'}` and reads nothing, including when the type is unknown, so
+ * callers cannot probe the feature by its error text while the flag is off.
+ *
+ * `runId` names the run the fault is for: arm after the plan is saved and
+ * before it is dispatched. `stepId` or `requestKey` aims it; without one
+ * it fires at the first matching hook of that run.
+ *
+ * @param {any} spec `{type, runId, stepId?, requestKey?, retryAfterSeconds?}`
+ * @param {Record<string, string|undefined>} env
+ * @param {{getRun: Function, updateRun: Function}} store
+ * @returns {Promise<{armed: false, reason: string}|{armed: true, id: string, type: string, runId: string}>}
+ */
+export async function injectFault(spec, env, store) {
   if (!isFaultInjectionEnabled(env)) {
     return { armed: false, reason: 'disabled' };
   }
@@ -316,92 +131,102 @@ export function injectFault(spec, env = process.env) {
   if (!FAULT_TYPES.includes(type)) {
     return { armed: false, reason: 'unknown-type' };
   }
-  sequence += 1;
-  /** @type {ArmedFault} */
-  const fault = {
-    id: `fault-${sequence}`,
-    type,
-  };
-  if (typeof spec.stepId === 'string' && spec.stepId.length > 0) {
-    fault.stepId = spec.stepId;
+  if (!nonEmpty(spec.runId)) {
+    return { armed: false, reason: 'run-required' };
   }
-  if (typeof spec.requestKey === 'string' && spec.requestKey.length > 0) {
-    fault.requestKey = spec.requestKey;
-  }
-  if (type === 'jira-429') {
-    const retryAfter = spec.retryAfterSeconds;
-    fault.retryAfterSeconds = Number.isInteger(retryAfter) && retryAfter >= 0 && retryAfter <= 60
-      ? retryAfter
-      : 1;
-  }
-  pending.push(fault);
-  return { armed: true, id: fault.id, type };
+  const result = await updateChaosState(store, spec.runId, (state) => {
+    if (state.armed.length >= MAX_ARMED_FAULTS) {
+      return { changed: false, value: null };
+    }
+    /** @type {import('./shape.js').ArmedFault} */
+    const fault = { id: `fault-${state.armed.length + state.fired.length + 1}`, type };
+    if (nonEmpty(spec.stepId)) fault.stepId = spec.stepId;
+    if (nonEmpty(spec.requestKey)) fault.requestKey = spec.requestKey;
+    if (type === 'jira-429') {
+      const retryAfter = spec.retryAfterSeconds;
+      fault.retryAfterSeconds = Number.isInteger(retryAfter) && retryAfter >= 0 && retryAfter <= 60
+        ? retryAfter
+        : 1;
+    }
+    state.armed.push(fault);
+    return { changed: true, value: fault };
+  });
+  if (!result) return { armed: false, reason: 'run-not-found' };
+  if (!result.value) return { armed: false, reason: 'too-many-armed' };
+  return { armed: true, id: result.value.id, type, runId: spec.runId };
 }
 
 /**
- * Remove the first fault of `type` that `match` accepts.
- * A closed gate returns null and leaves the queue alone.
+ * Fire the first armed fault of `type` on this run that `match` accepts:
+ * it leaves `armed`, joins `fired` under `key`, and `injected` goes up, in
+ * one write. Two functions that try at once cannot both fire it.
  *
+ * @param {{getRun: Function, updateRun: Function}} store
+ * @param {string} runId
  * @param {'kill-worker'|'duplicate-effect'|'jira-429'} type
+ * @param {string} key Step id of a kill, request key of the other two.
  * @param {Record<string, string|undefined>} env
- * @param {(fault: ArmedFault) => boolean} match
- * @returns {ArmedFault|null}
+ * @param {(fault: import('./shape.js').ArmedFault) => boolean} match
+ * @returns {Promise<import('./shape.js').ArmedFault|null>}
  */
-function take(type, env, match) {
+async function fire(store, runId, type, key, env, match) {
   if (!isFaultInjectionEnabled(env)) return null;
-  const index = pending.findIndex((fault) => fault.type === type && match(fault));
-  if (index < 0) return null;
-  const [fault] = pending.splice(index, 1);
-  return fault;
+  if (!nonEmpty(runId) || !nonEmpty(key)) return null;
+  const result = await updateChaosState(store, runId, (state) => {
+    const index = state.armed.findIndex((fault) => fault.type === type && match(fault));
+    if (index < 0) return { changed: false, value: null };
+    const [fault] = state.armed.splice(index, 1);
+    state.fired.push({ id: fault.id, type, key });
+    state.injected += 1;
+    return { changed: true, value: fault };
+  });
+  return result ? result.value : null;
 }
 
 /**
  * The kill hook for one running step. The step worker calls this from
  * `ctx.faultCheckpoint` after the worker has started its own reads.
  *
- * @param {{stepId?: string}|null|undefined} step
- * @param {Record<string, string|undefined>} [env]
- * @returns {ArmedFault|null}
+ * @param {{getRun: Function, updateRun: Function}} store
+ * @param {{stepId?: string, runId?: string}|null|undefined} step
+ * @param {Record<string, string|undefined>} env
+ * @returns {Promise<import('./shape.js').ArmedFault|null>}
  */
-export function takeKillWorker(step, env = process.env) {
+export async function takeKillWorker(store, step, env) {
   const stepId = step && typeof step.stepId === 'string' ? step.stepId : '';
-  if (!stepId) return null;
-  return take('kill-worker', env, (fault) => !fault.stepId || fault.stepId === stepId);
+  const runId = step && typeof step.runId === 'string' ? step.runId : '';
+  return fire(store, runId, 'kill-worker', stepId, env, (fault) => !fault.stepId || fault.stepId === stepId);
 }
 
 /**
  * The duplicate hook for one effect that was just pushed.
- * A fault with no `requestKey` matches the next effect. A fault that names
- * a key waits until that key is pushed.
+ * A fault with no `requestKey` matches the run's next effect. A fault that
+ * names a key waits until that key is pushed.
  *
+ * @param {{getRun: Function, updateRun: Function}} store
+ * @param {string} runId
  * @param {string} requestKey
- * @param {Record<string, string|undefined>} [env]
- * @returns {ArmedFault|null}
+ * @param {Record<string, string|undefined>} env
+ * @returns {Promise<import('./shape.js').ArmedFault|null>}
  */
-export function takeDuplicateEffect(requestKey, env = process.env) {
-  if (typeof requestKey !== 'string' || requestKey.length === 0) return null;
-  return take(
-    'duplicate-effect',
-    env,
-    (fault) => !fault.requestKey || fault.requestKey === requestKey,
-  );
+export async function takeDuplicateEffect(store, runId, requestKey, env) {
+  return fire(store, runId, 'duplicate-effect', requestKey, env,
+    (fault) => !fault.requestKey || fault.requestKey === requestKey);
 }
 
 /**
  * The 429 hook for one Jira call inside the effect applier.
  * Same matching rule as {@link takeDuplicateEffect}.
  *
+ * @param {{getRun: Function, updateRun: Function}} store
+ * @param {string} runId
  * @param {string} requestKey Effect being applied.
- * @param {Record<string, string|undefined>} [env]
- * @returns {ArmedFault|null}
+ * @param {Record<string, string|undefined>} env
+ * @returns {Promise<import('./shape.js').ArmedFault|null>}
  */
-export function takeJira429(requestKey, env = process.env) {
-  if (typeof requestKey !== 'string' || requestKey.length === 0) return null;
-  return take(
-    'jira-429',
-    env,
-    (fault) => !fault.requestKey || fault.requestKey === requestKey,
-  );
+export async function takeJira429(store, runId, requestKey, env) {
+  return fire(store, runId, 'jira-429', requestKey, env,
+    (fault) => !fault.requestKey || fault.requestKey === requestKey);
 }
 
 /**

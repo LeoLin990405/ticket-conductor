@@ -26,8 +26,8 @@
  */
 
 import { recordEvent } from '../recorder/log.js';
-import { recordFaultInjected, safeChaos } from '../chaos/counters.js';
-import { resetFaultInjection, takeDuplicateEffect } from '../chaos/faults.js';
+import { safeChaos } from '../chaos/counters.js';
+import { isFaultInjectionEnabled, takeDuplicateEffect } from '../chaos/faults.js';
 import { hasPendingEffectMetrics, noteEffectDeduped, resetEffectMetrics } from './metrics.js';
 import { getStore as getDefaultStore } from '../store/index.js';
 import { EFFECT_KINDS } from '../store/types.js';
@@ -242,10 +242,8 @@ export function resetEffectDependencies() {
     // effect against the previous world's time.
     now: null,
   };
-  // A leftover fault must not ride into the next test that happens to set
-  // the simulator flag. The chaos module holds the schedule in memory.
-  resetFaultInjection();
-  // A dedupe tally is process memory, like the fault schedule. The next
+  // Armed faults are stored on their run (chaos/state.js), so each world's
+  // store carries its own. A dedupe tally is process memory. The next
   // scenario must not inherit the previous run's drops.
   resetEffectMetrics();
   forgeQueue = null;
@@ -382,19 +380,15 @@ export async function enqueueEffect(input, options = {}) {
       // already dedupes. A closed gate returns null and does not push. A
       // failed extra push is logged and does not fail the original enqueue.
       const faultEnv = options.env ?? overrides.env ?? process.env;
-      const duplicate = takeDuplicateEffect(requestKey, faultEnv);
+      // The armed fault is on the run (chaos/state.js). Taking it counts it
+      // as injected; the applier counts the heal when it drops the second
+      // delivery. A failed read or write is no duplicate.
+      const duplicate = isFaultInjectionEnabled(faultEnv)
+        ? await safeChaos(null, () => takeDuplicateEffect(store, input.runId, requestKey, faultEnv))
+        : null;
       if (duplicate) {
         try {
           await pushEffectEvent(queue, buildEffectEvent(requestKey));
-          // The extra message is on the queue. Count the injection now,
-          // while we still know the run. The applier counts the heal when
-          // it drops the second delivery. A failed counter write does not
-          // fail the original enqueue.
-          await safeChaos(null, () => recordFaultInjected(store, {
-            runId: input.runId,
-            requestKey,
-            kind: 'duplicate-effect',
-          }, faultEnv));
         } catch (error) {
           console.error('[fault-injection] duplicate effect push failed', {
             requestKey,
