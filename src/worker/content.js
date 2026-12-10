@@ -608,10 +608,14 @@ export function stepCriteria(ownText, epicRules, stepText, max = 3, goal = '', d
 /**
  * Labels the agent puts before a rule it copied into a step input. Only at
  * the start of a line, and repeated ("Constraint: Applied decision — ").
+ * "Note" is the label it used on TMG-1 on development 5.71.0 (2026-12-10);
+ * `JQL_AGENT_TAIL` in sources.js lists the same words. A plain hyphen
+ * after "Note" only counts with a space before it ("Note - …"), so a rule
+ * that starts "Note-taking …" keeps its first word.
  *
  * @constant {RegExp}
  */
-const AGENT_LABEL = /^\s*(?:constraints?|applied decision|recorded decision|decision|requirement|rule)\s*(?::|—|–|-)\s*/i;
+const AGENT_LABEL = /^\s*(?:(?:constraints?|applied decision|recorded decision|decision|requirement|rule)\s*(?::|—|–|-)|notes?\s*(?::|—|–|\s-))\s*/i;
 
 /**
  * @param {string} sentence
