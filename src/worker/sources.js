@@ -353,9 +353,14 @@ export function resolveResearchJql(step, ctx) {
  * after the end of a sentence: ". Constraint: …", "; Decision — …", or on a
  * new line. The same words as `AGENT_LABEL` in content.js.
  *
+ * "Note" joined the list after development 5.71.0 (TMG-1, 2026-12-10): the
+ * agent sent "project = TMG ORDER BY created ASC. Note: An invoice CSV
+ * export only lists accounts the requesting user can see.", which the list
+ * without it left whole, and Jira rejects with HTTP 400.
+ *
  * @constant {RegExp}
  */
-const JQL_AGENT_TAIL = /(?:[.;]\s*|\n\s*)(?:constraints?|applied decision|recorded decision|decision|requirement|rule)\s*(?::|—|–)/gi;
+const JQL_AGENT_TAIL = /(?:[.;]\s*|\n\s*)(?:constraints?|applied decision|recorded decision|decision|requirement|rule|notes?)\s*(?::|—|–)/gi;
 
 /**
  * True when `index` is inside a double-quoted JQL string.

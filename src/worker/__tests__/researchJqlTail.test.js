@@ -56,3 +56,29 @@ test('a query that is wrong on its own stays wrong (the lesson shot)', () => {
   assert.equal(jqlFor('project = PAY AND AND labels = refunds'), 'project = PAY AND AND labels = refunds');
   assert.equal(cleanResearchJql('project = PAY AND labels = refunds'), 'project = PAY AND labels = refunds');
 });
+
+test('the 5.71.0 input: a "Note:" sentence after the query is dropped', () => {
+  // Development 5.71.0, TMG-1, 2026-12-10: the agent copied the recalled
+  // TMG decision after the query with the label "Note". Before "Note" was
+  // listed, the sentence stayed on the JQL and Jira would answer HTTP 400.
+  assert.equal(
+    jqlFor('project = TMG ORDER BY created ASC. Note: An invoice CSV export only lists accounts the requesting user can see.'),
+    'project = TMG ORDER BY created ASC',
+  );
+  assert.equal(cleanResearchJql('labels = refunds\nNotes — keep one ledger line'), 'labels = refunds');
+  assert.equal(cleanResearchJql('labels = refunds; note – duplicates return the first line'), 'labels = refunds');
+  // A quoted "Note:" and the word "notes" in a clause are part of the query.
+  assert.equal(cleanResearchJql('text ~ "Note: x" ORDER BY key'), 'text ~ "Note: x" ORDER BY key');
+  assert.equal(cleanResearchJql('project = TMG AND summary ~ notes ORDER BY key'), 'project = TMG AND summary ~ notes ORDER BY key');
+});
+
+test('a "Note" label is taken off a copied rule, a word that starts with note is not', async () => {
+  const { stripAgentLabel } = await import('../content.js');
+  assert.equal(stripAgentLabel('Note: An invoice CSV export only lists accounts.'), 'An invoice CSV export only lists accounts.');
+  assert.equal(stripAgentLabel('Notes — keep one row per invoice.'), 'Keep one row per invoice.');
+  assert.equal(stripAgentLabel('Note - one row per invoice.'), 'One row per invoice.');
+  assert.equal(stripAgentLabel('Note-taking is required.'), 'Note-taking is required.');
+  assert.equal(stripAgentLabel('Notebook export has one row.'), 'Notebook export has one row.');
+  // The labels listed before keep working, repeated ones too.
+  assert.equal(stripAgentLabel('Constraint: Applied decision — A refund is idempotent.'), 'A refund is idempotent.');
+});

@@ -156,6 +156,15 @@ test('draft-spec: a decision the agent copied into the input with a label is not
   // Without a recalled decision the label still goes, and the rule stays.
   const unrecalled = await draftSpecWorker({ ...step, input: 'Export. Constraint: a partial refund cannot exceed the captured amount.' }, ctx);
   assert.equal(unrecalled.output.acceptanceCriteria[0], 'A partial refund cannot exceed the captured amount.');
+
+  // Development 5.71.0 (TMG-1, 2026-12-10): the agent labelled the copied
+  // decision "Note:". It is not a criterion either.
+  const noted = await draftSpecWorker({ ...step, input: `POST /refunds. The idempotency key is the payment id. Note: ${DECISION}\n${recallLine}` }, ctx);
+  assert.equal(noted.output.acceptanceCriteria.length, plain.output.acceptanceCriteria.length);
+  for (const line of noted.output.acceptanceCriteria) {
+    assert.doesNotMatch(line, /^Note\b/);
+    assert.notEqual(line, DECISION);
+  }
 });
 
 test('draft-spec: a lesson citation line on a text input is dropped from the spec', async () => {
