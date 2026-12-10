@@ -11,6 +11,8 @@
  * polling so a step change, and a person's reply, show up without Refresh.
  * A `done` run whose summary step has not finished is active too
  * ({@link isPollActive}): the run is marked done before that step runs.
+ * So is a `done` run with a Jira write still on its way, such as the Epic's
+ * memory comment the summary step queues just before it is marked done.
  * `planning` polls only briefly ({@link PLANNING_FOLLOW_POLLS}): after a
  * load the person started (the first load, Refresh, a picked run), the
  * panel looks four more times over about 30 seconds and then stops. A
@@ -76,6 +78,42 @@ export const PLANNING_FOLLOW_POLLS = 4;
 const SUMMARY_PENDING = Object.freeze(['queued', 'waiting', 'running']);
 
 /**
+ * Effect statuses that mean "this Jira write has not landed yet". `applied`
+ * and `failed` are final (`EFFECT_STATUSES` in `src/store/types.js`).
+ *
+ * @constant {ReadonlyArray<string>}
+ */
+const EFFECT_UNSETTLED = Object.freeze(['pending', 'applying', 'retrying']);
+
+/**
+ * How long a not-yet-applied effect keeps a finished run's panel polling,
+ * counted from the effect's own `updatedAt`. Five minutes is the watchdog's
+ * `STALE_EFFECT_MS`: a `pending` or `retrying` effect older than that is
+ * pushed again by the watchdog, and an `applying` one that old is stuck. A
+ * panel left open on such a run stops instead of polling every 30 seconds
+ * for as long as the tab is open; Refresh still reads it.
+ *
+ * @constant {number}
+ */
+export const EFFECT_SETTLE_MS = 5 * 60 * 1000;
+
+/**
+ * Whether one effect row from `getRun` is a Jira write still on its way.
+ *
+ * @param {any} effect One row of `detail.effects`.
+ * @param {number} nowMs The panel's clock, epoch milliseconds.
+ * @returns {boolean}
+ */
+function isEffectSettling(effect, nowMs) {
+  if (!effect || !EFFECT_UNSETTLED.includes(effect.status)) return false;
+  // A row without a time cannot be judged fresh, so it does not hold the
+  // timer. A browser clock behind the server's gives a negative age, which
+  // still counts as fresh; one far ahead only stops the extra polls early.
+  if (!Number.isFinite(effect.updatedAt) || !Number.isFinite(nowMs)) return false;
+  return nowMs - effect.updatedAt < EFFECT_SETTLE_MS;
+}
+
+/**
  * Whether the panel should keep polling this `getRun` detail.
  *
  * An active run (`isRunning`) polls. So does a `done` run whose automatic
@@ -87,10 +125,20 @@ const SUMMARY_PENDING = Object.freeze(['queued', 'waiting', 'running']);
  * watchdog like any step, so it ends as done or failed and the polling ends
  * with it. Blocked and failed runs never get a summary step.
  *
+ * A `done` run also keeps polling while one of its Jira writes is still
+ * pending, applying, or retrying ({@link isEffectSettling}). The summary
+ * worker queues the Epic's `[Conductor memory]` comment and only then marks
+ * its step done (`src/worker/index.js`), and the effect queue posts that
+ * comment a moment later. Stopping at "summary done" left the panel one
+ * write short until Refresh: "14 written" and "1 comment is still to come"
+ * while Jira already had the comment (production 2.10.0, run 62d73f0a,
+ * 2026-12-10).
+ *
  * @param {unknown} detail What `getRun` returned.
+ * @param {number} [nowMs] Clock for the effect age check. Tests pass one.
  * @returns {boolean}
  */
-export function isPollActive(detail) {
+export function isPollActive(detail, nowMs = Date.now()) {
   const record = detail && typeof detail === 'object'
     ? /** @type {Record<string, any>} */ (detail)
     : null;
@@ -99,7 +147,9 @@ export function isPollActive(detail) {
   if (status !== 'done') return false;
   const steps = Array.isArray(record?.steps) ? record.steps : [];
   const summary = steps.find((step) => step?.workerType === 'summarize');
-  return Boolean(summary) && SUMMARY_PENDING.includes(summary.status);
+  if (summary && SUMMARY_PENDING.includes(summary.status)) return true;
+  const effects = Array.isArray(record?.effects) ? record.effects : [];
+  return effects.some((effect) => isEffectSettling(effect, nowMs));
 }
 
 /**
@@ -142,9 +192,10 @@ export function initialPollState() {
  *   it. Two polls that differ only by object identity produce the same
  *   string, so the wait can back off.
  * `active` is {@link isPollActive} for the same detail.
+ * @param {number} [nowMs] Clock passed on to {@link isPollActive}.
  * @returns {{status: string|null, active: boolean, fingerprint: string}}
  */
-export function pollSnapshot(detail) {
+export function pollSnapshot(detail, nowMs = Date.now()) {
   if (!detail || typeof detail !== 'object') {
     return { status: null, active: false, fingerprint: '' };
   }
@@ -179,7 +230,7 @@ export function pollSnapshot(detail) {
     effects,
     events,
   });
-  return { status, active: isPollActive(detail), fingerprint };
+  return { status, active: isPollActive(detail, nowMs), fingerprint };
 }
 
 /**

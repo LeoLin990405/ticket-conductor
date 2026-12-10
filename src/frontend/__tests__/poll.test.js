@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  EFFECT_SETTLE_MS,
   POLL_MAX_MS,
   POLL_MIN_MS,
   PLANNING_FOLLOW_POLLS,
@@ -179,6 +180,73 @@ test('a done run keeps polling while its summary step has not finished', () => {
   state = reducePollState(state, { type: 'error', scheduledDelayMs: POLL_MIN_MS });
   assert.equal(state.active, true);
   assert.equal(nextPollDelayMs(state), POLL_MIN_MS * 2);
+});
+
+/**
+ * The end of the L4 run on production 2.10.0 (run 62d73f0a, 2026-12-10):
+ * the summary step is done, the run is done, and the Epic's memory comment
+ * is the one Jira write not applied yet. The summary worker queues that
+ * comment before it marks its step done, so the panel can read this state.
+ *
+ * @param {string} memoryStatus Status of the memory comment effect.
+ * @param {number} updatedAt When that effect row last changed.
+ */
+function doneWithMemoryComment(memoryStatus, updatedAt) {
+  const detail = doneRunDetail('done');
+  detail.effects = [
+    { requestKey: 'k-child', kind: 'comment', status: 'applied', updatedAt: updatedAt - 9000 },
+    { requestKey: 'k-wave', kind: 'comment', status: 'applied', updatedAt: updatedAt - 4000 },
+    { requestKey: 'k-memory', kind: 'comment', status: memoryStatus, updatedAt },
+  ];
+  return detail;
+}
+
+test('a done run keeps polling until its last Jira write lands', () => {
+  const now = 1_800_000_000_000;
+  for (const status of ['pending', 'applying', 'retrying']) {
+    assert.equal(isPollActive(doneWithMemoryComment(status, now - 1000), now), true, status);
+  }
+  for (const status of ['applied', 'failed']) {
+    assert.equal(isPollActive(doneWithMemoryComment(status, now - 1000), now), false, status);
+  }
+
+  // A write that has not moved for the watchdog's five minutes no longer
+  // holds the timer: an open tab does not poll a stuck row forever.
+  assert.equal(EFFECT_SETTLE_MS, 5 * 60 * 1000);
+  assert.equal(isPollActive(doneWithMemoryComment('pending', now - EFFECT_SETTLE_MS + 1), now), true);
+  assert.equal(isPollActive(doneWithMemoryComment('pending', now - EFFECT_SETTLE_MS), now), false);
+  // A row without a time does not hold it either.
+  const untimed = doneWithMemoryComment('pending', now);
+  delete untimed.effects[2].updatedAt;
+  assert.equal(isPollActive(untimed, now), false);
+  // A browser clock a little behind the server still counts the row as fresh.
+  assert.equal(isPollActive(doneWithMemoryComment('pending', now + 5000), now), true);
+
+  // Only a done run is held. Blocked and failed runs stop as before, even
+  // with a write still pending.
+  for (const status of ['blocked', 'failed', 'planning']) {
+    const detail = doneWithMemoryComment('pending', now - 1000);
+    assert.equal(isPollActive({ ...detail, run: { runId: 'r', status } }, now), false, status);
+  }
+
+  // The panel sequence from run 62d73f0a: summary done with the memory
+  // comment pending, then applied. Before the fix the first snapshot already
+  // returned a null delay and the counts stayed one write short.
+  let state = initialPollState();
+  const fold = (detail, scheduledDelayMs) => {
+    const snapshot = pollSnapshot(detail, now);
+    state = reducePollState(state, {
+      type: 'snapshot',
+      status: snapshot.status,
+      fingerprint: snapshot.fingerprint,
+      active: snapshot.active,
+      scheduledDelayMs,
+    });
+    return nextPollDelayMs(state);
+  };
+  assert.equal(fold(doneRunDetail('running')), POLL_MIN_MS);
+  assert.equal(fold(doneWithMemoryComment('pending', now - 1000), POLL_MIN_MS), POLL_MIN_MS);
+  assert.equal(fold(doneWithMemoryComment('applied', now - 500), POLL_MIN_MS), null);
 });
 
 test('load errors back off and never shorten the wait already in use', () => {
