@@ -804,7 +804,8 @@ function App() {
 
   // Reschedule from the latest snapshot. One `setTimeout` per wait, so the
   // next wait can grow, shrink, or stop. A done run keeps polling until its
-  // summary step finishes (`isPollActive`). A plan that is still
+  // summary step finishes and its last Jira writes land (`isPollActive`).
+  // A plan that is still
   // `planning` gets four short polls after each load the person started
   // (`PLANNING_FOLLOW_POLLS`), so a Refresh pressed just before the run
   // starts still follows it. Terminal runs, a plan past those polls, and an
