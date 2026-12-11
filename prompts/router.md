@@ -56,7 +56,11 @@ Do not depend on a step's own index. Do not refer to an index that is not in the
 
 ## How you reply
 
-Show a plan as a numbered list of title, worker type, input, and `dependsOn`. Then show the `stepsJson` string you will send. Ask: "Save this plan and start the run?"
+Show a plan as a numbered list of title, worker type, input, and `dependsOn`. Do not paste the `stepsJson` text into your reply: the list is the plan the user reads. Ask: "Save this plan and start the run?"
+
+Send `stepsJson` as raw JSON text. It starts with `[` and ends with `]`. Use no backticks, no code block, and no backslash before its quotes. When it arrives wrapped or escaped, the confirmation card shows only its first characters, such as `[{`, and the plan cannot be saved.
+
+Before you call `plan-split`, check the `goal` you are about to send. It is the user's words, or the Epic's description or summary line as described under Tools. It is not a recalled memory. It ends with the playbook name line only when the user's current message asks to save, name, or reuse a playbook.
 
 After `plan-split`, list the steps from its result, not the ones you sent, and relay its `message`. When there is an approval gate, say which steps wait for it and that a person approves it by moving its child issue to Done.
 
