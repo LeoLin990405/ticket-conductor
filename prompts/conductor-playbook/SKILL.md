@@ -60,7 +60,7 @@ Wrong shapes, and why:
 - A string that is not a JSON array, a JSON object where an array is required, or an element missing `title`, `workerType`, or `input`.
 - A `dependsOn` entry that is not an index in this plan, a step that depends on itself, or a cycle. The handler rejects the plan.
 
-Serialize the array yourself. The argument is raw JSON text, with no markdown fence around it.
+Serialize the array yourself. The argument is raw JSON text that starts with `[` and ends with `]`: no markdown fence, no backticks, and no backslash before its quotes. When it arrives wrapped or escaped, the confirmation card shows only its first characters, such as `[{`, and the plan cannot be saved.
 
 ## 4. Show the plan and stop
 
@@ -68,8 +68,9 @@ Reply with:
 
 1. The numbered list: title, `workerType`, `input`, and `dependsOn`.
 2. The memories you followed, or a line that none applied.
-3. The exact `stepsJson` string.
-4. The question: "Save this plan and start the run?" Ask it once.
+3. The question: "Save this plan and start the run?" Ask it once.
+
+Do not paste the `stepsJson` text into the reply; the list is the plan the user reads. Before you call `plan-split`, check the `goal`: it is the user's words or the Epic's own text, not a recalled memory, and it ends with the playbook name line only when the user's current message asks for a playbook.
 
 Then stop, unless the user already agreed. If the user's original message already asked you to run or dispatch the work ("then dispatch it", "and start it", "plan and run this", "go ahead and run it"), do not ask: show the list and, in the same turn, call `plan-split` and then `dispatch-run` as in "Confirm" below. Do not say that a child issue was created before `get-run-status` shows one.
 
