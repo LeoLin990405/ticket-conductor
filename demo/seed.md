@@ -172,6 +172,8 @@ Every live-test leftover on one-atlas-wbha.atlassian.net, from the status log in
 
 **This list is not a confirmation to delete anything.** Every deletion on the site needs the owner's explicit confirmation, given on the day, naming what is deleted (for example "delete PAY-7 to PAY-13"). Nothing on this page grants that.
 
+**Done on 2026-12-11 (owner's choices on the day).** The TMG project, with TMG-1 to TMG-17 and their comments, was deleted to the Jira trash (`DELETE /rest/api/3/project/TMG?enableUndo=true`); it can be restored until 2027-02-09. Everything else on this page stays: PAY-7 to PAY-187 ("Leave them": the owner's account is a Jira admin but has no Delete or Archive permission in PAY, getting one is a permission change, and none of these issues appears in a shot, since the recording uses PAY-188 and its research finds PAY-2 to PAY-5), MOBL-58 to MOBL-64, MSD-19 to MSD-30, and the comments on PAY-1 (87) and PAY-2 (6). The app's storage for TMG (runs, decision `0ef455a4`, the Proposed lesson) stays too; nothing reads it unless a project with the key TMG exists again.
+
 ### What each action means
 
 | Action | Where it applies | Can it be undone? |
@@ -221,7 +223,7 @@ All of these were created by runs or by hand for live tests. Each needs a perman
 | MOBL-58 to MOBL-64 | `c7253dd0` on MOBL-52 | 2026-12-04 (non-demo Epics) |
 | MSD-19 to MSD-24 | `a3652508` on MSD-4 | 2026-12-04 (non-demo Epics) |
 | MSD-25 to MSD-30 | `e4a16fd2` on MSD-4 | 2026-12-04 (non-demo Epics) |
-| Project TMG with TMG-1 to TMG-15 | `6bcdf8c6` (crashed step, retried by the watchdog, finished) and `8ebf0c05` (failed) on TMG-1; TMG-4 to TMG-12 from runs `88735d8c`, `dc9813a3`, `5937444d`, `7b4e2b24`, `845cc376` and `1145aa59` (#176, #177 and #179 checks and the chaos drill, 2026-12-09); TMG-13 to TMG-15 from the smoke runs `a991ae7d`, `92ed3e17` and `0fb3e1eb` (#187 and #188 checks, 2026-12-09) | Owner items done on request, 2026-12-04 (night); 2026-12-09 entry in docs/milestones.md |
+| Project TMG with TMG-1 to TMG-17 (deleted to the trash on 2026-12-11) | `6bcdf8c6` (crashed step, retried by the watchdog, finished) and `8ebf0c05` (failed) on TMG-1; TMG-4 to TMG-12 from runs `88735d8c`, `dc9813a3`, `5937444d`, `7b4e2b24`, `845cc376` and `1145aa59` (#176, #177 and #179 checks and the chaos drill, 2026-12-09); TMG-13 to TMG-15 from the smoke runs `a991ae7d`, `92ed3e17` and `0fb3e1eb` (#187 and #188 checks, 2026-12-09) | Owner items done on request, 2026-12-04 (night); 2026-12-09 entry in docs/milestones.md |
 
 PAY-7 to PAY-187 is 181 issues, every key in that range. PAY-21 and PAY-46 change how runs on the seed behave (a spawned wave on PAY-1, a pause for review on PAY-2), and no shot in docs/VIDEO.md needs either. Section 4a still allows keeping them if the owner wants the spawn or ask shot.
 
