@@ -40,9 +40,10 @@ Jira as the ledger · one confirm before anything is created · idempotent Jira 
 > consumers, the watchdog, the flight recorder, and the simulation harness are in this repository.
 > The flows below ran live on a development site from 2026-12-03 to 2026-12-09 with the model off;
 > the last checks were the chaos drill (run `1145aa59`) and undo on 2026-12-09 (see
-> [`docs/milestones.md`](docs/milestones.md)). **Production is 2.10.0** (main 886e757, deployed
-> 2026-12-09), the build judges install, the same code as development 5.70.0. It has no production
-> installation yet, and the installation link goes on the Devpost page when it is shared.
+> [`docs/milestones.md`](docs/milestones.md)). **Production is 2.11.0** (main 1b387b5, deployed
+> 2026-12-11 UTC), the build judges install, the same code as development 5.72.0. It is installed
+> only on the owner's own test sites, where plan, dispatch and the approval gate ran on 2026-12-10,
+> and the installation link goes on the Devpost page when it is shared.
 
 ## ✨ Features
 
@@ -243,7 +244,7 @@ forge tunnel                                                                    
 
 > [!WARNING]
 > **Production is the owner's.** Each production deploy needs the owner's word; the first was on
-> 2026-12-03 so judges get an installation link, and the latest is 2.10.0 on 2026-12-09 (main 886e757).
+> 2026-12-03 so judges get an installation link, and the latest is 2.11.0 on 2026-12-11 UTC (main 1b387b5).
 > Production runs with `CONDUCTOR_LLM=off` and `CONDUCTOR_APP_ENV=production`, and has no
 > `DEV_WEBTRIGGER_SECRET`. Agents still deploy to
 > development only, as [`docs/AGENTS-PROTOCOL.md`](docs/AGENTS-PROTOCOL.md) says.
@@ -353,7 +354,7 @@ The boundaries below are the ones the design and the tests actually enforce.
 | Agents | Forge has no agent-to-agent call, so workers are queue consumers and are not presented as agents |
 | `rovo:mcp` | Preview, one module per app; external clients are disabled until a site admin enables them |
 | Live evidence | Several scenarios in [`tests/scenarios/`](tests/scenarios) say "not yet run live"; the repo does not claim otherwise |
-| Distribution | Production first deployed 2026-12-03, now 2.10.0 (2026-12-09, main 886e757); sharing is on (Jira). No site has installed production yet, and the installation link is not shared yet; it goes on the Devpost form. No Marketplace publish |
+| Distribution | Production first deployed 2026-12-03, now 2.11.0 (2026-12-11 UTC, main 1b387b5); sharing is on (Jira). Production is installed only on the owner's test sites, and the installation link is not shared yet; it goes on the Devpost form. No Marketplace publish |
 
 Roadmap, taken from [`docs/milestones.md`](docs/milestones.md) and [`docs/novelty.md`](docs/novelty.md):
 
@@ -361,6 +362,7 @@ Roadmap, taken from [`docs/milestones.md`](docs/milestones.md) and [`docs/novelt
 - [x] Enable `rovo:mcp` for one external client and confirm `tools/list` (2026-12-04)
 - [ ] Finish the live end-to-end pass on the demo site (M4). Happy path passed on 2026-12-03; a full dress rehearsal of the recording ran on 2026-12-07, and its defects were fixed in #151 to #179 and checked on development
 - [x] Deploy main to production so judges get #135 to #188 (2.10.0, 2026-12-09)
+- [x] Redeploy with the panel poll fix and the research "Note:" fix, #195 and #197 (2.11.0, 2026-12-11 UTC)
 - [x] `approval` DAG nodes and risk-triggered gates (novelty #5), covered in simulation
 - [x] `result.before` on a transition, so undo can restore the status
 - [ ] `setFields` and `restoreFields` (not in `EFFECT_KINDS`; see [`docs/freeze.md`](docs/freeze.md))

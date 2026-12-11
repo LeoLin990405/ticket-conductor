@@ -22,9 +22,9 @@ Jira 即账本 · 确认后才创建 · Jira 副作用幂等 · Watchdog 自动�
 > **当前状态。** Codegeist 2026 参赛作品。两个 agent、七个 action、两个队列 consumer、Watchdog、
 > Flight Recorder 与模拟测试框架都在本仓库里。2026-12-03 到 2026-12-09 期间各流程都在一个 development
 > 站点上 live 跑通过（见 [`docs/milestones.md`](docs/milestones.md)），最后一次是 2026-12-09 的混沌演练
-> （run `1145aa59`）和 undo。production 2.10.0（2026-12-09 从 main 886e757 部署，与 development 5.70.0
-> 同一份代码）以 `CONDUCTOR_LLM=off` 运行，也就是评委安装的那个构建，#135 到 #188 的改动都已在里面。
-> production 目前还没有任何安装，安装链接分享出来后会放在 Devpost 页面上。
+> （run `1145aa59`）和 undo。production 2.11.0（2026-12-11 UTC 从 main 1b387b5 部署，与 development 5.72.0
+> 同一份代码）以 `CONDUCTOR_LLM=off` 运行，也就是评委安装的那个构建，#135 到 #188 以及 #195、#197 的修复都已在里面。
+> production 目前只装在所有者自己的测试站点上，2026-12-10 在那里跑通了计划、派发和审批门；安装链接分享出来后会放在 Devpost 页面上。
 
 ## ✨ 特性
 
@@ -188,7 +188,7 @@ forge tunnel                                                                    
 
 > [!WARNING]
 > **Production 归项目所有者。** 每次 production 部署都需要所有者同意；第一次是 2026-12-03，为了让评委
-> 能拿到安装链接，最近一次是 2026-12-09 的 2.10.0（main 886e757）。production 以 `CONDUCTOR_LLM=off` 和
+> 能拿到安装链接，最近一次是 2026-12-11 UTC 的 2.11.0（main 1b387b5）。production 以 `CONDUCTOR_LLM=off` 和
 > `CONDUCTOR_APP_ENV=production` 运行，没有设置
 > `DEV_WEBTRIGGER_SECRET`。agent 仍然只部署到 development，如
 > [`docs/AGENTS-PROTOCOL.md`](docs/AGENTS-PROTOCOL.md) 所述。
@@ -295,7 +295,7 @@ npm run lint                # forge lint；需要 FORGE_EMAIL 与 FORGE_API_TOKE
 | Agent | Forge 没有 agent-to-agent 调用，所以 worker 是队列 consumer，不会被包装成 agent |
 | `rovo:mcp` | Preview，每个 app 一个；外部客户端默认关闭，需站点管理员开启 |
 | 实测证据 | [`tests/scenarios/`](tests/scenarios) 里多个场景标注 "not yet run live"，仓库不会给出相反的说法 |
-| 分发 | production 于 2026-12-03 首次部署，现为 2.10.0（2026-12-09）；Jira 已开启向任何人分享（Sharing with anyone）。production 还没有站点安装，安装链接也还没分享，之后会填进 Devpost 表单。没有发布到 Marketplace |
+| 分发 | production 于 2026-12-03 首次部署，现为 2.11.0（2026-12-11 UTC）；Jira 已开启向任何人分享（Sharing with anyone）。production 只装在所有者的测试站点上，安装链接也还没分享，之后会填进 Devpost 表单。没有发布到 Marketplace |
 
 路线图来自 [`docs/milestones.md`](docs/milestones.md) 与 [`docs/novelty.md`](docs/novelty.md)：
 
