@@ -51,7 +51,7 @@ import { maybeReviewWave } from './leadLoop.js';
 import { workSteps } from './digest.js';
 import { planCardFromSteps, previewBlastRadius } from '../blast/preview.js';
 import { isApprovalGate } from './approval.js';
-import { applyRunBudget, commitRunBudget } from './budget.js';
+import { commitRunBudget, restartRunClock } from './budget.js';
 
 /**
  * Statuses after which a run must not change again in WP3.
@@ -417,14 +417,14 @@ export async function startRun(runId, overrides) {
       steps,
       planCard: planCardFromSteps(steps),
     });
-    // Refresh elapsed on the write this transition already does. The
-    // simulator clock is `dependencies.now`. No second KVS write.
+    // Start the run's wall clock now, on the write this transition already
+    // does (no second KVS write). The time the plan waited in `planning` for
+    // Dispatch is not run time, so it does not count against the 96-minute
+    // cap or show on the panel badge (`restartRunClock`). The simulator
+    // clock is `dependencies.now`.
     const runningRun = await patchRun(dependencies.store, runId, {
       status: 'running',
-      budget: applyRunBudget(run.budget, {
-        now: dependencies.now(),
-        startedAt: run.createdAt,
-      }),
+      budget: restartRunClock(run.budget, dependencies.now()),
     });
 
     // Wave 1 is the plan itself. The event is written once: a second

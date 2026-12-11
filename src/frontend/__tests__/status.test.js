@@ -169,11 +169,14 @@ test('sub-agent lines show the brief and stay empty without one', () => {
 test('empty panel copy tells a Jira user how to start a run', () => {
   const copy = emptyRunCopy();
   assert.equal(copy.header, 'Nothing planned for this Epic yet');
-  // Where to start: the issue's Agents menu or Rovo chat, the agent's
-  // name, and the starter chip, exactly as manifest.yml spells them.
-  assert.match(copy.description, /Agents menu/);
-  assert.match(copy.description, /Rovo chat/);
+  // Where to start: Ask Rovo and its agent picker, the agent's name, and
+  // the starter chip, exactly as manifest.yml spells them. Not the issue's
+  // Agents menu, which opens a session that plans by itself.
+  assert.match(copy.description, /click Ask Rovo, pick Ticket Conductor in the agent picker/);
+  assert.doesNotMatch(copy.description, /Agents menu/);
   assert.match(copy.description, /Ticket Conductor/);
+  // A site without Rovo: say why the button is missing and what to do.
+  assert.match(copy.description, /This site does not have Rovo yet: a site admin can turn it on, or install the app on a site that has Rovo\.$/);
   assert.match(copy.description, /"Plan and run this Epic"/);
   // The two confirmation cards, by their titles.
   assert.match(copy.description, /Plan split card/);

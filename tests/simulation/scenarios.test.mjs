@@ -2553,16 +2553,27 @@ testSerial('a run stores its step, model, and wall-clock budget', async () => {
     assert.equal(Object.hasOwn(plannedRun, 'eta'), false);
     assert.equal(Object.hasOwn(plannedRun, 'etaMs'), false);
 
-    const advanced = 5 * 60 * 1000;
-    world.clock.advance(advanced);
+    // The plan waits five minutes for Dispatch. That wait is review time,
+    // not run time: Dispatch starts the wall clock again (`restartRunClock`).
+    // Before, it counted, and a 25-second run read "7 min of 96 min used"
+    // (production 2.10.0, run c5e2df60, 2026-12-10).
+    const waited = 5 * 60 * 1000;
+    world.clock.advance(waited);
+    const dispatchedAt = world.clock.now;
     const dispatched = await world.invoke('dispatch-run', { runId: planned.runId });
     assert.equal(dispatched.ok, true, dispatched.error);
     const running = await world.store.getRun(planned.runId);
     assert.equal(running.status, 'running');
-    assert.equal(running.budget.elapsedMs, advanced);
+    assert.equal(running.budget.elapsedMs, 0);
+    assert.equal(running.budget.startedAt, dispatchedAt);
+    assert.equal(running.budget.startedAt, plannedRun.createdAt + waited);
     assert.equal(running.budget.usedSteps, 2);
     assert.equal(running.budget.usedModelCalls, 0);
 
+    // Two minutes of run time pass before the steps run. The model calls
+    // write the budget with that clock, so it is what the run reports.
+    const advanced = 2 * 60 * 1000;
+    world.clock.advance(advanced);
     await world.drain();
     const finished = await world.store.getRun(planned.runId);
     assert.equal(finished.status, 'done');

@@ -184,7 +184,7 @@ Plan a run for PAY-188 from the playbook refund-checks. Save the plan. Do not st
 
 - **Chat.** None. Open Ask Rovo and the agent picker so the starter "Plan and run this Epic" is visible.
 - **Off chat.** Decision 1 first. Open the Epic with no run.
-- **Expect.** `emptyRunCopy`: header "Nothing planned for this Epic yet". Description: "To start, open the Agents menu on this issue (or Rovo chat), pick Ticket Conductor, and choose "Plan and run this Epic". It shows a plan first. Confirm the Plan split card to save it and the Dispatch run card to start it. Nothing is created in Jira before Dispatch run. Then press Refresh to follow the steps here."
+- **Expect.** `emptyRunCopy`: header "Nothing planned for this Epic yet". Description: "To start, click Ask Rovo, pick Ticket Conductor in the agent picker, and choose "Plan and run this Epic". It shows a plan first. Confirm the Plan split card to save it and the Dispatch run card to start it. Nothing is created in Jira before Dispatch run. Then press Refresh to follow the steps here. No Ask Rovo button, or no Ticket Conductor in the picker? This site does not have Rovo yet: a site admin can turn it on, or install the app on a site that has Rovo."
 
 ### 2. Blast card, under the threshold (22 s)
 
