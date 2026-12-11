@@ -23,6 +23,7 @@ import {
   isWithinRunBudget,
   noteModelResult,
   readRunBudget,
+  restartRunClock,
 } from '../budget.js';
 
 const STARTED = 1_700_000_000_000;
@@ -212,4 +213,33 @@ test('a budget missing a counter is rejected', async () => {
   });
   assert.equal(kept.budget.usedSteps, 1);
   assert.deepEqual(kept.budget.chaos, stored.budget.chaos);
+});
+
+test('restartRunClock starts the wall clock at dispatch and keeps every counter', () => {
+  // A plan saved at STARTED waits six minutes for Dispatch (production
+  // 2.10.0, run c5e2df60, 2026-12-10). The wait is not run time.
+  const dispatchAt = STARTED + 6 * 60 * 1000;
+  const saved = {
+    ...applyRunBudget(initialRunBudget(STARTED), { steps: 3, calls: 1, tokens: 36, now: STARTED + 2000 }),
+    chaos: { injected: 1, healed: 1, duplicateWrites: 0 },
+    effects: { deduped: 2 },
+  };
+  const started = restartRunClock(saved, dispatchAt);
+  assert.equal(started.startedAt, dispatchAt);
+  assert.equal(started.elapsedMs, 0);
+  // Counters and the stored tallies come through unchanged, in the same
+  // key order as any other budget write, so the row keeps its shape.
+  assert.equal(started.usedSteps, 3);
+  assert.equal(started.usedModelCalls, 1);
+  assert.equal(started.usedTokens, 36);
+  assert.deepEqual(started.chaos, saved.chaos);
+  assert.deepEqual(Object.keys(started), Object.keys(applyRunBudget(saved, { now: dispatchAt })));
+  assert.equal(isWithinRunBudget(started), true);
+  // Time after Dispatch counts from the new start.
+  assert.equal(applyRunBudget(started, { now: dispatchAt + 25_000 }).elapsedMs, 25_000);
+  // An old row with no budget gets a fresh one that starts at Dispatch.
+  const fresh = restartRunClock(undefined, dispatchAt);
+  assert.equal(fresh.startedAt, dispatchAt);
+  assert.equal(fresh.elapsedMs, 0);
+  assert.equal(fresh.usedSteps, 0);
 });

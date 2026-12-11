@@ -52,7 +52,7 @@ test('empty state: says where to start in Rovo and which two cards to confirm', 
   assert.equal(copy.header, 'Nothing planned for this Epic yet');
   assert.equal(
     copy.description,
-    'To start, open the Agents menu on this issue (or Rovo chat), pick Ticket Conductor, and choose "Plan and run this Epic". It shows a plan first. Confirm the Plan split card to save it and the Dispatch run card to start it. Nothing is created in Jira before Dispatch run. Then press Refresh to follow the steps here.',
+    'To start, click Ask Rovo, pick Ticket Conductor in the agent picker, and choose "Plan and run this Epic". It shows a plan first. Confirm the Plan split card to save it and the Dispatch run card to start it. Nothing is created in Jira before Dispatch run. Then press Refresh to follow the steps here. No Ask Rovo button, or no Ticket Conductor in the picker? This site does not have Rovo yet: a site admin can turn it on, or install the app on a site that has Rovo.',
   );
 });
 

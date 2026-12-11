@@ -300,18 +300,24 @@ function outputSize(bytes) {
  * Empty panel: this Epic has no run yet.
  *
  * The words follow what a judge sees in Jira and Rovo: the agent is
- * "Ticket Conductor" in the issue's Agents menu and in Rovo chat, the
- * starter chip is "Plan and run this Epic", and the two confirmation cards
- * are titled "Plan split" and "Dispatch run" (the action names in
- * `manifest.yml`). An Epic with no run does not poll, so the last
- * sentence points at Refresh.
+ * "Ticket Conductor" in the Ask Rovo agent picker, the starter chip is
+ * "Plan and run this Epic", and the two confirmation cards are titled
+ * "Plan split" and "Dispatch run" (the action names in `manifest.yml`). An
+ * Epic with no run does not poll, so it points at Refresh.
+ *
+ * It names Ask Rovo, not the issue's Agents menu: the Agents menu opens an
+ * autonomous session that plans by itself (docs/DEVPOST.md, Try it, step
+ * 3). The last two sentences are for a site without Rovo. On 2026-12-10 a
+ * production install on such a site showed this panel with no Ask Rovo
+ * button and no Agents menu, and the old text sent the reader to a menu
+ * that was not there.
  *
  * @returns {{header: string, description: string}}
  */
 export function emptyRunCopy() {
   return {
     header: 'Nothing planned for this Epic yet',
-    description: 'To start, open the Agents menu on this issue (or Rovo chat), pick Ticket Conductor, and choose "Plan and run this Epic". It shows a plan first. Confirm the Plan split card to save it and the Dispatch run card to start it. Nothing is created in Jira before Dispatch run. Then press Refresh to follow the steps here.',
+    description: 'To start, click Ask Rovo, pick Ticket Conductor in the agent picker, and choose "Plan and run this Epic". It shows a plan first. Confirm the Plan split card to save it and the Dispatch run card to start it. Nothing is created in Jira before Dispatch run. Then press Refresh to follow the steps here. No Ask Rovo button, or no Ticket Conductor in the picker? This site does not have Rovo yet: a site admin can turn it on, or install the app on a site that has Rovo.',
   };
 }
 

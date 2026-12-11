@@ -308,6 +308,34 @@ export function noteModelResult(meter, result) {
 }
 
 /**
+ * The budget a run gets when it is dispatched: the same counters, and the
+ * wall clock started again at `now`.
+ *
+ * Why: `startedAt` is first set when the plan is saved (`initialRunBudget`
+ * on `createRun`). A plan can wait in `planning` for minutes before a person
+ * confirms Dispatch, and that wait is not run time. Counting from the save
+ * made a run that worked for 25 seconds read "7 min of 96 min used" on the
+ * panel badge (production 2.10.0, run c5e2df60, 2026-12-10: the plan waited
+ * about six minutes for Dispatch). The 96-minute cap is eight steps of 12
+ * minutes, so it should measure the run, not the review before it.
+ *
+ * Only the two clock values change. Model calls, tokens, steps, and the
+ * stored `chaos` and `effects` tallies are kept as they are, in the same key
+ * order (`applyRunBudget`), so the row has the same keys and no new field.
+ *
+ * @param {unknown} budget Stored budget, or anything an old row might have.
+ * @param {number} now Epoch ms of the dispatch, from the caller's clock.
+ * @returns {RunBudget}
+ */
+export function restartRunClock(budget, now) {
+  const start = Number.isFinite(now) ? Math.trunc(now) : 0;
+  // `applyRunBudget` normalises an old or partial row first. Then the clock
+  // values are replaced; every other field comes through unchanged.
+  const normalised = applyRunBudget(budget, { startedAt: start, now: start });
+  return { ...normalised, elapsedMs: 0, startedAt: start };
+}
+
+/**
  * @param {unknown} budget Stored budget, or anything an old row might have.
  * @param {{steps?: number, calls?: number, tokens?: number, now?: number, startedAt?: number}} [delta]
  * @returns {RunBudget}
