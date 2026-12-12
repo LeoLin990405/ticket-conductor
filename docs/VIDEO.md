@@ -8,7 +8,7 @@ The picture is the seeded Payments project in [demo/seed.md](../demo/seed.md). E
 
 <!-- narration:start -->
 
-Ticket Conductor turns one Rovo chat on a Jira Epic into a supervised run. Jira stays the ledger. The Router plans and enqueues.
+An agent that writes to Jira is hard to trust. You cannot see what it will change, stop it halfway, or take a change back. Ticket Conductor turns one Rovo chat on a Jira Epic into a supervised run, and Jira stays the ledger.
 
 The Router may call only plan-split, dispatch-run, get-run-status, recall-memory, record-decision, replay-run, and fork-run.
 
@@ -28,7 +28,7 @@ I go back to the lesson and press Accept. The next plan starts with check-deps, 
 
 A separate development proof arms three faults on one research step. The panel line then reads three injected, three healed, zero duplicate writes. One child. One comment.
 
-One chat. A card before the writes. A lesson that changes the next plan. A named playbook the next plan reuses. A research hint names one person and assigns nobody. A gate opened by moving the child. A budget and an ETA. An undo that keeps the issue. A replay that adds nothing.
+You see every write before it happens, a person opens the gate, and undo takes the changes back. A lesson and a playbook shape the next plan. A hint names one person and assigns nobody.
 
 <!-- narration:end -->
 
