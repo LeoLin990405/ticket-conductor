@@ -71,7 +71,7 @@ Learned on 2026-12-06 (status log, "Router goal fix, checked live").
 - **Refresh follows the newest run.** Since #153, Refresh loads the newest run on the Epic without a page reload: after Plan split, after Dispatch, and after a new failing run (seen live on main b92b452, 2026-12-07). A run picked under "Runs on this Epic" stays on the panel until you pick another or reload the page. Before #153, Refresh kept the run already shown.
 - **Jira's floating "N new comments" button can cover the panel.** Click it away, or reload the page, before you film a panel shot.
 - **Open a new chat each recording day.** Older chats on PAY-1 and PAY-188 may hold unconfirmed Plan split cards. Never confirm one of them.
-- **The agent cannot read the Epic.** It sees the key and the summary line only. A bare "Plan and run this Epic." is meant to make the goal the summary line, but on 2026-12-06 the agent still built the goal from a recalled decision on PAY-1 and, before the router example was removed, used another Epic's title. So every planning line below states the goal and the Epic key, and you read the goal on the Plan split card before you confirm it. If it is not the goal you typed, Cancel and send "Use exactly this goal: …". The owner decided on 2026-12-06 to keep it this way: `plan-split` does not read the Epic during the freeze.
+- **The agent cannot read the Epic.** It sees the key and the summary line only. A bare "Plan and run this Epic." is meant to make the goal the summary line, but on 2026-12-06 the agent still built the goal from a recalled decision on PAY-1 and, before the router example was removed, used another Epic's title. So every planning line below states the goal and the Epic key, and you read the goal on the Plan split card before you confirm it. If it is not the goal you typed, Cancel and send "Use exactly this goal: …". The card is Rovo's own rendering of the action input and can reword it: on 2026-12-12 one L1 card on TCS-1 read "Refunds will be idempotent on the payment ID, create one ledger line, and keep the original line through a webhook", and the saved run's panel heading was the typed goal word for word. So a card whose goal says the same thing in other words can be confirmed; then read the panel heading. If the heading is not the typed goal, the lesson shots will not match: plan again in a new chat. The owner decided on 2026-12-06 to keep it this way: `plan-split` does not read the Epic during the freeze.
 - **A goal that matches a saved playbook exactly is replaced by that playbook's steps.** On 2026-12-06 the goal "Ship payment refunds" seeded the saved playbook `payment-refunds-ship` (six steps plus the gate) instead of the five steps typed. The goal below does not match a known playbook.
 - **Cancel a card that adds a playbook you did not ask for.** On 2026-12-09 (development 5.70.0, TMG-1) the agent ended the goal with "[Conductor playbook name] invoice-csv-export" for a request that never named a playbook, although the router says not to; confirming it would save a playbook. Only shot 15 asks for one. On any other card, if the goal carries a "[Conductor playbook name]" line, Cancel and open a new chat (after a Cancel that chat sent the same card again), then paste the line again. Also cancel a card whose Steps read only `` `[{\ ``.
 - **A decision on a research step is fine.** The agent may copy a recalled decision onto a research step's JQL as ". Constraint: …". Since #187 the worker drops it before the search, so the card is safe to confirm (seen live on run `92ed3e17`).
@@ -173,8 +173,10 @@ Plan a run for PAY-188 with 2 steps and save it as a playbook named refund-check
 **L8**, reuse the playbook, saved:
 
 ```text
-Plan a run for PAY-188 from the playbook refund-checks. Save the plan. Do not start it yet.
+Plan a run for PAY-188 that reuses the playbook named refund-checks. Goal: Check the refund API against the capture dependency. Save the plan. Do not start it yet.
 ```
+
+Changed on 2026-12-12 after a rehearsal on TCS-1 (development 5.73.0). The old line, "Plan a run for … from the playbook …", gave a Plan split card whose goal was that sentence, with no playbook line and five steps the agent made up; that card was cancelled. The line above names the goal of L7 as well, so the plan finds the playbook by name and by its goal. Its card read "Playbook: refund-checks-rehearsal" and still listed made-up steps, but the saved run `e56f8955` had the playbook's two steps, the second waiting for the first. Confirm it and film the panel, not the card's step list.
 
 `refund-checks` is a new name. Playbooks saved on PAY before 12-06 (`refund-shipping` in the 12-05 to 12-10 entry) are not reused unless named.
 
@@ -288,7 +290,7 @@ Plan a run for PAY-188 from the playbook refund-checks. Save the plan. Do not st
 ### 15. Named playbook (12 s)
 
 - **Chat.** L7 and confirm both cards; wait for R4 to reach Done. Then L8 and confirm the Plan split card.
-- **Expect.** The second plan's graph is the two steps of R4, the second waiting for the first. The panel heading shows the goal without the `[Conductor playbook name]` line. No Confluence page.
+- **Expect.** The second plan's graph is the two steps of R4, the second waiting for the first. The panel heading shows the goal without the `[Conductor playbook name]` line. No Confluence page. The Plan split card may list steps the agent made up: the server replaces them with the playbook's steps (seen on 2026-12-12, run `e56f8955` on TCS-1, see L8). Keep the card off screen or short, and cut to the panel.
 - **Variable.** If the agent asks for a playbook name, answer `refund-checks`. If the second plan shows the steps the agent made up instead of R4's, the name did not match; ask again with the exact name.
 
 ### 16. Assignee hint (10 s)
