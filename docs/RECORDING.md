@@ -290,7 +290,7 @@ Changed on 2026-12-12 after a rehearsal on TCS-1 (development 5.73.0). The old l
 ### 15. Named playbook (12 s)
 
 - **Chat.** L7 and confirm both cards; wait for R4 to reach Done. Then L8 and confirm the Plan split card.
-- **Expect.** The second plan's graph is the two steps of R4, the second waiting for the first. The panel heading shows the goal without the `[Conductor playbook name]` line. No Confluence page. The Plan split card may list steps the agent made up: the server replaces them with the playbook's steps (seen on 2026-12-12, run `e56f8955` on TCS-1, see L8). Keep the card off screen or short, and cut to the panel.
+- **Expect.** The second plan's graph is the two steps of R4, the second waiting for the first. The panel heading shows the goal without the `[Conductor playbook name]` line. No Confluence page. The Plan split card may list steps the agent made up: the server replaces them with the playbook's steps (seen on 2026-12-12, run `e56f8955` on TCS-1, see L8). Keep the card off screen or short, and cut to the panel. Send L8 once R4 reads Done: since the fix after production 2.13.0, a plan that names a playbook reads the project's memories fresh. Before it, a reuse sent within about a minute of the run finishing could miss the playbook (seen on production 2.13.0, 2026-12-12); if the panel shows steps other than R4's two, wait a minute and send L8 again in a new chat.
 - **Variable.** If the agent asks for a playbook name, answer `refund-checks`. If the second plan shows the steps the agent made up instead of R4's, the name did not match; ask again with the exact name.
 
 ### 16. Assignee hint (10 s)
