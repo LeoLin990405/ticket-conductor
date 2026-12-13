@@ -332,7 +332,16 @@ export async function planSplit(payload, context, overrides) {
   // caches it for a minute, so this scan does not add a KVS read on a plan
   // that was going to recall lessons anyway. Do not pass `fresh`: a fresh
   // read would bill the query twice.
-  const projectMemories = await store.listMemoriesByProject(projectKey);
+  // Except when the user named a playbook. The step worker saves a playbook
+  // when its run finishes, in another function instance, so this instance's
+  // list can be up to a minute older than the save. Live on production
+  // 2.13.0, a reuse sent seconds after the run finished missed the playbook
+  // and kept the agent's invented steps. The fresh read refreshes the cache,
+  // so the recall below still reads it from memory, not from KVS.
+  const projectMemories = await store.listMemoriesByProject(
+    projectKey,
+    explicitName ? { fresh: true } : undefined,
+  );
   // Expiry uses the caller's clock when the simulator passed one. The
   // schedule clock below needs the run, which does not exist yet.
   const playbookNow = typeof overrides?.now === 'function' ? overrides.now() : Date.now();
