@@ -7,10 +7,10 @@
  * checks four things:
  *
  * - The Devpost section headings are present and each one has a body.
- *   The install line in Try it is still the blank placeholder.
- * - The page has no http URL. The judge install link is filled later,
- *   in the same change that updates this test. A pasted site URL would
- *   read as a live result, and live end-to-end testing has not run.
+ *   The Try it section includes the production install link once.
+ * - Only the allowlisted demo video and production Forge install URLs
+ *   are present; arbitrary http URLs and `.atlassian.net` site hostnames
+ *   remain forbidden.
  * - Every inline code span (the text between single backticks, not a
  *   fenced block) that is an action or module key, or a function name,
  *   exists in manifest.yml or under src/.
@@ -147,12 +147,17 @@ const REQUIRED_FUNCTIONS = Object.freeze([
 const BUDGET_PATH = 'tests/simulation/budget.mjs';
 
 /**
- * Exact install line. Parentheses, not a URL and not a bracket the
- * submitter could mistake for a link to fill in with a guess.
+ * Prefix for the production install line in Try it, plus allowlisted
+ * public submission URL prefixes allowed in DEVPOST.md.
  *
  * @constant {string}
  */
-const INSTALL_LINE = 'Install link: (blank)';
+const INSTALL_LINK_PREFIX =
+  'Install link: https://developer.atlassian.com/console/install/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd?';
+const ALLOWED_URLS = Object.freeze([
+  'https://youtu.be/3auU3Jbpp2A',
+  'https://developer.atlassian.com/console/install/bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd?',
+]);
 
 /**
  * Roots a backticked path is allowed to start with. A span that starts
@@ -446,7 +451,7 @@ function statedSupervisorOnly(section) {
   return keysInList(match[1]);
 }
 
-test('devpost draft has the form sections and a blank install link', () => {
+test('devpost draft has the form sections, production install link, and demo video', () => {
   const markdown = readFileSync(join(root, 'docs/DEVPOST.md'), 'utf8');
   const plain = withoutFences(markdown);
 
@@ -456,21 +461,26 @@ test('devpost draft has the form sections and a blank install link', () => {
   }
 
   const tryIt = sectionBody(markdown, 'Try it');
-  assert.ok(
-    tryIt.split('\n').some((line) => line.trim() === INSTALL_LINE),
-    `Try it must contain a line that is exactly ${INSTALL_LINE}`,
-  );
-  // The notes may repeat the same placeholder. A second line in Try it
-  // would mean one of them was filled in and the other left behind.
+  const installLines = tryIt
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith(INSTALL_LINK_PREFIX) && line.endsWith('&product=jira'));
   assert.equal(
-    tryIt.split('\n').filter((line) => line.trim() === INSTALL_LINE).length,
+    installLines.length,
     1,
-    'Try it should contain the blank install line once',
+    `Try it must contain the production install link line once (${INSTALL_LINK_PREFIX}...&product=jira)`,
   );
-  assert.ok(plain.includes(INSTALL_LINE), 'install placeholder was removed');
+  assert.equal(plain.includes('Install link: (blank)'), false, 'blank install placeholder must be removed');
 
-  // A filled link, including one hidden in the notes, is a live-site claim.
-  assert.equal(/https?:\/\//i.test(plain), false, 'DEVPOST.md must not contain an http URL');
+  // Only the live demo video and production Forge install URLs are allowed.
+  const urls = plain.match(/https?:\/\/[^\s)]+/gi) || [];
+  assert.ok(urls.length >= 2, 'DEVPOST.md should include both the demo video and production install URLs');
+  for (const url of urls) {
+    assert.ok(
+      ALLOWED_URLS.some((prefix) => url.startsWith(prefix)),
+      `unexpected URL in DEVPOST.md: ${url}`,
+    );
+  }
   assert.equal(/atlassian\.net/i.test(plain), false, 'DEVPOST.md must not name a site hostname');
 
   assert.match(plain, /verified in the simulation harness/);

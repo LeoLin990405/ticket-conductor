@@ -12,7 +12,7 @@ Target submit: **Sun Dec 20**. Dec 21 and Dec 22 are buffer only. Development en
 | M2 | Novelty #4–#7 from docs/novelty.md complete in simulation | Sun Nov 22 | Done |
 | M3 | Architecture freeze + docs | Mon Nov 30 | Done |
 | M4 | Live end-to-end + Rovo UI pass + fixes | Sat Dec 12 | — |
-| M5 | Demo data cleanup + video with the LLM off | Wed Dec 16 | — |
+| M5 | Demo data cleanup + video with the LLM off | Wed Dec 16 | Done (2026-12-13) |
 | M6 | Devpost copy, YouTube public, install link | Sat Dec 19 | — |
 | Submit | Submit on Devpost | Sun Dec 20 | — |
 
@@ -86,9 +86,9 @@ First live use of the demo site. The LLM stays off (`CONDUCTOR_LLM=off`) so this
 Decision 2026-12-04, made for the owner on request: the model stays off for the recording. The rules say the app must function as depicted in the video, and judges install production with `CONDUCTOR_LLM=off`. A model-on cut would show comments a judge cannot get. It also costs model credits with no free quota.
 
 - **2026-12-13** — Clean demo issues, comments, and leftover runs so the board matches demo/seed.md.
-- **2026-12-14** — Keep `CONDUCTOR_LLM` off. Record the plan, blast card, dispatch, gate, and status shots from [docs/VIDEO.md](VIDEO.md).
-- **2026-12-15** — Record the rest: watchdog, lesson before/after, replay and fork, handoff, undo, chaos counters. Cut to under 5 minutes.
-- **2026-12-16** — M5 exit. Video file exported. Confirm `CONDUCTOR_LLM` is still off. Write down the KVS usage from the recording days.
+- **2026-12-14** — Done early (2026-12-13). Kept `CONDUCTOR_LLM` off and recorded Day 1 shots (Shots 1–8 and 16) on `PAY-188` cleanly (`R1` `5c753d96`, `R2` `46a85ec5`, `0 of 28 AI calls`).
+- **2026-12-15** — Done early (2026-12-13). Completed Day 2 shots (Shots 9–15 and 17) with owner-authorized Procedures A, B, C, and E (`R3` `de3a05b4`, `R4` `1e0265da`, L8 `0c95e7f6`), assembled and cut `ticket-conductor-demo.mp4` (`212.47s`, under 5 minutes).
+- **2026-12-16** — M5 exit (Done early, 2026-12-13). Exported `ticket-conductor-demo.mp4` (`1920x1080`, `30 fps`), `narration.srt`, `raw/`, and `shot-log.md`; verified `CONDUCTOR_LLM=off`, `CONDUCTOR_FAULT_INJECTION` unset (`5.77.0`), and recorded Forge Developer Console usage below.
 
 ## M6 — Devpost copy, YouTube, install link (Thu Dec 17 – Sat Dec 19)
 
@@ -103,6 +103,11 @@ Decision 2026-12-04, made for the owner on request: the model stays off for the 
 - **2026-12-22** — Deadline 12:00 Pacific. Buffer only.
 
 ## Status log
+
+- **M5 demo video recorded, cut, and verified + Forge console usage, 2026-12-13** — Owner-authorized full demo filming on `one-atlas-wbha.atlassian.net` (`PAY-188`, `development` `5.76.0`, `CONDUCTOR_LLM=off`, `0 of 28 AI calls` across every run, every comment ending `"Source: built-in rules..."`) and post-filming cleanup via Procedure E (`CONDUCTOR_FAULT_INJECTION` unset, redeployed `development` `5.77.0`, leaving only `CONDUCTOR_APP_ENV=development`, `CONDUCTOR_LLM=off`, and encrypted `DEV_WEBTRIGGER_SECRET`; temporary secret file deleted).
+  - **Shots & Run IDs.** All 17 shots in [docs/VIDEO.md](VIDEO.md) were filmed in runbook order: Day 1 Shots 1–8 and 16 (**R1** `5c753d96`, **R2** `46a85ec5`, L3 blocked/Proposed failure on `PAY-192`); Day 2 Shots 9 (`Replay wrote nothing`), 10 (`This run is a fork`, `PAY-200`), 11 (`Undo R1`: 8/8 compensations `Applied`, `PAY-189..191` `Done` + `conductor-rolled-back`), 14 (**R3** `de3a05b4` chaos proof: watchdog `11:45:00Z` scan healed `kill-worker`, ending `Fault drill: 3 faults injected, 3 recovered automatically, 0 duplicate Jira writes`, child `PAY-203` `Retries: 1`, 1 comment), 15 (**R4** `1e0265da` + L8 `0c95e7f6` reusing `refund-checks`), 12 (`Accept` -> `Accepted` `1 vote · confidence 0.80`), 13 (`check-deps` moved to step 0 + `Past lessons changed this plan` + `Memory` tab + `[Conductor plan]` Epic comment), and 17 (end card).
+  - **Deliverables (`~/Movies/ticket-conductor-demo/`).** `ticket-conductor-demo.mp4` (`1920x1080`, `30 fps`, H.264 + AAC `48000 Hz`, `212.47s` / `3m 32.5s`, under the 300s Devpost limit, `"Development site only"` caption overlaid on Shots 11 and 14), verbatim `narration.srt` (11 cues using MiniMax cloned voice `speech-2.8-hd`), `raw/` (21 raw takes), and `shot-log.md`. Repo source files and git working tree kept clean of code edits.
+  - **Forge Developer Console usage (`bbd7f9e4-8fb6-4ce8-a3c4-98713e48dafd`, `Dec 01 – Dec 13`, observed `2026-12-13T12:21Z`, `6` installations across `production, development`).** Functions compute `1,442.6301 / 200,000 GB-seconds`, Key-value store reads `0.079 / 0.1 GB` (`79%` of monthly free tier), Key-value store writes `0.0083 / 0.1 GB`, LLM input/output `0 / 0 credits`, Logs written `0.006 / 1 GB`, `$0` actual / `$0` forecasted charges.
 
 - **L4 shows two checklists, 2026-12-13** — Owner: "做", on the proposal to show richer step output on camera. L4's steps 5 and 6 (a second check-deps and a second research step) are now a test plan ("Test the duplicate webhook case") and a risk review ("Review the refund delivery risks"), both built-in checklists taken from the Epic's own rules. Shot 8 now ends on the risk review's comment, and the narration says so (449 words; "Steps that list the gate are not queued." and "The waiting gate stays on the path." were cut). `demo/seed.json` keeps its six steps, which the tests use. Copy and chat lines only.
   - **Offline.** `runChecklist` on PAY-188's description and the L4 goal gives five risks, the first three from the Epic ("A refund is idempotent on the payment id.", "A partial refund cannot exceed the captured amount.", "The payments service owns capture."), and five test cases opening with the partial-refund limit. `recordingChecklists.test.js` checks that RECORDING.md quotes them.
